@@ -1423,7 +1423,7 @@ describe('computer-use config ownership', () => {
       expect(userEntries).toHaveLength(1);
       expect(userEntries[0]?.text).toBe(spokenGoal);
       expect(afterDel.feed.some((f) => f.text.includes('三击整行选中并退格删除'))).toBe(true);
-      expect(afterDel.feed[afterDel.feed.length - 1]?.text).toBe('已帮你删除第二行文字。');
+      expect(afterDel.feed.at(-1)?.text).toBe('演练结束，未执行真实操作。');
     } finally {
       await runtime.stop();
     }
@@ -1567,7 +1567,7 @@ describe('computer-use config ownership', () => {
       expect(st.fastModel).toBe('qwen3-vl-plus');
       expect(st.verifyModel).toBe('qwen3.8-max');
       expect(st.feed.some((f) => String(f.tierBadge || '').includes('原生 AXMenuBar 直调'))).toBe(true);
-      expect(st.feed[st.feed.length - 1]?.text).toBe('已通过双专职模型完成菜单直调与精准打点。');
+      expect(st.feed.at(-1)?.text).toBe('演练结束，未执行真实操作。');
     } finally {
       await runtime.stop();
     }

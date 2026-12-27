@@ -154,3 +154,15 @@ Compound tasks get 24 planner rounds, document creation gets 20 and simple
 tasks keep 8. A third occurrence of the same one, two or three round cycle
 stops the loop before the next input. New snapshot handles alone do not
 count as progress. The separate repeated click guard still applies.
+
+### Why completion needs fresh evidence
+
+A first-turn answer to a conversational question with no actions can go
+straight to the user. For computer tasks, even a plan labeled as an answer
+must pass the completion check.
+
+A planner's done flag requests verification. A separate UniHub call sees the
+goal and a fresh capture or the exact agent tab. It receives no prior success
+claim. DOM and AX evidence must quote observed content. Missing, masked or
+inconclusive evidence stops execution without replay. Dry runs report a
+simulation and make no claim about the desktop.

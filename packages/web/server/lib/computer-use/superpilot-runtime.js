@@ -2,6 +2,7 @@ import { createTrajectory } from './superpilot-trajectory.js';
 import { confirmInputTarget, desktopActions, desktopCommand, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
 import { createHybridRecovery, nativeCommand, resolveTargetRef } from './superpilot-native.js';
 import { checkedBrowserCommand, readBrowserPage, requiresBrowserRef } from './superpilot-browser.js';
+import { assertGoal } from './superpilot-assert.js';
 import { createCycleGuard, stepBudget } from './superpilot-budget.js';
 import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -34,7 +35,7 @@ const execFileAsync = promisify(execFile);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const MAX_FEED_ITEMS = 80;
 
-const canConnectEndpoint = (socketPath, timeoutMs = 200) => new Promise((resolve) => {
+const probeEndpoint = (connect, socketPath, timeoutMs = 200) => new Promise((resolve) => {
   if (!socketPath) {
     resolve(false);
     return;
@@ -50,7 +51,7 @@ const canConnectEndpoint = (socketPath, timeoutMs = 200) => new Promise((resolve
   };
   let client;
   try {
-    client = net.createConnection(socketPath);
+    client = connect(socketPath);
   } catch {
     resolve(false);
     return;
@@ -956,10 +957,12 @@ export const createSuperPilotRuntime = ({
   resolvePlatformIdentity = null,
   onWorkspaceDelegated = () => {},
   onConfigChanged = () => {},
+  connect = net.createConnection,
   spawnImpl = spawn,
   execFileImpl = execFileAsync,
   fetchImpl = globalThis.fetch,
 }) => {
+  const canConnectEndpoint = (socketPath, timeoutMs) => probeEndpoint(connect, socketPath, timeoutMs);
   const rpcToken = crypto.randomBytes(32).toString('hex');
   let daemonChild = null;
   let daemonPid = null;
@@ -1210,7 +1213,7 @@ export const createSuperPilotRuntime = ({
       params: { ...params, _token: rpcToken },
     }) + '\n';
 
-    const client = net.createConnection(socketPath);
+    const client = connect(socketPath);
     let buffer = '';
     let settled = false;
 
@@ -3642,24 +3645,52 @@ export const createSuperPilotRuntime = ({
           break;
         }
 
-        // Require an extra post-action visual verification VLM round-trip ONLY for multi-step, document-creation,
-        // deletion, or app/URL-transition turns — single-step clicks/scrolls/shortcuts finish in 1 fast VLM pass (~1.6s)!
-        const needsPostActionVisualVerify =
-          step < effectiveMaxSteps
-          && mutatedUiThisTurn
-          && (
-            isNewDocCreationGoal
-            || (prevStepWasClick && currentMode === 'smart_hybrid')
-            || rawActions.length > 1
-            || ['open_url', 'open_app', 'click_menu', 'delete_line', 'delete_text', 'right_click'].includes(lastActTypeThisTurn)
-          );
-
         if (mutatedUiThisTurn && !stoppedLoopEarly) {
           const opening = ['open_app', 'activate_app', 'focus_app', 'open_url', 'focus_window'].includes(lastActTypeThisTurn);
           if (!(await settle(opening ? 1800 : 850))) reobserve = true;
         }
         if (reobserve) continue;
-        if (plan.done && !needsPostActionVisualVerify) {
+        if (plan.done === true) {
+          if (currentMode === 'dry_run') {
+            finalSummary = '演练结束，未执行真实操作。';
+            pushFeedItem({ kind: 'action', role: 'assistant', lane: LANE_LABELS.dry_run_simulated,
+              ok: true, text: finalSummary });
+            break;
+          }
+          // A first-turn conversational reply has no UI effect to assert. An
+          // answer label alone cannot waive verification of a computer goal.
+          const answerOnly = step === 1 && plan.intent === 'answer'
+            && rawActions.every((action) => action?.type === 'none')
+            && !hasComputerDirectedSignal(goal) && !isCompoundOrReasoningGoal(goal)
+            && /回答|解释|为什么|怎么|哪天|几[点号]|星期几|[?？]|\b(?:answer|what|why|when|explain)\b/i.test(goal)
+            && !/发送|按键|确认|粘贴|操作|上传|下载|提交|剪贴板|\b(?:send|press|paste|upload|download|submit|clipboard)\b/i.test(goal);
+          if (answerOnly && String(plan.reply || '').trim()) {
+            finalSummary = String(plan.reply).trim();
+            pushFeedItem({ kind: 'recognition', role: 'assistant', lane: '问答', tierBadge: stepModelBadge,
+              ok: true, text: finalSummary });
+            break;
+          }
+          const requiredTab = agentTab || page?.tab;
+          const fresh = requiredTab ? null : await rpcCall('pilot.inspect_screen', {
+            force: true, use_prewarmed: false, include_jpeg_b64: true, include_ax: true,
+            include_som: true, include_ocr: true, prefer_target_window: true,
+          }).catch(() => null);
+          const freshPage = requiredTab ? await readPage(targetWin, requiredTab) : null;
+          if (myRunToken !== activeLoopToken) break;
+          const freshId = fresh?.outcome?.stored?.frame_id;
+          const reusedFrame = freshId != null && freshId === snap.outcome?.stored?.frame_id;
+          const verified = !reusedFrame && await assertGoal({
+            goal, snapshot: fresh, page: freshPage, requiredTab,
+            ax: formatSomTargetsTable(fresh?.som_targets || [], 112),
+            verify: async (params) => extractJsonFromText(await callUniHubMultimodalJson(params)),
+            canSeeImage: () => (cachedAuthorizedPlanner?.thinkingSupportsImage ?? cachedAuthorizedPlanner?.supportsImage) !== false,
+          }).catch(() => false);
+          if (myRunToken !== activeLoopToken) break;
+          if (!verified) {
+            finalSummary = '当前画面无法确认全部目标已达成，已暂停，避免重复操作。';
+            pushFeedItem({ kind: 'action', role: 'assistant', ok: false, text: finalSummary });
+            break;
+          }
           reachedDone = true;
           finalSummary = String(plan.reply || '').trim();
           if (finalSummary) {
@@ -3678,6 +3709,7 @@ export const createSuperPilotRuntime = ({
 
       }
 
+      if (myRunToken !== activeLoopToken) return { handled: true, ignoredAmbient: false };
       if (finalSummary) {
         recordConversationTurn('assistant', finalSummary);
         void maybeSpeakReply(finalSummary, { viaVoice });
@@ -3685,6 +3717,7 @@ export const createSuperPilotRuntime = ({
         const fallbackDone = reachedDone
           ? `已完成 ${executedHistory.length} 步桌面操控。`
           : `已尝试执行 ${executedHistory.length} 步（${executedHistory[executedHistory.length - 1]}），尚未确认最终完成态，请查看当前窗口或继续口述下一步。`;
+        pushFeedItem({ kind: 'action', role: 'assistant', ok: reachedDone, text: fallbackDone });
         recordConversationTurn('assistant', fallbackDone);
         void maybeSpeakReply(
           reachedDone ? fallbackDone : '已尝试执行操作，请看下当前界面是否已就绪。',

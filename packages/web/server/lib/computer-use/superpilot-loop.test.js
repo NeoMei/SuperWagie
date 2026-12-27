@@ -1,0 +1,126 @@
+import { EventEmitter } from 'node:events';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { expect, it } from 'vitest';
+import { assertGoal } from './superpilot-assert.js';
+import { createSuperPilotRuntime } from './superpilot-runtime.js';
+
+const win = { pid: 20, window_id: 3, owner_name: 'Editor', masked: false };
+const frame = (id, targets = []) => ({
+  ok: true, target_window: win, active_windows: [win], jpeg_b64: 'frame' + id,
+  som_targets: targets, outcome: { stored: { frame_id: id } },
+});
+const done = { done: true, actions: [{ type: 'none' }], reply: 'Verified success' };
+
+// Exercise the public chat path, with no listeners, desktop, daemon or model connections.
+const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecute }) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'sp-fixture-'));
+  const bin = path.join(dir, process.platform === 'win32' ? 'superpilot.exe' : 'superpilot');
+  writeFileSync(bin, '');
+  chmodSync(bin, 0o700);
+  const requests = [];
+  const actions = [];
+  let reads = 0;
+  let turns = 0;
+  let connected = true;
+  const reply = ({ method, params }) => {
+    if (method === 'pilot.shutdown') connected = false;
+    if (method === 'pilot.status') return { ok: true, mode };
+    if (method === 'pilot.inspect_screen') return frames[reads++] ?? null;
+    if (method === 'pilot.wait_for_ui_idle') return { idle: true };
+    if (method === 'pilot.execute') {
+      if (!params.commands) return { outcomes: [] };
+      actions.push(...params.commands);
+      return { outcomes: [onExecute?.(actions.length) ?? { ok: true, lane: 'cua_background_ax' }] };
+    }
+    return { ok: true };
+  };
+  const runtime = createSuperPilotRuntime({
+    openchamberDataDir: dir, env: { OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir, SUPERPILOT_HUD_DISABLED: '1', SUPERPILOT_TTS_DISABLED: '1' },
+    connect: () => {
+      const stream = new EventEmitter();
+      stream.setTimeout = stream.end = stream.destroy = () => {};
+      stream.write = (line) => stream.emit('data', JSON.stringify({ result: reply(JSON.parse(line)) }) + '\n');
+      queueMicrotask(() => stream.emit(connected ? 'connect' : 'error'));
+      return stream;
+    },
+    spawnImpl: () => { throw new Error('No subprocesses in simulation'); },
+    resolveUniHubBinding: async () => ({ baseUrl: 'https://unihub.invalid/v1', apiKey: 'fixture' }),
+    fetchImpl: async (_, opts) => {
+      const { messages } = JSON.parse(opts.body);
+      requests.push(messages);
+      const result = messages[0].content.startsWith('SuperPilot assertion') ? verdict : plans[turns++];
+      return Response.json({ choices: [{ message: { content: JSON.stringify(result || {}) } }] });
+    },
+  });
+  try {
+    const { feed } = await runtime.sendChat({ text: '先打开编辑器然后输入标题', attachScreen: false });
+    return { feed, requests, actions, reads };
+  } finally {
+    await runtime.stopDaemon();
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+it('requires a fresh independent assertion even for an immediate done, and fails closed', async () => {
+  for (const verdict of [done, { satisfied: false }, { satisfied: true, source: 'ax', evidence: 'missing' },
+    { satisfied: true, source: 'ax', evidence: 'Saved' }]) {
+    const { feed, requests, reads } = await simulate({ plans: [done], verdict,
+      frames: [frame(1), frame(2, [{ id: 3, label: 'Saved' }])] });
+    expect(reads).toBe(2);
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[1])).toContain('frame2');
+    expect(JSON.stringify(requests[1])).not.toMatch(/frame1|Verified success/);
+    expect(feed.at(-1).ok).toBe(verdict.evidence === 'Saved');
+    expect(feed.at(-1).text === done.reply).toBe(verdict.evidence === 'Saved');
+  }
+});
+
+it('does not accept an answer label as proof of a requested computer action', async () => {
+  const { feed, requests } = await simulate({ plans: [{ ...done, intent: 'answer' }],
+    frames: [frame(1), frame(2)], verdict: { satisfied: false } });
+  expect(requests).toHaveLength(2);
+  expect(feed.at(-1).ok).toBe(false);
+  expect(feed.at(-1).text).not.toBe(done.reply);
+});
+
+it('rejects missing, masked and wrong-tab evidence without invoking a verifier', async () => {
+  const verify = async () => { throw new Error('unusable source'); };
+  expect(await assertGoal({ verify })).toBe(false);
+  expect(await assertGoal({ verify, snapshot: { ...frame(1), target_window: { masked: true } } })).toBe(false);
+  expect(await assertGoal({ verify, requiredTab: 7, page: { tab: 3 } })).toBe(false);
+});
+
+it('retains prior turns in planning and labels dry runs without claiming live success', async () => {
+  const { feed, requests } = await simulate({ mode: 'dry_run', frames: [frame(1), frame(2)],
+    plans: [{ thought: 'enter title', actions: [{ type: 'press', keys: 'tab' }] }, done] });
+  expect(requests[1].map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'user']);
+  expect(requests[1][2].content).toContain('enter title');
+  expect(feed.at(-1).text).toContain('演练结束');
+});
+
+it('rejects a reused capture id even if a verifier would approve', async () => {
+  const { feed, requests } = await simulate({ plans: [done], frames: [frame(2), frame(2)],
+    verdict: { satisfied: true, source: 'visual', evidence: 'Saved' } });
+  expect(requests).toHaveLength(1);
+  expect(feed.at(-1).ok).toBe(false);
+});
+
+it('uses the 24th planning round and retains at most four images per request', async () => {
+  const frames = Array.from({ length: 24 }, (_, index) => frame(index + 1, [{ id: 1, value: String(index) }]));
+  const plans = Array.from({ length: 23 }, () => ({ actions: [{ type: 'press', keys: 'tab' }] }));
+  const { requests, actions, feed } = await simulate({ mode: 'dry_run', frames, plans: [...plans, done] });
+  expect(actions).toHaveLength(23);
+  expect(requests).toHaveLength(24);
+  expect(requests[23]).toHaveLength(48);
+  expect(JSON.stringify(requests[23]).match(/data:image\/jpeg/g)).toHaveLength(4);
+  expect(feed.at(-1).text).toContain('演练结束');
+});
+
+it('stops a repeating action on an unchanged screen before the third dispatch', async () => {
+  const plans = Array.from({ length: 24 }, () => ({ actions: [{ type: 'press', keys: 'tab' }] }));
+  const { actions, feed } = await simulate({ mode: 'dry_run', plans, frames: [frame(1), frame(2), frame(3)] });
+  expect(actions).toHaveLength(2);
+  expect(feed.at(-1).ok).toBe(false);
+});
