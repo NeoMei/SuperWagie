@@ -172,7 +172,10 @@ A planner's done flag requests verification. A separate UniHub call sees the
 goal and a fresh capture or the exact agent tab. It receives no prior success
 claim. DOM and AX evidence must quote observed content. Missing, masked or
 inconclusive evidence stops execution without replay. Dry runs report a
-simulation and make no claim about the desktop.
+simulation and make no claim about the desktop. A forced desktop capture
+must have a strictly newer stored id from the same process and window.
+An application or URL launch starts another observation before completion
+to establish the new target.
 
 ### Why a batch still reads each intermediate screen
 

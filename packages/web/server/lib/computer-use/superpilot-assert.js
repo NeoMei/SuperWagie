@@ -6,6 +6,21 @@ const verdict = z.object({
   evidence: z.string().trim().min(2).max(240),
 }).strict();
 
+// A forced desktop capture has a monotonic id in the running daemon.
+// A completed action that opens a window needs a new planning observation first.
+export const freshGoalFrame = (prior, fresh) => {
+  const source = prior?.target_window || prior?.frontmost_window;
+  const observed = fresh?.target_window || fresh?.frontmost_window;
+  const before = prior?.outcome?.stored?.frame_id;
+  const after = fresh?.outcome?.stored?.frame_id;
+  return Number.isSafeInteger(before) && Number.isSafeInteger(after) && after > before
+    && source?.masked === false && observed?.masked === false
+    && source.pid > 0 && source.window_id > 0
+    && source.pid === observed.pid && source.window_id === observed.window_id
+    && (fresh.target_pid == null || fresh.target_pid === observed.pid)
+    && !fresh.prewarmed;
+};
+
 // This request gets no proposed actions, prior claims, replies or historical images.
 export const assertGoal = async ({ goal, snapshot, page, requiredTab, ax, verify, canSeeImage }) => {
   if (requiredTab && (!page || page.tab !== requiredTab)) return false;

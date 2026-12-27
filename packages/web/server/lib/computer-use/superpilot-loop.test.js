@@ -117,6 +117,19 @@ it('rejects a reused capture id even if a verifier would approve', async () => {
   expect(feed.at(-1).ok).toBe(false);
 });
 
+it('prevents a window switch, old capture or missing id from proving completion', async () => {
+  for (const next of [
+    frame(1), { ...frame(3), outcome: {} }, { ...frame(3), prewarmed: true },
+    { ...frame(3), target_pid: 94 }, { ...frame(3), target_window: { ...win, pid: 94 } },
+    { ...frame(3), target_window: { ...win, window_id: 9 } },
+  ]) {
+    const { feed, requests } = await simulate({ plans: [done], frames: [frame(2), next],
+      verdict: { satisfied: true, source: 'visual', evidence: 'Saved' } });
+    expect(requests).toHaveLength(1);
+    expect(feed.at(-1).ok).toBe(false);
+  }
+});
+
 const fields = (seq, value = '') => ['Title', 'Body'].map((label, i) => ({
   id: 10 * seq + i, cx: 40, cy: 40 + i * 50, driver_role: 'AXTextField',
   label, driver_label: label, role: 'Input', editable: true, single_line: true,

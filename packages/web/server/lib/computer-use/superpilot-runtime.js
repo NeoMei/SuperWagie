@@ -4,7 +4,7 @@ import { createHybridRecovery, nativeCommand, resolveTargetRef } from './superpi
 import { checkedBrowserCommand, readBrowserPage, requiresBrowserRef } from './superpilot-browser.js';
 import { requestedTool, runApprovedTool } from './superpilot-tools.js';
 import { speculate } from './superpilot-batch.js';
-import { assertGoal } from './superpilot-assert.js';
+import { assertGoal, freshGoalFrame } from './superpilot-assert.js';
 import { createCycleGuard, stepBudget } from './superpilot-budget.js';
 import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -3721,7 +3721,7 @@ export const createSuperPilotRuntime = ({
 
         if (mutatedUiThisTurn) {
           const opening = ['open_app', 'activate_app', 'focus_app', 'open_url', 'focus_window'].includes(lastActTypeThisTurn);
-          if (!(await settle(opening ? 1800 : 850))) {
+          if (!(await settle(opening ? 1800 : 850)) || opening) {
             pendingBatch = null;
             reobserve = true;
           }
@@ -3754,9 +3754,8 @@ export const createSuperPilotRuntime = ({
           }).catch(() => null);
           const freshPage = requiredTab ? await readPage(targetWin, requiredTab) : null;
           if (myRunToken !== activeLoopToken) break;
-          const freshId = fresh?.outcome?.stored?.frame_id;
-          const reusedFrame = freshId != null && freshId === snap.outcome?.stored?.frame_id;
-          const verified = !reusedFrame && await verifyObservedGoal(goal, fresh, freshPage, requiredTab);
+          const scoped = requiredTab ? freshPage?.tab === requiredTab : freshGoalFrame(snap, fresh);
+          const verified = scoped && await verifyObservedGoal(goal, fresh, freshPage, requiredTab);
           if (myRunToken !== activeLoopToken) break;
           if (!verified) {
             finalSummary = '当前画面无法确认全部目标已达成，已暂停，避免重复操作。';
