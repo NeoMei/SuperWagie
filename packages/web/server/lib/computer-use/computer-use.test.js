@@ -1169,6 +1169,100 @@ describe('computer-use config ownership', () => {
     expect(dupMatch.count).toBe(2);
   });
 
+  it('stops the running plan at live speech onset and keeps the utterance until the final transcript', async () => {
+    const dir = fileURLToPath(new URL('../../../../electron/resources/superpilot', import.meta.url));
+    if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(path.join(dir, 'superpilot'))) return;
+    const root = makeTempRoot();
+    const events = new EventEmitter();
+    const stops = [];
+    let committed = false;
+    let hold = false;
+    const runtime = createComputerUseRuntime({
+      openchamberDataDir: path.join(root, 'data'),
+      opencodeConfigDir: path.join(root, 'opencode-config'),
+      platform: 'darwin', arch: 'arm64',
+      env: {
+        ...process.env, HOME: root, OPENCHAMBER_RUNTIME: 'desktop',
+        SUPERPILOT_HUD_DISABLED: '1', SUPERPILOT_TTS_DISABLED: '1',
+        OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir,
+      },
+      ...makeMcpStore(),
+      superPilotOverrides: {
+        connect: (...args) => {
+          const socket = net.createConnection(...args);
+          const write = socket.write.bind(socket);
+          socket.write = (line, ...rest) => {
+            const { id, method, params } = JSON.parse(line);
+            if (method === 'pilot.stop') {
+              stops.push(params.speech_epoch);
+              socket.once('data', (chunk) => events.emit('receipt', JSON.parse(chunk).result));
+            }
+            if (method === 'pilot.mic_control' || method === 'pilot.watch_control' || method === 'pilot.inspect_screen') {
+              if (hold && method === 'pilot.inspect_screen') {
+                socket.once('close', () => events.emit('released'));
+                events.emit('held');
+              } else {
+                queueMicrotask(() => socket.emit('data', Buffer.from(JSON.stringify({ id, result: {} }) + '\n')));
+              }
+              return true;
+            }
+            if (method === 'pilot.drain_utterances') {
+              // Keep the real detector and RPCs. No model or microphone is required.
+              const emit = socket.emit.bind(socket);
+              let data = '';
+              socket.emit = (name, ...inputs) => {
+                if (name !== 'data') return emit(name, ...inputs);
+                data += inputs[0].toString();
+                if (!data.includes('\n')) return true;
+                const reply = JSON.parse(data);
+                for (const utterance of reply.result.utterances) {
+                  committed = true;
+                  utterance.local_transcript = '停止';
+                }
+                return emit(name, Buffer.from(JSON.stringify(reply) + '\n'));
+              };
+            }
+            return write(line, ...rest);
+          };
+          return socket;
+        },
+        resolveUniHubBinding: async () => ({ apiKey: 'fixture', baseUrl: 'https://llmrouter.quukk.com/v1' }),
+        fetchImpl: async () => new Response('{}'),
+      },
+    });
+    const push = (amplitude) => runtime.superpilot.pushAudioChunk(
+      Buffer.from(new Int16Array(480).fill(amplitude).buffer).toString('base64'),
+    );
+    try {
+      await runtime.initializeAtStartup();
+      await runtime.superpilot.setVoiceSession({ active: true, hideHost: false });
+      const held = once(events, 'held', { signal: AbortSignal.timeout(5000) });
+      hold = true;
+      await runtime.superpilot.sendChat({ text: '分析当前屏幕所有细节并分六步整理', async: true });
+      await held;
+      for (let i = 0; i < 12; i += 1) await push(50);
+      expect(stops).toHaveLength(0);
+      const signal = AbortSignal.timeout(1200);
+      const interrupted = Promise.all([once(events, 'receipt', { signal }), once(events, 'released', { signal })]);
+      const started = performance.now();
+      for (let i = 0; i < 4; i += 1) await push(750);
+      const [[receipt]] = await interrupted;
+      expect(performance.now() - started).toBeLessThan(1200);
+      expect(receipt).toMatchObject({ stopped: true, speech_epoch: 1 });
+      expect(committed).toBe(false);
+      expect((await runtime.superpilot.getStatus()).voiceTelemetry.speech_active).toBe(true);
+      for (let i = 0; i < 22; i += 1) await push(50);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const state = await runtime.superpilot.getStatus();
+      expect(committed).toBe(true);
+      expect(stops).toEqual([1]);
+      expect(state.feed.some((row) => row.role === 'user' && row.text === '停止')).toBe(true);
+      expect(state.agentLoopStep).toBeNull();
+    } finally {
+      await runtime.stop();
+    }
+  });
+
   it('prioritizes a locally recognized spoken stop over a pending cloud transcription and its batch', async () => {
     const dir = fileURLToPath(new URL('../../../../electron/resources/superpilot', import.meta.url));
     if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(path.join(dir, 'superpilot'))) return;

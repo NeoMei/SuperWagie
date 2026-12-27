@@ -998,6 +998,8 @@ export const createSuperPilotRuntime = ({
   let voiceSessionStartedAt = null;
   let voiceSessionEpoch = 0;
   let drainingUtterances = false;
+  let lastSpeechEpoch = 0;
+  let speechStop = null;
   let transcribingEpoch = null;
   const queuedSpeech = [];
   let voiceTranscribingCount = 0;
@@ -4040,11 +4042,11 @@ export const createSuperPilotRuntime = ({
 
   // Allow the write to finish on its usual RPC deadline. Never retry a stop
   // or report success if the UI deadline expires without a receipt.
-  const requestStop = async () => {
+  const requestStop = async (params = {}) => {
     let timer;
     try {
       return await Promise.race([
-        rpcCall('pilot.stop').catch(() => null),
+        rpcCall('pilot.stop', params).catch(() => null),
         new Promise((resolve) => { timer = setTimeout(() => resolve(null), 800); }),
       ]);
     } finally {
@@ -4746,7 +4748,8 @@ export const createSuperPilotRuntime = ({
   const drainAndProcessVoiceUtterances = async () => {
     if (drainingUtterances || !voiceSessionStartedAt) return;
     drainingUtterances = true;
-    const myEpoch = voiceSessionEpoch;
+    let myEpoch = voiceSessionEpoch;
+    const polledGeneration = chatGeneration;
     let drained;
     try {
       drained = await rpcCall('pilot.drain_utterances');
@@ -4755,13 +4758,45 @@ export const createSuperPilotRuntime = ({
       drainingUtterances = false;
     }
     if (myEpoch !== voiceSessionEpoch || !voiceSessionStartedAt) return;
-    const rawList = Array.isArray(drained?.utterances) ? drained.utterances : [];
+    const onset = drained?.speech_epoch;
+    if (Number.isSafeInteger(onset) && onset > lastSpeechEpoch) {
+      lastSpeechEpoch = onset;
+      speechStop = null;
+      // Stop only work that was already running when this poll began. The
+      // scoped receipt preserves the new utterance, including corrections.
+      if (drained.speech_active && polledGeneration === chatGeneration
+          && (activeLoopStepText || inFlightAborts.size > 0)) {
+        abortAllInFlightActivity();
+        myEpoch = voiceSessionEpoch;
+        const pending = { onset, generation: chatGeneration };
+        speechStop = pending;
+        void requestStop({ speech_epoch: onset }).then((ack) => {
+          if (speechStop !== pending || chatGeneration !== pending.generation) return;
+          const ok = ack?.stopped === true && ack.speech_epoch === onset;
+          pushFeedItem({
+            kind: 'action', role: 'assistant', lane: '全双工即时打断', ok,
+            text: ok ? '听到你开口，已停止上一步操作。' : '已取消本轮思考，尚未收到引擎停止确认。',
+          });
+        });
+      }
+    }
+    const batch = Array.isArray(drained?.utterances) ? drained.utterances : [];
+    const rawList = batch.filter((utt) => !utt?.speech_epoch || !onset || utt.speech_epoch === onset);
     for (const utt of rawList) {
       if (!utt?.local_transcript || !(Number(utt.duration_ms) >= 250 && Number(utt.snr_db) >= 5.8)) continue;
       const { text, isNonSpeechEvent } = cleanSenseVoiceTranscript(utt.local_transcript);
       if (!isNonSpeechEvent && INSTANT_STOP_RE.test(text) && !isLikelyTtsSelfEcho(text)) {
         // Handle the local stop alone. Joining adjacent speech would turn it
         // into an ordinary planner prompt and could re-execute an old request.
+        if (speechStop && speechStop.onset === utt.speech_epoch) {
+          // The onset already issued the stop. A late transcript must never
+          // stop a replacement task or turn a missing receipt into success.
+          if (speechStop.generation === chatGeneration) {
+            pushFeedItem({ kind: 'user', role: 'user', text, viaVoice: true, attachedScreen: false });
+            recordConversationTurn('user', text);
+          }
+          return;
+        }
         void sendChat({ text, attachScreen: false, viaVoice: true }).catch(() => null);
         return;
       }
@@ -5022,7 +5057,9 @@ export const createSuperPilotRuntime = ({
     if (enable) {
       voiceSessionEpoch += 1;
       queuedSpeech.length = 0;
-      await rpcCall('pilot.drain_utterances').catch(() => null);
+      const initial = await rpcCall('pilot.drain_utterances').catch(() => null);
+      lastSpeechEpoch = initial?.speech_epoch || 0;
+      speechStop = null;
       await rpcCall('pilot.watch_control', { enable: true }).catch(() => null);
       await rpcCall('pilot.mic_control', { enable: true });
       voiceSessionStartedAt = voiceSessionStartedAt || new Date().toISOString();

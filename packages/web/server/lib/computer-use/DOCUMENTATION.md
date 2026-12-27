@@ -246,3 +246,24 @@ If that refresh fails, mark the status stale and preserve the last known
 stream switches for the same daemon PID pending the next regular poll.
 The regression test holds status open even after dispatch, then withholds
 two stop receipts. Each response must arrive within 1.2 seconds.
+
+### Interrupting a plan before transcription
+
+During a voice session the regular microphone poll also reads the native
+speech epoch and active flag. When a new onset passes the playback and
+voice activity checks, the host cancels an existing plan immediately.
+A normal command, correction or other speech can interrupt a busy plan
+before its meaning is known. Starting to speak never dispatches a new
+action. The incoming transcript still goes through normal intent checks.
+
+The daemon accepts a stop scoped to that speech epoch once. It releases
+held inputs, stops the player and clears the HUD while preserving that
+utterance. Ordinary stops still reset audio. A subsequent local stop
+transcript for the same epoch cannot resend the stop or confirm a missing
+receipt. Requests with superseded epochs are refused. The CoreAudio
+receiver continues consuming frames during final recognition.
+
+The live onset regression times the interval from the first voiced PCM
+chunk through both the read cancellation and daemon receipt. It requires
+both within 1.2 seconds before providing any trailing silence. It then
+checks that the intact utterance completes and generates only one stop.
