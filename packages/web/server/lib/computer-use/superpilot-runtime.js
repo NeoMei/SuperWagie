@@ -1,4 +1,4 @@
-import { nativeCommand } from './superpilot-native.js';
+import { createHybridRecovery, nativeCommand } from './superpilot-native.js';
 import { browserCommand, readBrowserPage } from './superpilot-browser.js';
 import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -2637,6 +2637,7 @@ export const createSuperPilotRuntime = ({
     let prevClickStalled = false;
     let prevClickSummary = '';
     let prevExpectedChange = '';
+    let prevWindowId = null;
     let prevOwnerName = '';
     let prevTargetSigs = new Set();
     let prevFocusedSig = '';
@@ -2654,6 +2655,7 @@ export const createSuperPilotRuntime = ({
       const initStatus = await rpcCall('pilot.status').catch(() => null);
       const currentMode = initStatus?.mode || 'smart_hybrid';
       loopMode = currentMode;
+      const recovery = createHybridRecovery(currentMode, rpcCall, myRunToken);
       const initialTakeoverEpoch = Number(initStatus?.human_takeover?.epoch || 0);
       const initialInterruptEpoch = Number(initStatus?.human_takeover?.interrupt_epoch || 0);
       lastSeenInterruptEpoch = Math.max(lastSeenInterruptEpoch, initialInterruptEpoch);
@@ -2819,16 +2821,15 @@ export const createSuperPilotRuntime = ({
           if (curFocusedSig && curFocusedSig !== prevFocusedSig) {
             diffNotes.push(`当前焦点控件已变更为: ${curFocusedSig}`);
           }
-          if (prevStepWasClick && diffRatio < 0.002 && newlyAppeared.length === 0 && curFocusedSig === prevFocusedSig) {
+          if (prevStepWasClick && targetWin?.window_id === prevWindowId && prevOwnerName === activeTargetOwner && diffRatio < 0.002 && newlyAppeared.length === 0 && curFocusedSig === prevFocusedSig) {
             prevClickStalled = true;
             diffNotes.push(`⚠️ 上一步点击 ${prevClickSummary} 未引起任何画面、菜单或焦点变化！已自动切入 System-2 深度纠错：请勿重复点击同一编号，优先改用【原生顶栏菜单 click_menu】、改点正确 #target_id、或先解除搜索过滤/弹窗遮挡！`);
           } else {
             prevClickStalled = false;
           }
         }
-        if (axElements.length < 6 && !prevClickStalled) {
-          prevClickStalled = true;
-        }
+        await recovery.observe(prevClickStalled);
+        prevWindowId = targetWin?.window_id;
         prevOwnerName = activeTargetOwner;
         prevTargetSigs = curSigs;
         prevFocusedSig = curFocusedSig;
@@ -2887,7 +2888,7 @@ export const createSuperPilotRuntime = ({
         // on Step 1 of document-creation or multi-step compound workflows, AND whenever any previous click stalled (`prevClickStalled`);
         // routine follow-up UI steps run on the ~1.2s dedicated GUI Grounder/Executor (`gui-plus` / `qwen3-vl-plus`)!
         const useSystem2Thinking = Boolean(
-          prevClickStalled || (step === 1 && (isCompoundOrReasoningGoal(goal) || isNewDocCreationGoal)),
+          prevClickStalled || axElements.length < 6 || (step === 1 && (isCompoundOrReasoningGoal(goal) || isNewDocCreationGoal)),
         );
 
         let rawPlan = await callUniHubMultimodalJson({
@@ -3167,7 +3168,8 @@ export const createSuperPilotRuntime = ({
 
           const native = nativeCommand({ ...act, type: actType }, somTarget, targetWin, goal);
           if (native) {
-            const rep = await executeWithPoliteMouseYield({ commands: [native], deterministic_only: true });
+            const rep = await recovery.execute(executeWithPoliteMouseYield,
+              { commands: [native], deterministic_only: true }, { click: prevStepWasClick });
             const out = rep?.outcomes?.[0];
             reobserve = true;
             if (out?.ok) {
@@ -3256,7 +3258,12 @@ export const createSuperPilotRuntime = ({
               const focusClickCmd = shouldReplaceSingleLine
                 ? `triple_click ${px} ${py}`
                 : `click ${px} ${py} left`;
-              const focusRep = await executeWithPoliteMouseYield({ commands: [focusClickCmd], deterministic_only: true });
+              const focusRep = await recovery.execute(executeWithPoliteMouseYield,
+                { commands: [focusClickCmd], deterministic_only: true }, { visible: !usingBgTarget });
+              if (focusRep?.needsRecovery || !focusRep?.outcomes?.[0]?.ok) {
+                reobserve = true;
+                break;
+              }
               if (String(focusRep?.outcomes?.[0]?.detail || '').includes('human_mouse_busy')) {
                 finalSummary = '检测到你持续移动鼠标，小傻犇已自动礼让暂停点击，不与你争抢光标。';
                 pushFeedItem({ kind: 'action', role: 'assistant', lane: '人机鼠标自动礼让', ok: true, text: finalSummary });
@@ -3435,7 +3442,13 @@ export const createSuperPilotRuntime = ({
 
             if (dslCmd) {
               mutatedUiThisTurn = true;
-              const rep = await executeWithPoliteMouseYield({ commands: [dslCmd], deterministic_only: true });
+              const rep = await recovery.execute(executeWithPoliteMouseYield,
+                { commands: [dslCmd], deterministic_only: true }, { click: prevStepWasClick, visible: !usingBgTarget });
+              if (rep?.needsRecovery) {
+                executedHistory.push(`${step}.后台操作未生效，请重新定位`);
+                reobserve = true;
+                break;
+              }
               if (actType === 'type' && act.press_enter) {
                 await sleep(90);
                 await executeNormalized({ commands: ['press return'], deterministic_only: true });
@@ -3519,6 +3532,7 @@ export const createSuperPilotRuntime = ({
           && mutatedUiThisTurn
           && (
             isNewDocCreationGoal
+            || (prevStepWasClick && currentMode === 'smart_hybrid')
             || rawActions.length > 1
             || ['open_url', 'open_app', 'click_menu', 'delete_line', 'delete_text', 'right_click'].includes(lastActTypeThisTurn)
           );

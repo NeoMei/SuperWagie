@@ -28,3 +28,33 @@ export const nativeCommand = (act, target, win, goal) => {
   }
   return 'cua_steps ' + JSON.stringify({ pid: win.pid, window_id: win.window_id, steps });
 };
+
+// A foreground recovery belongs to one failed background action in one loop.
+export const createHybridRecovery = (mode, rpc, runId) => {
+  let pending = false;
+  let lastBackgroundClick = false;
+  const report = async () => {
+    if (mode !== 'smart_hybrid' || pending) return;
+    const response = await rpc('pilot.system2_verdict', { suspected_noop: true, recovery_id: runId });
+    pending = response?.ok === true;
+  };
+  return {
+    async observe(stalled) {
+      if (lastBackgroundClick && stalled) await report();
+      lastBackgroundClick = false;
+    },
+    async execute(send, params, { click = false, visible = true } = {}) {
+      const scoped = pending && visible;
+      pending = false;
+      const rep = await send(scoped ? { ...params, recovery_id: runId } : params);
+      const out = rep?.outcomes?.[0];
+      const background = out?.lane === 'cua_background_ax';
+      lastBackgroundClick = background && click && out.ok;
+      if (background && /\b(background_unavailable|suspected_noop)\b/i.test(out?.detail || '')) {
+        await report();
+        return { ...rep, needsRecovery: true };
+      }
+      return rep;
+    },
+  };
+};
