@@ -1199,7 +1199,12 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     () => sidebarRowModel.rows.some((row) => row.kind === 'xuangene-header'),
     [sidebarRowModel.rows],
   );
-  const { xuangeneReveal, xuangeneHighlight } = useXuangeneReveal(xuangene, showsXuangene, setCollapsedXuangene);
+  const { xuangeneReveal, xuangeneHighlight } = useXuangeneReveal(
+    xuangene,
+    showsXuangene,
+    setCollapsedXuangene,
+    collection.sessionById,
+  );
   const scrollerModel = React.useMemo(() => ({
     rowModel: sidebarRowModel,
     sectionsForRender: orderedSectionsForRender,
@@ -1220,7 +1225,8 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     },
     groupProps,
     xuangeneReveal,
-    xuangeneHighlightTaskId: xuangeneHighlight?.taskId ?? null,
+    xuangeneHighlightTaskId: xuangeneHighlight && 'taskId' in xuangeneHighlight ? xuangeneHighlight.taskId : null,
+    xuangeneHighlightSessionId: xuangeneHighlight && 'sessionId' in xuangeneHighlight ? xuangeneHighlight.sessionId : null,
     getProjectGroupsForDirectory,
   }), [
     getProjectGroupsForDirectory,

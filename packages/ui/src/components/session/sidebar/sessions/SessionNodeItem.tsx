@@ -89,6 +89,7 @@ import { SessionDirectoryMissingError, setSessionWorkState } from '@/sync/sessio
 import { toastSessionWorkFailure } from './sessionWorkFailure';
 import { useSessionWarmingStore, useSessionWarmUntil } from '@/stores/useSessionWarmingStore';
 import { isSpaceDirectory } from '@/lib/spaces/space-route';
+import { xuangeneProjectGroupSessionTitle } from '@/lib/guests/xuangene/projectGroupSession';
 import { sessionGoalStatusColor, sessionGoalStatusLabelKey } from '@/lib/sessionGoalPresentation';
 import { getChatsRootFromDirectory, isChatDirectoryPath } from '@/lib/chatDirectories';
 import { getMultiRunIdentity, sameMultiRunIdentity } from '@/lib/multirun/identity';
@@ -680,7 +681,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
     <Icon name="team" className="size-3 shrink-0 text-muted-foreground" role="img"
       aria-hidden={false} aria-label={leadText['sessions.sidebar.session.leadMark']} />
   ) : null;
-  const sessionTitle = resolvedSession.title || t('sessions.sidebar.session.untitled');
+  const sessionTitle = xuangeneProjectGroupSessionTitle(resolvedSession) || t('sessions.sidebar.session.untitled');
   // Rows with the tree slot open to their subsessions, the Tree view's
   // Chats, Pinned and In work rows included. List is a flat list: a node that
   // still carries children renders as a leaf, without a chevron and without

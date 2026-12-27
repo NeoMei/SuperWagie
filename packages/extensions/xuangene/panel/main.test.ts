@@ -3179,6 +3179,15 @@ describe('项目组工作台', () => {
     expect(text()).toContain('[星河项目]开发工程师');
     expect(buttonByText(panel.document, '打开会话')).toBeTruthy();
     expect(buttonByText(panel.document, '重新加入')).toBeTruthy();
+    const joinButton = buttonByText(panel.document, '加入工作组');
+    const openButton = buttonByText(panel.document, '打开会话');
+    const rejoinButton = buttonByText(panel.document, '重新加入');
+    expect(joinButton.classList.contains('pri')).toBe(true);
+    expect(openButton.classList.contains('pri')).toBe(true);
+    expect(rejoinButton.classList.contains('pri')).toBe(false);
+    const invite = mustFind<HTMLElement>(panel.document, '[data-role="group-invite"]');
+    expect(mustFind<HTMLElement>(invite, '.tags > .tag').textContent).toBe('主空间');
+    expect(mustFind<HTMLElement>(invite, '.m').textContent).toBe('负责开发 · MacBook');
 
     invitesMode = 'fail';
     bindingsMode = 'fail';
@@ -3236,6 +3245,31 @@ describe('项目组工作台', () => {
     });
     expect(panel.document.querySelector('[data-role="group-join"]')).toBeNull();
     expect(panel.toasts).toContain('已加入工作组');
+    expect(panel.opened).toEqual(['ses_model']);
+  });
+
+  test('invite row omits the workspace tag when workspaceName is empty', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: groupService({
+        invites: () => ({ ok: true, payload: { invites: [{ ...inviteRow, workspaceName: '   ' }] } }),
+      }),
+    });
+    await settle();
+    const invite = mustFind<HTMLElement>(panel.document, '[data-role="group-invite"]');
+    expect(invite.querySelector('.tags')).toBeNull();
+    expect(buttonByText(panel.document, '加入工作组').classList.contains('pri')).toBe(true);
+  });
+
+  test('invite row shows the workspace tag exactly like a task row', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: groupService({ invites: () => ({ ok: true, payload: { invites: [inviteRow] } }) }),
+    });
+    await settle();
+    const invite = mustFind<HTMLElement>(panel.document, '[data-role="group-invite"]');
+    expect(mustFind<HTMLElement>(invite, '.tags > .tag').textContent).toBe('主空间');
+    expect(invite.querySelector('.tags > .tag')?.classList.contains('tag')).toBe(true);
   });
 
   test('closing with Escape dismisses the dialog and refreshes the lists', async () => {
@@ -3270,6 +3304,7 @@ describe('项目组工作台', () => {
     expect(panel.serviceCalls.some((call) => call.path === '/group/bind')).toBe(false);
     expect(panel.document.body.textContent).toContain('没能在这个目录建出会话');
     expect(panel.document.querySelector('[data-role="group-join"]')).not.toBeNull();
+    expect(panel.opened).toEqual([]);
 
     const noPrompt = await mountPanel({
       state: 'ready', projects: [],
@@ -3287,6 +3322,7 @@ describe('项目组工作台', () => {
     expect(noPrompt.started).toHaveLength(1);
     expect(noPrompt.serviceCalls.some((call) => call.path === '/group/bind')).toBe(false);
     expect([...noPrompt.document.querySelectorAll('button')].some((button) => button.textContent === '重试绑定')).toBe(false);
+    expect(noPrompt.opened).toEqual([]);
   });
 
   test('bind failure retries on the same session and promotes a conflict to rebind without creating a session', async () => {
@@ -3315,6 +3351,7 @@ describe('项目组工作台', () => {
     expect(bindCalls).toBe(1);
     expect(panel.document.body.textContent).toContain('500');
     expect(buttonByText(panel.document, '重试绑定')).toBeTruthy();
+    expect(panel.opened).toEqual([]);
 
     buttonByText(panel.document, '重试绑定').click();
     await settle(18);
@@ -3326,6 +3363,7 @@ describe('项目组工作台', () => {
     expect(binds[1]?.body).toMatchObject({ sessionId: 'ses_model', rebind: false, promptDispatched: true });
     expect(binds[2]?.body).toMatchObject({ sessionId: 'ses_model', rebind: true, promptDispatched: true });
     expect(panel.document.querySelector('[data-role="group-join"]')).toBeNull();
+    expect(panel.opened).toEqual(['ses_model']);
   });
 
   test('rejoin flow uses rebind=true and starts a new session', async () => {
@@ -3344,7 +3382,7 @@ describe('项目组工作台', () => {
     expect(bound?.body).toMatchObject({
       memberId: 'mem-1', sessionId: 'ses_model', directory: T5, promptDispatched: true, rebind: true, workspaceId: WS_ID,
     });
-    expect(panel.opened).toEqual([]);
+    expect(panel.opened).toEqual(['ses_model']);
   });
 
   test('open-session failure toasts and the row keeps its rejoin entry', async () => {

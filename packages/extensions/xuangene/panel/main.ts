@@ -2991,6 +2991,9 @@ const submitGroupJoin = async (): Promise<void> => {
       groupPickerMount = null;
       toast(t('group.done'), 'success');
       refreshWithTasks();
+      // The join is bound, so the panel can hand the user over: this closes
+      // the panel, hence it runs after the state updates.
+      void host.openSession(outcome.sessionId).catch(() => {});
       return;
     }
     const error = outcome.error;
@@ -3051,6 +3054,9 @@ const retryGroupBindCurrent = async (): Promise<void> => {
       groupPickerMount = null;
       toast(t('group.done'), 'success');
       refreshWithTasks();
+      // The join is bound, so the panel can hand the user over: this closes
+      // the panel, hence it runs after the state updates.
+      void host.openSession(retryInfo.sessionId).catch(() => {});
       return;
     }
     groupJoin = {
@@ -3096,11 +3102,17 @@ const groupSectionsView = (): HTMLElement | null => {
       row.dataset.role = 'group-invite';
       const title = el('div', 't');
       title.append(el('b', '', `${invite.memberName} · ${invite.groupName}`));
+      const workspaceName = invite.workspaceName.trim();
+      if (workspaceName) {
+        const tags = el('div', 'tags');
+        tags.append(el('span', 'tag', workspaceName));
+        title.append(tags);
+      }
       row.append(title);
       const meta = [invite.duty, invite.deviceName].filter((part) => Boolean(part));
       if (meta.length > 0) row.append(el('div', 'm', meta.join(' · ')));
       const acts = el('div', 'acts');
-      acts.append(button(t('group.join'), '', () => {
+      acts.append(button(t('group.join'), 'pri', () => {
         openGroupJoinDialog({
           memberId: invite.memberId,
           workspaceId: invite.workspaceId,
@@ -3133,7 +3145,7 @@ const groupSectionsView = (): HTMLElement | null => {
       const tail = binding.directory.trim() ? pathTail(binding.directory) : '';
       if (tail) row.append(el('div', 'm', tail));
       const acts = el('div', 'acts');
-      acts.append(button(t('group.openSession'), '', () => { void openGroupBindingSession(binding); }));
+      acts.append(button(t('group.openSession'), 'pri', () => { void openGroupBindingSession(binding); }));
       acts.append(button(t('group.rejoin'), '', () => {
         openGroupJoinDialog({
           memberId: binding.memberId,

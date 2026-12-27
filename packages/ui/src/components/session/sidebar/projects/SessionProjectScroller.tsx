@@ -12,7 +12,7 @@ import {
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Button } from '@/components/ui/button';
-import { formatDirectoryName, formatPathForDisplay } from '@/lib/utils';
+import { cn, formatDirectoryName, formatPathForDisplay } from '@/lib/utils';
 import { useI18n } from '@/lib/i18n';
 import { isVSCodeRuntime, requestDirectoryAccess } from '@/lib/desktop';
 import { sessionEvents } from '@/lib/sessionEvents';
@@ -129,6 +129,8 @@ type SessionProjectScrollerModel = {
   xuangeneReveal: { rowKey: string; token: number } | null;
   /** The Xuangene task row drawn highlighted for a couple of seconds. */
   xuangeneHighlightTaskId: string | null;
+  /** The project-group session row under a Xuangene folder drawn highlighted for a couple of seconds. */
+  xuangeneHighlightSessionId: string | null;
   /** Groups for a just-registered directory before its project section renders. */
   getProjectGroupsForDirectory: (directory: string, project: ProjectEntry) => SessionGroup[];
 };
@@ -702,7 +704,14 @@ function SessionProjectScrollerComponent({ model, view, actions }: Props): React
     if (row.kind === 'session') {
       const subtreeContainsEditing = new Set<string>();
       if (nodeContainsSessionId(row.node, model.state.editingId)) subtreeContainsEditing.add(row.node.session.id);
-      return <div onFocusCapture={() => setFocusedRowKey(row.key)} onBlurCapture={() => setFocusedRowKey((current) => current === row.key ? null : current)}>
+      const xuangeneHighlighted = row.key.startsWith('xuangene:folder:')
+        && model.xuangeneHighlightSessionId === row.node.session.id;
+      return <div
+        onFocusCapture={() => setFocusedRowKey(row.key)}
+        onBlurCapture={() => setFocusedRowKey((current) => current === row.key ? null : current)}
+        className={cn(xuangeneHighlighted && 'bg-[color-mix(in_srgb,var(--status-warning)_16%,transparent)]')}
+        data-xuangene-highlight={xuangeneHighlighted ? 'true' : undefined}
+      >
         <SessionTreeItem
           {...model.groupProps}
           node={row.node} depth={row.depth} groupDirectory={row.groupDirectory} projectId={row.projectId}

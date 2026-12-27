@@ -39,6 +39,28 @@ describe('guestSessionTitle', () => {
   test('joins id and title', () => {
     expect(guestSessionTitle(request)).toBe('!12 Fix login');
   });
+
+  test('project-group requests keep the clean title without the member id prefix', () => {
+    expect(guestSessionTitle({
+      ...request,
+      id: 'ccbac319-dda8-421b-900d-126ca5bef53c',
+      title: '[quukk项目组]开发工程师',
+      metadata: {
+        openchamber: {
+          xuangene: {
+            projectGroup: { groupId: 'grp-1', memberId: 'ccbac319-dda8-421b-900d-126ca5bef53c', workspaceId: 'ws-1' },
+          },
+        },
+      },
+    })).toBe('[quukk项目组]开发工程师');
+  });
+
+  test('other guest metadata keeps the id prefix', () => {
+    expect(guestSessionTitle({
+      ...request,
+      metadata: { openchamber: { xuangene: { taskId: 'tsk_01' } } },
+    })).toBe('!12 Fix login');
+  });
 });
 
 describe('guestWorktreeBranch', () => {
