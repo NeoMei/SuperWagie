@@ -2356,7 +2356,7 @@ export const createSuperPilotRuntime = ({
     const wins = Array.isArray(snap?.active_windows) ? snap.active_windows : [];
     const axElements = Array.isArray(snap?.ax_elements) ? snap.ax_elements : [];
     const somTargets = Array.isArray(snap?.som_targets) ? snap.som_targets : [];
-    const somTable = formatSomTargetsTable(somTargets, 72);
+    const somTable = formatSomTargetsTable(somTargets, 112);
     const winSummary = wins
       .slice(0, 6)
       .map((w) => `${w.owner_name}${w.window_title ? `("${w.window_title}")` : ''} [${w.x},${w.y} ${w.width}x${w.height}]`)
@@ -2550,6 +2550,7 @@ export const createSuperPilotRuntime = ({
         const flags = [
           t.role || t.kind || 'Control',
           t.element_token ? 'AX' : '',
+          t.region || '',
           t.single_line ? '单行输入' : (t.editable ? '多行编辑区' : ''),
           t.focused ? '已聚焦' : '',
         ].filter(Boolean).join(' ');
@@ -2724,9 +2725,9 @@ export const createSuperPilotRuntime = ({
           use_prewarmed: false,
           include_jpeg_b64: true,
           include_ax: true,
-          // Fast-path (<120ms): run native AX + SoM badges concurrently; only invoke cropped ANE-OCR (~200ms)
-          // when a previous click stalled (non-AX custom popup) or when using a text-only planner!
-          include_ocr: textOnlyPlannerActive || prevClickStalled,
+          // Custom controls and dialogs may be absent from AX on the first observation.
+          include_ocr: step === 1 || textOnlyPlannerActive || prevClickStalled,
+          first_pass_ocr: step === 1 && !textOnlyPlannerActive,
           include_som: true,
           include_driver: currentMode !== 'guide' && currentMode !== 'dry_run' && !agentTab,
           prefer_target_window: currentMode !== 'guide',
@@ -2746,7 +2747,7 @@ export const createSuperPilotRuntime = ({
         const menuItems = Array.isArray(snap?.menu_items) ? snap.menu_items : [];
         const imageSize = snap?.image_size || null;
         const somTargets = Array.isArray(snap?.som_targets) ? snap.som_targets : [];
-        const somTable = formatSomTargetsTable(somTargets, 78);
+        const somTable = formatSomTargetsTable(somTargets, 112);
         const menuSummary = menuItems.length > 0 ? menuItems.slice(0, 44).join(' | ') : '';
         const vlmImageB64 = snap?.som_jpeg_b64 || snap.jpeg_b64;
 
@@ -2837,7 +2838,7 @@ export const createSuperPilotRuntime = ({
 
         const systemPromptText =
           '你是犇马领航伴侣（SuperPilot）的通用桌面与浏览器视觉规划智能体（Set-of-Mark Multimodal ReAct Agent）。\n'
-          + '当前截图中已用彩色边框与数字标签 [1]..[N] 标出了所有可交互控件与输入区（绿色=可输入文本框/富文本编辑区，橙色=无障碍按钮/控件，青色=端侧OCR视觉文字/弹窗项），并与下方【Set-of-Mark 控件编号表】一一对应！\n'
+          + '截图仅对无文字或重名控件作稀疏标注，完整编号见控件表。优先处理 modal 弹窗，再看 main 主区、toolbar 工具栏和 sidebar 侧栏。\n'
           + '请结合用户意图自主推理、拆解动作并在正确位置执行正确操作，只输出严格合法单行或多行 JSON（不要 Markdown 代码块；JSON 字符串内部若需引用词语请一律用单引号 \'\' 或中文书名号/引号「」，严禁在 JSON 字符串值内部裸写未转义的英文双引号 "）：\n'
           + '{"intent":"execute|answer|ignore_ambient","thought":"简明观察与推理（80字内）","expected_change":"本步执行后预期的界面/数值变化（30字内）","plan_steps":["仅第1步输出完整拆解步骤，第2步起留空数组[]"],"memory_note":"需跨窗口记住的已读信息（无则留空）","done":false,"step_label":"本步简述","actions":[{"type":"click_menu|click|double_click|right_click|type_into|type|delete_line|delete_text|press|scroll|open_app|activate_app|open_url|web_click|web_fill|web_select|web_press|set_value|select|point|overlay_circle|overlay_clear|wait|none","menu":"","ref_id":"","value":"","target_id":0,"target_desc":"","point":[],"name":"","url":"","text":"","mode":"chars","count":1,"replace":false,"press_enter":false,"keys":"","direction":"down","amount":5}],"reply":"完成后给用户的自然口语汇报"}\n'
           + '带 AX 标志的控件优先用 target_id 操作。set_value 仅设置空输入框或按要求替换，select 通过 value 选择下拉项。追加文字用 type_into。\n'
@@ -2845,7 +2846,7 @@ export const createSuperPilotRuntime = ({
           + '通用操控基本原理（定位与规划解耦的双专职 GUI CUA 架构，不依赖特定应用死规则）：\n'
           + '1. 【三级零误差定位优先级（原生菜单 click_menu > Set-of-Mark #target_id > 专职 Grounder target_desc+point）】：\n'
           + '   - **优先级 1（原生顶栏菜单 `click_menu`）**：若目标动作（如新建笔记/新建窗口/新建标签页、保存、撤销、重做、查找、移到废纸篓等）直接出现在下方【当前应用可用原生顶栏菜单】中，优先执行 `{"type": "click_menu", "menu": "文件 > 新建..."}`！系统通过 macOS `AXMenuBar` IPC 直接触发，100% 零像素误差、零鼠标移动、不受弹窗或侧边栏过滤遮挡！\n'
-          + '   - **优先级 2（Set-of-Mark `#target_id`）**：点击界面按钮或向指定输入框写字时，查看截图中画在控件上的彩色编号 `[编号]` 与【控件编号表】，填入 `"target_id": 编号`。\n'
+          + '   - **优先级 2（Set-of-Mark `#target_id`）**：点击界面按钮或向指定输入框写字时，查看【控件编号表】和截图，填入 `"target_id": 编号`。\n'
           + '   - **优先级 3（解耦视觉定位 `target_desc` + `point`）**：仅当目标是没有 `[编号]` 的自绘图标、空白画布或大编辑框内的特定某一行文字时，设 `"target_id": 0`，在 `"target_desc"` 写清目标控件/目标行的精确视觉特征（如 `"正文第二行‘待办二’文字"` 或 `"右上角漏斗筛选图标"`）并填 `"point": [x, y]`（系统会自动调用专职 GUI Grounder 二次校准亚像素中心！）。\n'
           + '2. 【在正确输入框做正确输入（type_into）】：\n'
           + '   - 向任意输入框/搜索框/标题栏/正文编辑区写字，统一使用 `"type": "type_into", "target_id": 编号(或"point":[x,y]), "text": "内容"`（注意控件表中的 `val` 字段用 `↵` 表示已存在的换行符；若 `val` 中已包含你刚输入的两行内容 `第一行↵第二行`，说明输入已完全成功，切勿再次点击同一 `RichEditor` 重复输入！）。\n'
@@ -2874,10 +2875,11 @@ export const createSuperPilotRuntime = ({
               + `最近操作应用: ${lastTargetAppName || '无'} | 跨步记忆便签: ${workingMemoryNotes.join(' | ') || '无'}\n`
               + `活跃窗口列表: ${winSummary || '无'}${imageSize ? ` | 截图分辨率: ${imageSize.width}x${imageSize.height}` : ''}\n`
               + (usingBgTarget && targetWin ? `【当前后台目标窗口】: ${targetWin.owner_name}${targetWin.window_title ? `("${targetWin.window_title}")` : ''} [${capX},${capY} ${capW}x${capH}]\n` : '')
+              + (snap.ocr_deferred ? '当前帧文字识别未及时返回，按截图检查自绘弹窗。\n' : '')
               + (page ? `网页 DOM 引用表（后台标签页可能与桌面截图不同）\n${page.table}\n` : '')
               + (menuSummary ? `【当前应用可用原生顶栏菜单（click_menu 100%零误差直达，优先于猜小图标）】:\n${menuSummary}\n` : '')
               + (diffNotes.length > 0 ? `【上一步执行后的界面客观变化反馈】:\n${diffNotes.join('\n')}\n` : '')
-              + (somTable ? `【当前画面 Set-of-Mark 控件编号表（与截图中彩色 [编号] 一一对应）】:\n${somTable}\n` : '')
+              + (somTable ? `【当前画面 Set-of-Mark 控件编号表（含未标注项）】:\n${somTable}\n` : '')
               + `已执行步骤: ${executedHistory.join(' -> ') || '无（第1步）'}\n`
               + `用户目标: ${goal}`,
           },

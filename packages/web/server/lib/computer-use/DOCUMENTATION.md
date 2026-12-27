@@ -78,3 +78,13 @@ ordinary clicks and typing. Setting a value or choosing an option requires AX.
 A SmartHybrid verdict for an ineffective background step carries the current
 loop id. Only the next matching execution can consume it. A foreground failure,
 a sparse AX tree or a stale handle does not request foreground input.
+
+The first planner observation requests local OCR. The daemon starts it after
+capture while the native tree and driver read are in flight. The planner gets
+the original capture resolution and the complete numbered table. Only unnamed
+or duplicate AX labels receive badges. An empty badge set uses the clean JPEG.
+On a first visual pass with at least 32 AX results and no identified modal,
+the native worker waits up to 100 ms from capture start for OCR. It reports
+a missed deadline explicitly and discards late results. Sparse and modal
+windows have a longer wait. Text-only planning and corrective reads request
+full OCR.
