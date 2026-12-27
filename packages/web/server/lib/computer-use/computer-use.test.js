@@ -1519,7 +1519,9 @@ describe('computer-use config ownership', () => {
             }
             plannerTurn += 1;
             const plan =
-              plannerTurn === 1
+              plannerTurn === 2
+                ? '{"intent":"execute","done":false,"actions":[{"type":"click","target_id":0,"target_desc":"工具栏右侧漏斗筛选自绘图标"}]}'
+                : plannerTurn === 1
                 ? '{"intent":"execute","thought":"先调原生菜单新建，再由专职Grounder精确定位自绘图标","expected_change":"新建并点击自绘图标","plan_steps":["1. 触发原生菜单新建","2. 点击无编号自绘筛选图标"],"done":false,"step_label":"新建并点击筛选图标","actions":[{"type":"click_menu","menu":"文件 > 新建"},{"type":"click","target_id":0,"target_desc":"工具栏右侧漏斗筛选自绘图标","point":[600,250]}],"reply":""}'
                 : '{"intent":"execute","thought":"界面已完成操作","done":true,"step_label":"完成校验","actions":[{"type":"none"}],"reply":"已通过双专职模型完成菜单直调与精准打点。"}';
             return new Response(
@@ -1556,7 +1558,7 @@ describe('computer-use config ownership', () => {
 
       // Compound goal runs OSWorld CUA Planner (`qwen3.8-max` with `reasoning_effort: "low"`) on Step 1,
       // delegates unnumbered `target_desc` pixel targeting to dedicated GUI Grounder (`qwen3-vl-plus`),
-      // and verifies completion on Step 2!
+      // and reobserves after the menu before asking for a new grounded click.
       const st = await runtime.superpilot.sendChat({
         text: '在 Antigravity 犇马演练窗口新建文档，然后点击筛选图标',
         attachScreen: true,
@@ -1564,6 +1566,7 @@ describe('computer-use config ownership', () => {
       });
       expect(requestedCalls.some((c) => c.model === 'qwen3.8-max' && c.reasoning_effort === 'low')).toBe(true);
       expect(requestedCalls.some((c) => c.model === 'qwen3-vl-plus' && c.isGrounder)).toBe(true);
+      expect(plannerTurn).toBe(3);
       expect(st.fastModel).toBe('qwen3-vl-plus');
       expect(st.verifyModel).toBe('qwen3.8-max');
       expect(st.feed.some((f) => String(f.tierBadge || '').includes('原生 AXMenuBar 直调'))).toBe(true);

@@ -2,6 +2,7 @@ import { createTrajectory } from './superpilot-trajectory.js';
 import { confirmInputTarget, desktopActions, desktopCommand, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
 import { createHybridRecovery, nativeCommand, resolveTargetRef } from './superpilot-native.js';
 import { checkedBrowserCommand, readBrowserPage, requiresBrowserRef } from './superpilot-browser.js';
+import { speculate } from './superpilot-batch.js';
 import { assertGoal } from './superpilot-assert.js';
 import { createCycleGuard, stepBudget } from './superpilot-budget.js';
 import { execFile, spawn } from 'node:child_process';
@@ -2629,6 +2630,7 @@ export const createSuperPilotRuntime = ({
     let announcedPlan = false;
     let finalSummary = '';
     let reachedDone = false;
+    let pendingBatch = null;
     let driverDiff = '';
     let agentTab = null;
     let visualFallback = false;
@@ -2872,7 +2874,7 @@ export const createSuperPilotRuntime = ({
           + '   - 若要**替换**单行输入框内原有的默认占位标题（如“无标题…”、“Untitled”）或旧文本，设 `"replace": true`（系统会自动三击单行替换；在用户未要求删除/清空时严禁擅自发 `cmd+a` 或 `backspace` 清空已有文档，若用户明确要求删除某行、删除文字或删除文件则按第 6 条执行！）。\n'
           + '3. 【单步界面切换 vs 同屏连贯动作】：\n'
           + '   - 凡会改变界面结构的动作——打开/切换应用(`open_app`/`activate_app`)、打开网址(`open_url`)、或点击/右击会弹出下拉菜单/右键菜单/对话框/视图切换的控件——本轮 `"actions"` **只放这 1 个动作**并设 `"done": false`！等下一轮从【界面变化反馈】和最新截图中看到新弹出的菜单项 `#编号` 或新界面后，再点击下一步！\n'
-          + '   - 当同一界面内多个目标控件**已在当前截图全部可见**（例如空白编辑页已打开，依次写标题、写多行正文、按 `cmd+s` 保存；或计算器按钮已可见，依次按键计算），可在 `"actions"` 数组中一次给出 1~10 个连贯动作！\n'
+          + '   - 当同一界面内多个目标控件**已在当前截图全部可见**（例如空表单中依次为多个可见 AX 输入框设置值，每步必须有明确 target_id），可在 `"actions"` 数组中一次给出 1~10 个连贯动作。仅在前一步写入或聚焦已确认时继续，其余动作请单独规划。\n'
           + '4. 【新建文稿/笔记的通用空白态核验与保存铁律】：当用户要求“新建”任何文档/笔记/备忘录并写入内容时：\n'
           + '   - 必须通过窗口内的新建按钮（如 `+` / 新建图标）或系统通用新建快捷键 `{"type":"press","keys":"cmd+n"}` 创建新页；若窗口侧边栏当前处于搜索框过滤状态（搜索框右侧有「清空」或 `×` 遮住了主列表与新建按钮）或处于单篇子视图而找不到新建按钮，先点击搜索框右侧的「清空 / `×`」编号、点击顶部面包屑上级目录返回主列表、或发送 `cmd+n`！\n'
           + '   - **严禁在未进入空白新页前写字**：在执行任何 `type_into` / `type` 之前，必须核对当前编辑区是否已是全新空白页（标题/正文为空或“无标题/Untitled”）！如果画面上依然显示着此前的旧文档标题与旧正文，说明还没有真正新建成功，绝对禁止往旧文档上写字，必须继续完成新建流程！\n'
@@ -2884,6 +2886,11 @@ export const createSuperPilotRuntime = ({
           + '   - **删除文件 / 文件夹 / 列表文档**：先定位该文件或列表项 `#target_id`，单步执行 `{"type": "right_click", "target_id": 编号}` 打开右键菜单（`done: false`），下一轮点击弹出菜单中的「移到废纸篓 / 删除 / Move to Trash」（或在访达 Finder 单击选中该文件后执行 `{"type": "press", "keys": "cmd+backspace"}`）。\n'
           + '7. 若 `viaVoice=true` 且明显是与旁人闲聊（非对助手说话），返回 `"intent": "ignore_ambient", "done": true, "actions": [{"type": "none"}]`。严禁未点名向 Antigravity / 犇马 自身窗口输入或删除文字！';
 
+        const continuation = !page && !prevClickStalled && pendingBatch
+          ? pendingBatch(somTargets, targetWin, snap.outcome?.raw_changed_ratio)
+          : null;
+        if (pendingBatch && !continuation) diffNotes.push('同屏操作预期与新画面不符，已丢弃后续步骤，请重新规划。');
+        pendingBatch = null;
         const history = trajectory.messages(snap.planner_window);
         const frameId = snap.outcome?.stored?.frame_id ?? step;
         const userPromptParts = [
@@ -2914,7 +2921,7 @@ export const createSuperPilotRuntime = ({
           prevClickStalled || axElements.length < 6 || (step === 1 && (isCompoundOrReasoningGoal(goal) || isNewDocCreationGoal)),
         );
 
-        let rawPlan = await callUniHubMultimodalJson({
+        let rawPlan = continuation ? null : await callUniHubMultimodalJson({
           systemPrompt: systemPromptText,
           userParts: userPromptParts,
           history,
@@ -2924,7 +2931,7 @@ export const createSuperPilotRuntime = ({
         });
 
         if (myRunToken !== activeLoopToken) break;
-        let plan = extractJsonFromText(rawPlan);
+        let plan = continuation || extractJsonFromText(rawPlan);
         if (!plan || typeof plan !== 'object') {
           if (lastUniHubBillingError) break;
           rawPlan = await callUniHubMultimodalJson({
@@ -2987,7 +2994,7 @@ export const createSuperPilotRuntime = ({
           break;
         }
         trajectory.append({ frameId, diff: diffNotes.join(' | ') || curFocusedSig || activeTargetOwner,
-          parts: userPromptParts, plan, actions: rawActions });
+          parts: userPromptParts, plan, actions: rawActions.slice(0, 1) });
         let reobserve = false;
         let mutatedUiThisTurn = false;
         let stoppedLoopEarly = false;
@@ -3025,13 +3032,13 @@ export const createSuperPilotRuntime = ({
           return rep;
         };
 
-        for (let aIdx = 0; aIdx < rawActions.length; aIdx += 1) {
+        for (const candidate of rawActions.slice(0, 1)) {
           await waitIfUserSpeakingBargeIn();
           if (myRunToken !== activeLoopToken) {
             stoppedLoopEarly = true;
             break;
           }
-          const act = (rawActions[aIdx] && typeof rawActions[aIdx] === 'object') ? rawActions[aIdx] : { type: 'none' };
+          const act = (candidate && typeof candidate === 'object') ? candidate : { type: 'none' };
           let actType = String(act.type || 'none').toLowerCase();
           if (actType === 'web_open') actType = 'open_url';
           if (actType === 'click_and_type' || actType === 'triple_click_and_type') {
@@ -3256,6 +3263,7 @@ export const createSuperPilotRuntime = ({
             reobserve = true;
             if (out?.ok) {
               mutatedUiThisTurn = true;
+              pendingBatch = speculate(rawActions, somTargets, targetWin);
               const observation = extractJsonFromText(out.detail);
               driverDiff = observation?.diff || JSON.stringify(observation?.counts || {});
             } else if (!['stale_ref', 'background_unavailable', 'suspected_noop'].includes(out?.detail)) {
@@ -3632,24 +3640,20 @@ export const createSuperPilotRuntime = ({
               });
             }
           }
-
-          if (reobserve || ['open_app', 'activate_app', 'focus_app', 'open_url'].includes(actType)) break;
-          if (aIdx + 1 < rawActions.length && mutatedUiThisTurn && !(await settle())) {
-            mutatedUiThisTurn = false;
-            reobserve = true;
-            break;
-          }
         }
 
         if (stoppedLoopEarly || myRunToken !== activeLoopToken) {
           break;
         }
 
-        if (mutatedUiThisTurn && !stoppedLoopEarly) {
+        if (mutatedUiThisTurn) {
           const opening = ['open_app', 'activate_app', 'focus_app', 'open_url', 'focus_window'].includes(lastActTypeThisTurn);
-          if (!(await settle(opening ? 1800 : 850))) reobserve = true;
+          if (!(await settle(opening ? 1800 : 850))) {
+            pendingBatch = null;
+            reobserve = true;
+          }
         }
-        if (reobserve) continue;
+        if (reobserve || rawActions.length > 1) continue;
         if (plan.done === true) {
           if (currentMode === 'dry_run') {
             finalSummary = '演练结束，未执行真实操作。';

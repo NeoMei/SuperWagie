@@ -166,3 +166,11 @@ goal and a fresh capture or the exact agent tab. It receives no prior success
 claim. DOM and AX evidence must quote observed content. Missing, masked or
 inconclusive evidence stops execution without replay. Dry runs report a
 simulation and make no claim about the desktop.
+
+### Why a batch still reads each intermediate screen
+
+Only visible token-backed targets can continue without another planner call.
+Each successful edit or focus change must match its expected diff. A fresh
+window, changed unrelated field, modal, idle timeout, missing or ambiguous
+control, or unchanged token discards the remaining actions. Every surviving
+step uses the fresh id and passes the same guards as an individual action.

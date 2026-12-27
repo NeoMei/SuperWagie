@@ -107,6 +107,45 @@ it('rejects a reused capture id even if a verifier would approve', async () => {
   expect(feed.at(-1).ok).toBe(false);
 });
 
+const fields = (seq, value = '') => ['Title', 'Body'].map((label, i) => ({
+  id: 10 * seq + i, cx: 40, cy: 40 + i * 50, driver_role: 'AXTextField',
+  label, driver_label: label, role: 'Input', editable: true, single_line: true,
+  value: i ? '' : value, element_token: 's0000000' + seq + ':' + i,
+}));
+const writePair = { done: false, actions: [
+  { type: 'set_value', target_id: 10, value: 'Alpha' },
+  { type: 'set_value', target_id: 11, value: 'Beta' },
+] };
+
+it('observes every write and remaps the next visible field without another planner call', async () => {
+  const { actions, requests, reads } = await simulate({
+    plans: [writePair, done], frames: [
+      frame(1, fields(1)), frame(2, fields(2, 'Alpha')), frame(3, fields(3, 'Alpha')), frame(4, fields(4, 'Alpha')),
+    ], verdict: { satisfied: false },
+  });
+  expect(actions).toHaveLength(2);
+  expect(actions[0]).toContain('s00000001:0');
+  expect(actions[1]).toContain('s00000002:1');
+  expect(actions[1]).not.toContain('s00000001');
+  expect(reads).toBe(4);
+  expect(requests).toHaveLength(3);
+  expect(requests[1]).toHaveLength(6);
+});
+
+it('discards a speculative tail on a noop, modal, window switch, unrelated edit or stale snapshot', async () => {
+  for (const next of [
+    frame(2, fields(2)), frame(2, [...fields(2, 'Alpha'), { region: 'modal' }]),
+    { ...frame(2, fields(2, 'Alpha')), target_window: { ...win, window_id: 4 } },
+    frame(2, fields(2, 'Alpha').map((t, i) => i ? { ...t, value: 'other' } : t)),
+    frame(2, fields(1, 'Alpha')),
+  ]) {
+    const { actions, requests } = await simulate({ plans: [writePair, done],
+      frames: [frame(1, fields(1)), next, frame(3)], verdict: { satisfied: false } });
+    expect(actions).toHaveLength(1);
+    expect(JSON.stringify(requests[1])).toContain('已丢弃后续步骤');
+  }
+});
+
 it('uses the 24th planning round and retains at most four images per request', async () => {
   const frames = Array.from({ length: 24 }, (_, index) => frame(index + 1, [{ id: 1, value: String(index) }]));
   const plans = Array.from({ length: 23 }, () => ({ actions: [{ type: 'press', keys: 'tab' }] }));
