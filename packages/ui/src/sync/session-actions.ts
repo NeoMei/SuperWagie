@@ -52,9 +52,8 @@ import { isSessionAdmitted } from "./pending-descendant-requests"
 import type { State } from "./types"
 import { withUserWorkTitle } from "@/lib/sessionWorkTitle"
 import { opencodeClient, type SyntheticContextInput } from "@/lib/opencode/client"
-import { ConversationRevertRefused, changeConversationRevert, isConversationRevert } from "@/lib/opencode/conversation-revert"
+import { changeConversationRevert, isConversationRevert } from "@/lib/opencode/conversation-revert"
 import { findMessagePageItem } from "@/lib/opencode/messagePaging"
-import { spaceIdOfDirectory } from "@/lib/spaces/space-route"
 import { toJsonRecord } from "@/lib/opencode/json"
 import { ascendingId } from "@/lib/opencode/ids"
 import { mergeSessionDirectoryMetadata, resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
@@ -88,7 +87,7 @@ import { requestSessionArchiveBatch, requestSessionLinksUpdate, requestSessionMe
 import { registerBulkArchiveEchoes, releaseBulkArchiveEchoes } from "./bulk-archive-echo"
 import { markSessionUnreadSeen } from "./session-unread"
 import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch"
-import { isRelayModeActive } from "@/lib/relay/runtime-tunnel"
+import { watchLiveReconnection } from "./live-reconnection"
 import { getErrorStatus, isAmbiguousSendFailure } from "./send-failure-classification"
 import { getStaleRunningToolMessageID } from "./materialization"
 import { promoteRestoredSessionOrdering } from "./session-ordering"
@@ -479,26 +478,24 @@ function connectionLostError(): Error {
 // inside the same grace window so stale disconnected state can recover quickly.
 // A relayed round trip crosses the relay twice (client -> relay -> host and
 // back), so a healthy but distant host can easily need more than 500 ms.
-const CONNECTION_GRACE_MS = 2000
-const CONNECTION_PROBE_MS = 500
-const RELAY_CONNECTION_GRACE_MS = 3000
-const RELAY_CONNECTION_PROBE_MS = 3000
+const CONNECTION_GRACE_MS = 3000
 export async function waitForConnectionOrThrow(): Promise<void> {
+  const isCurrentRuntime = captureRuntimeInstance()
   // Before the page's first connection, wait for OpenCode to start instead of
   // failing after the short reconnect grace below.
   await waitForOpenCodeStartup()
-  const relayed = isRelayModeActive()
-  const deadline = Date.now() + (relayed ? RELAY_CONNECTION_GRACE_MS : CONNECTION_GRACE_MS)
-  const probeMs = relayed ? RELAY_CONNECTION_PROBE_MS : CONNECTION_PROBE_MS
-  while (Date.now() < deadline) {
-    if (useConfigStore.getState().isConnected) return
-    const remainingMs = deadline - Date.now()
-    if (remainingMs <= 0) break
-    if (await useConfigStore.getState().probeConnection({ timeoutMs: Math.min(probeMs, remainingMs) })) return
-    const sleepMs = Math.min(100, deadline - Date.now())
-    if (sleepMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, sleepMs))
+  if (useConfigStore.getState().isConnected) return
+  const deadline = Date.now() + CONNECTION_GRACE_MS
+  const { reconnected, stop } = watchLiveReconnection(isCurrentRuntime)
+  try {
+    while (Date.now() < deadline) {
+      const probe = useConfigStore.getState().probeConnection({ timeoutMs: deadline - Date.now() })
+      if (await Promise.race([reconnected, probe])) return
+      const sleepMs = Math.max(0, Math.min(100, deadline - Date.now()))
+      if (await Promise.race([reconnected, new Promise<false>((resolve) => setTimeout(() => resolve(false), sleepMs))])) return
     }
+  } finally {
+    stop()
   }
   throw connectionLostError()
 }
@@ -648,33 +645,6 @@ async function readRevertMode(sessionId: string, directory: string | null | unde
   const { revert } = await opencodeClient.getSession(sessionId, directory)
   if (revert?.messageID !== expectedMessageID) throw new Error("The staged rewind changed")
   return !isConversationRevert(revert)
-}
-
-async function assertConversationRevertSafe(
-  root: { sessionId: string; directory: string | null | undefined },
-  descendants: DescendantSession[],
-  cutoff: number,
-  assertCurrent: () => void,
-): Promise<void> {
-  const affected: Array<{ sessionId: string; directory: string | null | undefined }> = [root]
-  for (const { session, directory } of descendants) {
-    assertCurrent()
-    const found = await findMessagePageItem(
-      session.id,
-      ({ info }) => info.role === "user" && info.time.created >= cutoff,
-      { order: "asc", requireComplete: true },
-      directory,
-    )
-    assertCurrent()
-    if (found) affected.push({ sessionId: session.id, directory })
-  }
-  if (new Set(affected.map(({ directory }) => spaceIdOfDirectory(directory) ?? "host")).size !== 1) {
-    throw new ConversationRevertRefused("unsupported")
-  }
-  if (affected.length > 1) throw new ConversationRevertRefused("cascade")
-  if (affected.some(({ sessionId }) => isSessionBusyNow(sessionId))) {
-    throw new Error("Cannot rewind while a session is active")
-  }
 }
 
 async function clearWithoutFileRestore(
@@ -3306,12 +3276,9 @@ async function stageMessageRevert(
   let conversationRevertedSession: Session | undefined
   let descendants: DescendantRevert[] = []
   if (files === false) {
-    await assertConversationRevertSafe(
-      { sessionId, directory },
-      getDescendantSessions(sessionId),
-      descendantRevertCutoff(store.getState(), targetMessage),
-      assertCurrent,
-    )
+    if (isSessionBusyNow(sessionId)) {
+      throw new Error("Cannot rewind while a session is active")
+    }
     await changeConversationRevert(sessionId, { messageID: revertMessageID, expectedMessageID: redoFrom }, directory)
     assertCurrent()
     conversationRevertedSession = await opencodeClient.getSession(sessionId, directory)

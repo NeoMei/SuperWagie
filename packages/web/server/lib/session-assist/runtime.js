@@ -5,10 +5,29 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { OpenCode } from '@opencode/client';
+import { z } from 'zod';
 import { readMergedSettingsSync } from '../opencode/settings-files.js';
-import { isString } from '../shared/guards.js';
+import { sessionParentId } from '../session-lineage.js';
+import { isRecord, isString } from '../shared/guards.js';
 import { loadAssistContext, newestContentId } from './context.js';
 import { buildAssistPrompt, buildAssistSystemPrompt } from './prompt.js';
+import { NO_REPLIES, readReplies } from './replies.js';
+
+const storedRecap = z.object({
+  openchamber: z.object({ assist: z.object({ recap: z.string().trim().min(1), generatedAt: z.number().catch(0) }) }),
+});
+
+export const sessionAssistPatch = (assist, reason) => (current) => {
+  if (reason === 'revert') {
+    const namespace = current?.openchamber;
+    if (!isRecord(namespace) || (!namespace.assist && !namespace.lastRecap)) return null;
+    return { openchamber: { assist: null, lastRecap: null } };
+  }
+  if (assist?.recap) return { openchamber: { assist, lastRecap: null } };
+  const lastRecap = storedRecap.safeParse(current).data?.openchamber.assist;
+  if (lastRecap) return { openchamber: { assist, lastRecap } };
+  return { openchamber: { assist } };
+};
 
 const OPENCHAMBER_SETTINGS_FILE = path.join(
   process.env.OPENCHAMBER_DATA_DIR
@@ -26,8 +45,9 @@ const getSessionAssistTargets = () => {
 };
 
 const IDLE_QUIET_MS = 60_000;
+const REPLIES_SETTLE_MS = 1_000;
+const REPEATED_IDLE_MS = 5_000;
 const RECAP_CHAR_LIMIT = 320;
-const SUGGESTION_CHAR_LIMIT = 500;
 const FETCH_TIMEOUT_MS = 5_000;
 const GENERATION_TIMEOUT_MS = 120_000;
 // Enough records to look past the idle marker and a couple of switches.
@@ -70,7 +90,7 @@ const extractJsonObject = (value) => {
         return parsed;
       }
     } catch {
-      // keep scanning — models wrap JSON in prose sometimes
+      // keep scanning, models sometimes wrap JSON in prose
     }
   }
   return null;
@@ -104,10 +124,10 @@ const extractUserMessage = (payload) => {
 };
 
 /**
- * The recap and the suggestion live in OpenChamber's own session metadata
- * store: OpenCode 2.x accepts session metadata only when a session is created.
- * `persistSessionAssist(sessionID, directory, assist)` writes it; without that
- * seam the runtime stays inert rather than generating text it cannot save.
+ * The recap and the suggested replies live in OpenChamber's own session
+ * metadata store: OpenCode 2.x accepts session metadata only when a session is
+ * created. `persistSessionAssist(sessionID, directory, assist, reason)` writes
+ * it; without that seam the runtime stays inert.
  */
 export const createSessionAssistRuntime = ({
   buildOpenCodeUrl,
@@ -139,6 +159,7 @@ export const createSessionAssistRuntime = ({
   const ready = new Map();
   // Sessions holding an assist this process wrote, keyed to their directory.
   const persisted = new Map();
+  const started = new Map();
   // Sessions announced as waiting for an assist, keyed to their directory.
   const announced = new Map();
   let stopped = false;
@@ -166,18 +187,27 @@ export const createSessionAssistRuntime = ({
     clearTimer(sessionId);
     gates.delete(sessionId);
     ready.delete(sessionId);
+    started.delete(sessionId);
     inflight.get(sessionId)?.controller.abort();
     announce(sessionId);
   };
 
-  // A new turn makes the stored recap and suggestion describe an older turn:
-  // delete them so "has a suggestion" in metadata means the same everywhere.
+  // A new turn makes the stored recap and replies describe an older turn:
+  // retire the active assist while `sessionAssistPatch` preserves `lastRecap`.
   const retireStored = (sessionId, directory) => {
     if (!persisted.has(sessionId)) return;
     const storedDirectory = persisted.get(sessionId);
     persisted.delete(sessionId);
     Promise.resolve(persistSessionAssist(sessionId, directory || storedDirectory, null))
       .catch(() => console.warn('[session-assist] failed to retire a stale assist'));
+  };
+
+  const localSkipNotices = new Set();
+  const reportLocalSkip = (providerID, modelID) => {
+    const key = `${providerID}/${modelID}`;
+    if (localSkipNotices.has(key)) return;
+    localSkipNotices.add(key);
+    console.log(`[session-assist] skipped: ${key} is served from a local endpoint and is the session's own model, so a side request would evict its prompt cache. Set a different Small Model to get a recap or suggested replies`);
   };
 
   const generateAssist = async (sessionId, directory, signal, allowed) => {
@@ -205,9 +235,9 @@ export const createSessionAssistRuntime = ({
     checkCurrent();
     // Reverted history is not the active conversation. A new prompt clears
     // the revert boundary before its next idle event.
-    if (session?.id === sessionId) lineage?.remember(sessionId, session.parentID ?? null);
-    if (session?.id !== sessionId || session.parentID || session.revert?.messageID) return;
-    // An archived session is put away: no recap or suggestion is generated for it.
+    if (session?.id === sessionId) lineage?.remember(sessionId, sessionParentId(session));
+    if (session?.id !== sessionId || sessionParentId(session) || session.revert?.messageID) return;
+    // An archived session is put away: no recap or replies are generated for it.
     if (await isSessionArchived(sessionId)) return;
     const context = await loadAssistContext({
       signal,
@@ -231,7 +261,10 @@ export const createSessionAssistRuntime = ({
     // session's model was picked (fallback or an explicit Small Model).
     if (described.localEndpoint
       && described.providerID === preferredProviderID
-      && described.modelID === preferredModelID) return;
+      && described.modelID === preferredModelID) {
+      reportLocalSkip(preferredProviderID, preferredModelID);
+      return;
+    }
     const system = buildAssistSystemPrompt(targets);
     const prompt = buildAssistPrompt(turns, targets, described.inputCharBudget - system.length - 512);
     if (!prompt) return;
@@ -244,17 +277,13 @@ export const createSessionAssistRuntime = ({
       });
     } catch (error) {
       if (!signal.aborted && Number(error?.statusCode) !== 404 && !QUIET_FAILURE_CODES.has(error?.code)) {
-        // Keep the cause: a bare "generation failed" hides whether this was a
-        // cold-start 503, a provider rejection, or a bug, which is exactly what
-        // the operator needs to tell a transient startup from a permanent one.
         console.warn('[session-assist] generation failed', describeGenerationFailure(error));
       }
       return;
     }
     checkCurrent();
     const structured = extractJsonObject(generated?.text);
-    let recap = targets.recap && typeof structured?.recap === 'string' ? structured.recap.trim().slice(0, RECAP_CHAR_LIMIT) : '';
-    let suggestion = targets.suggestion && typeof structured?.suggestion === 'string' ? structured.suggestion.trim().slice(0, SUGGESTION_CHAR_LIMIT) : '';
+    let recap = targets.recap && isString(structured?.recap) ? structured.recap.trim().slice(0, RECAP_CHAR_LIMIT) : '';
     const hasCyrillic = (text) => /[\u0400-\u04FF]/.test(text);
     const hasCjk = (text) => /[\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/.test(text);
     // Quoted source and assistant replies cannot authorize a different script.
@@ -262,8 +291,10 @@ export const createSessionAssistRuntime = ({
     const scriptMismatch = (text) => prompt.language && ((hasCyrillic(text) && !hasCyrillic(prompt.language))
       || (hasCjk(text) && !hasCjk(prompt.language)));
     if (recap && scriptMismatch(recap)) recap = '';
-    if (suggestion && scriptMismatch(suggestion)) suggestion = '';
-    if (!recap && !suggestion) return;
+    let answer = targets.suggestion ? readReplies(structured, last.text) : NO_REPLIES;
+    answer = { ...answer, replies: answer.replies.filter((reply) => !scriptMismatch(reply)) };
+    const isEmpty = () => !recap && !answer.quote && answer.replies.length === 0;
+    if (isEmpty()) return;
     // v2 lists newest first. The answer is followed by its `idle` marker and
     // possibly a model or agent switch, so read a short tail and compare the
     // newest content record rather than the newest record.
@@ -281,11 +312,12 @@ export const createSessionAssistRuntime = ({
     checkCurrent();
     const enabled = getTargets();
     if (!enabled.recap || !allowed.recap) recap = '';
-    if (!enabled.suggestion || !allowed.suggestion) suggestion = '';
-    if (!recap && !suggestion) return;
+    if (!enabled.suggestion || !allowed.suggestion) answer = NO_REPLIES;
+    if (isEmpty()) return;
     await persistSessionAssist(sessionId, directory, {
       recap,
-      suggestion,
+      suggestion: answer.replies[0] ?? '',
+      ...answer,
       forMessageID: last.id,
       generatedAt: Date.now(),
     });
@@ -294,10 +326,12 @@ export const createSessionAssistRuntime = ({
 
   const startGeneration = (sessionId, directory, armedAt, allowed) => {
     if (stopped) return;
+    if (armedAt - (started.get(sessionId) ?? -Infinity) < REPEATED_IDLE_MS) return;
     if (inflight.has(sessionId)) {
       ready.set(sessionId, { directory, armedAt, allowed });
       return;
     }
+    started.set(sessionId, armedAt);
     const controller = new AbortController();
     inflight.set(sessionId, { controller, armedAt });
     generateAssist(sessionId, directory, controller.signal, allowed)
@@ -317,11 +351,14 @@ export const createSessionAssistRuntime = ({
 
   const armTimer = (sessionId, directory, armedAt, allowed) => {
     clearTimer(sessionId);
+    const wait = allowed.suggestion && getTargets().suggestion
+      ? Math.max(0, Math.min(quietMs, REPLIES_SETTLE_MS) - (Date.now() - armedAt))
+      : quietMs;
     const timer = setTimeout(() => {
       timers.delete(sessionId);
       startGeneration(sessionId, directory, armedAt, allowed);
       announce(sessionId);
-    }, quietMs);
+    }, wait);
     timer.unref?.();
     timers.set(sessionId, { timer, armedAt });
     announce(sessionId, directory);
@@ -391,12 +428,21 @@ export const createSessionAssistRuntime = ({
     }
   };
 
+  const onRevertCommitted = (sessionId, directory) => {
+    if (stopped) return;
+    invalidate(sessionId);
+    persisted.delete(sessionId);
+    Promise.resolve(persistSessionAssist?.(sessionId, directory, null, 'revert'))
+      .catch(() => console.warn('[session-assist] failed to clear reverted assistance'));
+  };
+
   const stop = () => {
     stopped = true;
     for (const sessionId of timers.keys()) clearTimer(sessionId);
     gates.clear();
     ready.clear();
+    started.clear();
     for (const { controller } of inflight.values()) controller.abort();
   };
-  return { processPayload, stop };
+  return { processPayload, onRevertCommitted, stop, hasLiveWork: () => announced.size > 0 };
 };

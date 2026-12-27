@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createSessionAssistRuntime } from './runtime.js';
+import { createSessionAssistRuntime, sessionAssistPatch } from './runtime.js';
 import { createSessionLineage } from '../session-lineage.js';
 
 /**
@@ -141,7 +141,7 @@ describe('session assist runtime', () => {
       isSessionArchived: async () => false,
       getSmallModelService: async () => ({
         describeSmallModel: async () => ({ inputCharBudget: 20_000 }),
-        generateSmallModelText: async () => ({ text: '{"recap":"Did the thing.","suggestion":"Verify it."}' }),
+        generateSmallModelText: async () => ({ text: '{"recap":"Did the thing.","quote":"All done.","replies":["Verify it."]}' }),
       }),
     });
 
@@ -151,7 +151,14 @@ describe('session assist runtime', () => {
     }
 
     expect(persistSessionAssist).toHaveBeenCalledTimes(1);
-    expect(persistSessionAssist.mock.calls[0][2]).toMatchObject({ recap: 'Did the thing.', suggestion: 'Verify it.', forMessageID: 'msg_a' });
+    expect(persistSessionAssist.mock.calls[0][2]).toMatchObject({
+      recap: 'Did the thing.',
+      suggestion: 'Verify it.',
+      replies: ['Verify it.'],
+      quote: 'All done.',
+      asked: true,
+      forMessageID: 'msg_a',
+    });
     // The pre-write re-check must see past the idle marker as well.
     expect(listLimits.at(-1)).toBeGreaterThan(2);
 
@@ -197,7 +204,7 @@ describe('session assist runtime', () => {
         onPendingChange: (change) => changes.push(change),
         getSmallModelService: async () => ({
           describeSmallModel: async () => ({ inputCharBudget: 20_000 }),
-          generateSmallModelText: async () => ({ text: '{"recap":"Did the thing.","suggestion":"Verify it."}' }),
+          generateSmallModelText: async () => ({ text: '{"recap":"Did the thing.","quote":"","replies":["Verify it."]}' }),
         }),
         ...overrides,
       });
@@ -299,7 +306,7 @@ describe('session assist runtime', () => {
       isSessionArchived,
       getSmallModelService: async () => ({
         describeSmallModel: async () => ({ inputCharBudget: 20_000 }),
-        generateSmallModelText: async () => ({ text: '{"recap":"Did the thing.","suggestion":"Verify it."}' }),
+        generateSmallModelText: async () => ({ text: '{"recap":"Did the thing.","quote":"","replies":["Verify it."]}' }),
       }),
     });
 
@@ -336,7 +343,7 @@ describe('session assist runtime', () => {
       return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
     }));
     const describeSmallModel = vi.fn(async () => ({ inputCharBudget: 20_000, ...described }));
-    const generateSmallModelText = vi.fn(async () => ({ text: '{"recap":"Did the thing.","suggestion":""}' }));
+    const generateSmallModelText = vi.fn(async () => ({ text: '{"recap":"Did the thing.","quote":"","replies":[]}' }));
     const { runtime } = makeRuntime({
       persistSessionAssist,
       buildOpenCodeUrl: (fetchPath) => `http://opencode.test${fetchPath}`,
@@ -498,5 +505,73 @@ describe('session assist runtime', () => {
     // The cause stays one line.
     expect(logged).not.toContain('\n');
     vi.unstubAllGlobals();
+  });
+
+  it('starts on the replies after 1 s, ignores repeated idle inside 5 s, and keeps recap-only on the quiet window', async () => {
+    vi.useFakeTimers();
+    try {
+      const starts = [];
+      const start = (targets) => {
+        const { runtime } = makeRuntime({
+          persistSessionAssist: vi.fn(async () => undefined),
+          quietMs: 60_000,
+          evaluateTurn: async () => targets,
+          buildOpenCodeUrl: () => { starts.push(targets); throw new Error('stop here'); },
+        });
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        runtime.processPayload(idle());
+        return runtime;
+      };
+      const withReplies = { recap: true, suggestion: true };
+      const recapOnly = { recap: true, suggestion: false };
+      const runtime = start(withReplies);
+      start(recapOnly);
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(starts).toEqual([withReplies]);
+
+      runtime.processPayload(idle());
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(starts).toEqual([withReplies]);
+
+      await vi.advanceTimersByTimeAsync(56_000);
+      expect(starts).toEqual([withReplies, recapOnly]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('preserves lastRecap across new turns and clears both assist and lastRecap on revert', async () => {
+    const assist = {
+      recap: 'Fixed the send gate.',
+      suggestion: '',
+      replies: [],
+      quote: '',
+      asked: false,
+      forMessageID: 'msg_a',
+      generatedAt: 100,
+    };
+    const written = sessionAssistPatch(assist)({});
+    expect(written).toEqual({ openchamber: { assist, lastRecap: null } });
+
+    const retired = sessionAssistPatch(null)(written);
+    expect(retired).toEqual({
+      openchamber: {
+        assist: null,
+        lastRecap: { recap: 'Fixed the send gate.', generatedAt: 100 },
+      },
+    });
+
+    const reverted = sessionAssistPatch(null, 'revert')(retired);
+    expect(reverted).toEqual({ openchamber: { assist: null, lastRecap: null } });
+    expect(sessionAssistPatch(null, 'revert')({})).toBeNull();
+
+    const persistSessionAssist = vi.fn(async () => undefined);
+    const { runtime } = makeRuntime({ persistSessionAssist, quietMs: 60_000 });
+    runtime.processPayload(idle('ses_1'), '/repo');
+    runtime.onRevertCommitted('ses_1', '/repo');
+    await Promise.resolve();
+    expect(persistSessionAssist).toHaveBeenCalledWith('ses_1', '/repo', null, 'revert');
+    expect(runtime.hasLiveWork()).toBe(false);
   });
 });

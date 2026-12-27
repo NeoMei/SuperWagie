@@ -10,6 +10,7 @@ import { WorkStatusWorkflowsSection } from './WorkStatusWorkflowsSection';
 import { WorkStatusMcpSection } from './WorkStatusMcpSection';
 import { WorkStatusPinnedSection } from './WorkStatusPinnedSection';
 import { WorkStatusContextSection } from './WorkStatusContextSection';
+import { WorkStatusRecapSection } from './WorkStatusRecapSection';
 import { WorkStatusExtensionSection } from './WorkStatusExtensionSection';
 import { isExtensionSectionId, isWorkStatusSectionVisible, type WorkStatusSectionId } from './sections';
 import type { WorkStatusSectionLayout } from './useWorkStatusSectionLayout';
@@ -31,6 +32,7 @@ export const WorkStatusSectionList: React.FC<{
   // Keep these elements owned here so primary readout updates do not rerender
   // unrelated sections through the composition callback.
   const secondarySections = {
+    recap: <WorkStatusRecapSection sessionId={sessionId} directory={directory} />,
     usage: <WorkStatusUsageSection visible={visible} />,
     tasks: <WorkStatusTasksSection sessionId={sessionId} />,
     telemetry: <WorkStatusTelemetrySection sessionId={sessionId} directory={directory} />,

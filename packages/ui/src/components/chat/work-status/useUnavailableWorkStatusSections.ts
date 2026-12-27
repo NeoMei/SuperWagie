@@ -14,6 +14,7 @@ import type { WorkStatusSectionId } from './sections';
  */
 export const useUnavailableWorkStatusSections = (sessionId: string | null, directory: string | null): readonly WorkStatusSectionId[] => {
   const workflows = useUIStore(isWorkflowEnabled);
+  const recap = useUIStore((state) => state.sessionRecapEnabled);
   const isMobile = useUIStore((state) => state.isMobile);
   const tasks = useSessionTodosStore((state) => {
     const entry = sessionId ? state.entries[sessionId] : undefined;
@@ -21,7 +22,8 @@ export const useUnavailableWorkStatusSections = (sessionId: string | null, direc
   });
   return React.useMemo(() => [
     ...(isMobile ? ['usage' as const] : []),
+    ...(recap ? [] : ['recap' as const]),
     ...(workflows ? [] : ['workflows' as const]),
     ...(tasks === 'off' || tasks === 'unsupported' || tasks === undefined ? ['tasks' as const] : []),
-  ], [isMobile, tasks, workflows]);
+  ], [isMobile, recap, tasks, workflows]);
 };
