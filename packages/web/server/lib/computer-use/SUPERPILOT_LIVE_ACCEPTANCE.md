@@ -117,6 +117,18 @@ with the required local tools, all 44 passed in targeted reruns
 the writing-bundle test with the existing Pillow environment).
 The full web suite was not repeated in one invocation.
 
+**Test isolation note.** The first wider web run inherited the desktop
+environment. A synthesis test launched the installed desktop executable
+with the feature worktree's resolver and the synthesis flag. Both the
+app and its child server had isolated application data, but the renderer
+also referenced the normal Electron user-data path. Possible cache
+writes were not ruled out. The identified test instance was asked to
+quit normally. Its exit and child exits were verified. For web test
+runs start from a clean environment with a separate HOME, TMPDIR and
+application data path. Use a standalone Node runtime and include npm,
+Go, gh and the existing Python environment with Pillow in PATH. Keep
+the HUD and TTS disabled. The focused reruns used this isolation.
+
 ## Fifth replay anomaly and follow-up checks
 
 ### Timing reproduction
