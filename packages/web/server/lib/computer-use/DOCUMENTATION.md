@@ -82,6 +82,12 @@ of the same window identifies a unique matching control. A partial or uncertain
 result stops the run. A missing token permits the existing visual path for
 ordinary clicks and typing. Setting a value or choosing an option requires AX.
 
+### Why reject stale numbers
+
+Only an omitted or zero target number requests visual grounding. A missing or
+ambiguous numbered target triggers another inspection. A conflicting driver
+receipt can mean a write already happened, so the router stops the batch.
+
 A SmartHybrid verdict for an ineffective background step carries the current
 loop id. Only the next matching execution can consume it. A foreground failure,
 a sparse AX tree or a stale handle does not request foreground input.

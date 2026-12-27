@@ -4,6 +4,19 @@ const input = z.string().min(1).max(32000);
 const clicks = new Set(['click', 'double_click', 'right_click']);
 const writes = new Set(['type_into', 'set_value', 'select']);
 
+// Only zero or an omitted id requests visual grounding. An unresolved ref
+// must never become a click on a supplied point or the center of the screen.
+export const resolveTargetRef = (act, targets) => {
+  const id = act.target_id ?? act.som_id ?? act.ax_id ?? 0;
+  if (id === 0 || id === '0') return { visual: true };
+  const parsed = z.union([z.number().int().positive(), z.string().regex(/^[1-9]\d*$/)]).safeParse(id);
+  if (!parsed.success) return null;
+  const matches = targets.filter((t) => t.id === Number(parsed.data));
+  const [target] = matches;
+  if (matches.length !== 1 || !Number.isFinite(target.cx) || !Number.isFinite(target.cy)) return null;
+  return { visual: false, target };
+};
+
 export const nativeCommand = (act, target, win, goal) => {
   if (!clicks.has(act.type) && !writes.has(act.type)) return null;
   if (!target?.element_token) return null;
@@ -14,7 +27,7 @@ export const nativeCommand = (act, target, win, goal) => {
     steps.push({ ...identity, op: act.type });
   } else {
     const select = act.type === 'select';
-    const value = input.safeParse(act.value || act.text);
+    const value = input.safeParse(act.type === 'type_into' ? act.text : act.value || act.text);
     if (!value.success) return null;
     if (select && !/^(AXPopUpButton|AXComboBox|AXMenuButton)$/.test(identity.role)) return null;
     if (!select && !target.editable) return null;

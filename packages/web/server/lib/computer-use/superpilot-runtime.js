@@ -1,5 +1,5 @@
 import { desktopActions, desktopCommand, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
-import { createHybridRecovery, nativeCommand } from './superpilot-native.js';
+import { createHybridRecovery, nativeCommand, resolveTargetRef } from './superpilot-native.js';
 import { checkedBrowserCommand, readBrowserPage, requiresBrowserRef } from './superpilot-browser.js';
 import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -2408,7 +2408,7 @@ export const createSuperPilotRuntime = ({
     const resolved = parsed.found
       ? resolveSomTargetOrPoint(parsed, somTargets, axElements, capW, capH, capX, capY, snap?.image_size || null)
       : null;
-    if (!parsed.found || !resolved) {
+    if (!parsed.found || !resolved?.found) {
       return {
         found: false,
         reply: typeof parsed.reply === 'string' ? parsed.reply : null,
@@ -2563,47 +2563,48 @@ export const createSuperPilotRuntime = ({
   };
 
   const resolveSomTargetOrPoint = (act, somTargets, axElements, capW, capH, capX = 0, capY = 0, imageSize = null) => {
-    const rawId = Number(act?.target_id ?? act?.som_id ?? act?.ax_id ?? 0);
+    const ref = resolveTargetRef(act, somTargets);
+    if (!ref) return null;
     const normPt = readNormalizedPoint(act, imageSize);
     const actTypeLower = String(act?.type || '').toLowerCase();
-    if (Number.isInteger(rawId) && rawId > 0 && Array.isArray(somTargets) && somTargets.length > 0) {
-      const hit = somTargets.find((t) => Number(t.id) === rawId);
-      if (hit && Number.isFinite(Number(hit.cx)) && Number.isFinite(Number(hit.cy))) {
-        if (normPt && !hit.single_line && Number(hit.h || 0) >= 90 && (actTypeLower === 'delete_line' || actTypeLower === 'delete_text')) {
-          const visCx = Math.round(capX + (normPt.nx / 1000) * capW);
-          const visCy = Math.round(capY + (normPt.ny / 1000) * capH);
-          const hx = Number(hit.x ?? (Number(hit.cx) - Number(hit.w || 0) / 2));
-          const hy = Number(hit.y ?? (Number(hit.cy) - Number(hit.h || 0) / 2));
-          const hw = Number(hit.w || 0);
-          const hh = Number(hit.h || 0);
-          if (visCx >= hx - 20 && visCx <= hx + hw + 20 && visCy >= hy - 20 && visCy <= hy + hh + 20) {
-            return {
-              found: true,
-              viaSom: true,
-              somTarget: hit,
-              cx: visCx,
-              cy: visCy,
-              nx: normPt.nx,
-              ny: normPt.ny,
-            };
-          }
+    if (!ref.visual) {
+      const hit = ref.target;
+      if (normPt && !hit.single_line && Number(hit.h || 0) >= 90 && (actTypeLower === 'delete_line' || actTypeLower === 'delete_text')) {
+        const visCx = Math.round(capX + (normPt.nx / 1000) * capW);
+        const visCy = Math.round(capY + (normPt.ny / 1000) * capH);
+        const hx = Number(hit.x ?? (Number(hit.cx) - Number(hit.w || 0) / 2));
+        const hy = Number(hit.y ?? (Number(hit.cy) - Number(hit.h || 0) / 2));
+        const hw = Number(hit.w || 0);
+        const hh = Number(hit.h || 0);
+        if (visCx >= hx && visCx < hx + hw && visCy >= hy && visCy < hy + hh) {
+          return {
+            found: true,
+            viaSom: true,
+            somTarget: hit,
+            cx: visCx,
+            cy: visCy,
+            nx: normPt.nx,
+            ny: normPt.ny,
+          };
         }
-        return {
-          found: true,
-          viaSom: true,
-          somTarget: hit,
-          cx: Math.round(Number(hit.cx)),
-          cy: Math.round(Number(hit.cy)),
-          nx: Math.round(Number(hit.nx ?? 500)),
-          ny: Math.round(Number(hit.ny ?? 500)),
-        };
+        return null;
       }
+      return {
+        found: true,
+        viaSom: true,
+        somTarget: hit,
+        cx: Math.round(Number(hit.cx)),
+        cy: Math.round(Number(hit.cy)),
+        nx: Math.round(Number(hit.nx ?? 500)),
+        ny: Math.round(Number(hit.ny ?? 500)),
+      };
     }
     return resolvePointWithAxSnap(act, axElements, capW, capH, capX, capY, 95, imageSize) || {
-      cx: Math.round(capX + 0.5 * capW),
-      cy: Math.round(capY + 0.5 * capH),
-      nx: 500,
-      ny: 500,
+      found: false,
+      cx: 0,
+      cy: 0,
+      nx: 0,
+      ny: 0,
       viaSom: false,
       somTarget: null,
     };
@@ -3061,6 +3062,11 @@ export const createSuperPilotRuntime = ({
             break;
           }
           const resolvedPt = resolveSomTargetOrPoint(act, somTargets, axElements, capW, capH, capX, capY, imageSize);
+          if (!resolvedPt) {
+            executedHistory.push(`${step}.控件编号已失效，请根据当前控件表重新定位`);
+            reobserve = true;
+            break;
+          }
           let { nx, ny, cx: px, cy: py, viaSom, somTarget } = resolvedPt;
           let grounderRefinedBadge = '';
 
@@ -3069,7 +3075,7 @@ export const createSuperPilotRuntime = ({
           // semantic `target_desc` (or omitted coordinates), invoke the fast dedicated GUI Grounder (`gui-plus` / `qwen3-vl-plus`)
           // on the clean un-annotated screenshot to lock onto the exact sub-element pixel center!
           const activeFastGrounder = cachedAuthorizedPlanner?.model || lastResolvedUniHubMeta?.fastModel || 'gui-plus';
-          const hasMissingCoords = !viaSom && px <= 8 && py <= 8;
+          const hasMissingCoords = !resolvedPt.found || (!viaSom && nx <= 8 && ny <= 8);
           const shouldRefineWithGrounder =
             !viaSom
             && ['click', 'double_click', 'triple_click', 'right_click', 'type_into', 'delete_line', 'delete_text'].includes(actType)
@@ -3090,6 +3096,7 @@ export const createSuperPilotRuntime = ({
               capY,
               imageSize,
             });
+            if (myRunToken !== activeLoopToken) break;
             if (refined) {
               nx = refined.nx;
               ny = refined.ny;
@@ -3103,8 +3110,11 @@ export const createSuperPilotRuntime = ({
             : (grounderRefinedBadge ? `[Grounder@[${nx},${ny}]]` : '');
 
           // Never click screen origin `(0, 0)` when model omitted both `target_id` and meaningful `point`!
-          if (['click', 'double_click', 'right_click', 'type_into', 'delete_line'].includes(actType) && !viaSom && px <= 8 && py <= 8) {
+          const requiresPoint = ['click', 'double_click', 'triple_click', 'right_click', 'type_into', 'delete_line', 'point'].includes(actType)
+            || (actType === 'delete_text' && /^(line|word)$/i.test(act.mode));
+          if (requiresPoint && !viaSom && nx <= 8 && ny <= 8) {
             executedHistory.push(`${step}.跳过无效原点坐标(0,0)，请指定控件表中的 target_id 或目标行 point`);
+            reobserve = true;
             break;
           }
 

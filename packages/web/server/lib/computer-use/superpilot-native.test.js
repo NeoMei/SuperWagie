@@ -1,9 +1,22 @@
 import { expect, it } from 'vitest';
-import { createHybridRecovery, nativeCommand } from './superpilot-native.js';
+import { createHybridRecovery, nativeCommand, resolveTargetRef } from './superpilot-native.js';
 
 const window = { pid: 42, window_id: 15 };
 const target = { element_token: 's0000002a:11', driver_role: 'AXTextField', driver_label: 'Title', single_line: true, editable: true };
 const parse = (act, el = target) => JSON.parse(nativeCommand(act, el, window, 'write').slice(10));
+
+it('keeps invalid or stale SoM refs out of the pixel path even with a fallback point', () => {
+  const current = { ...target, id: 7, cx: 320, cy: 440 };
+  expect(resolveTargetRef({ target_id: '7' }, [current]).target).toBe(current);
+  expect(resolveTargetRef({ target_id: 0 }, [current]).visual).toBe(true);
+  expect(resolveTargetRef({}, []).visual).toBe(true);
+  for (const id of [true, -1, 1.5, '7px', 8]) {
+    expect(resolveTargetRef({ target_id: id, point: [500, 500] }, [current])).toBeNull();
+  }
+  expect(resolveTargetRef({ target_id: 7 }, [current, current])).toBeNull();
+  expect(resolveTargetRef({ target_id: 7 }, [{ ...current, cx: null }])).toBeNull();
+  expect(parse({ type: 'type_into', value: 'old', text: 'new' }).steps[0].value).toBe('new');
+});
 
 it('uses only the captured token for a scoped input and Enter batch', () => {
   const batch = parse({ type: 'type_into', text: 'abc', press_enter: true, element_token: 'model supplied' });
