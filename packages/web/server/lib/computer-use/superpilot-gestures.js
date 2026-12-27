@@ -1,0 +1,74 @@
+import { z } from 'zod';
+
+const coordinate = z.tuple([z.number().finite().nonnegative(), z.number().finite().nonnegative()]);
+const modifiers = z.array(z.enum(['cmd', 'shift'])).min(1).max(2);
+const text = z.string().min(1).max(32000);
+const windowRef = (win) => win?.masked === false && win.pid > 0 && win.window_id > 0
+  ? { pid: win.pid, window_id: win.window_id } : null;
+
+export const desktopActions = new Set(['drag', 'hover', 'modifier_click', 'focus_window', 'clipboard_get', 'clipboard_set']);
+
+// Never use a fallback center for either endpoint. Ignore any model-provided pid.
+export const desktopCommand = (act, { win, wins, targets, bounds, imageSize, goal, protectedOwner }) => {
+  if (!desktopActions.has(act.type)) return null;
+  if (act.type.startsWith('clipboard_')) {
+    if (!/剪[贴切]板|clipboard/i.test(goal)) return null;
+    if (act.type === 'clipboard_get') return 'clipboard_get';
+    const value = text.safeParse(act.text);
+    return value.success ? 'clipboard_set ' + JSON.stringify(value.data) : null;
+  }
+  if (act.type === 'focus_window') {
+    const match = wins.find((w) => w.window_id === act.window_id);
+    const ref = windowRef(match);
+    return ref && !protectedOwner(match.owner_name, goal) ? 'focus_window ' + JSON.stringify(ref) : null;
+  }
+
+  const ref = windowRef(win);
+  if (!ref || !(win.width > 0 && win.height > 0)) return null;
+  const endpoint = (id, point, pixels) => {
+    let x;
+    let y;
+    if (id) {
+      const target = targets.find((t) => t.id === id);
+      if (!target) return null;
+      ({ cx: x, cy: y } = target);
+    } else {
+      const pair = coordinate.safeParse(pixels ?? point);
+      if (!pair.success) return null;
+      const [u, v] = pair.data;
+      const w = pixels ? imageSize?.width : 1000;
+      const h = pixels ? imageSize?.height : 1000;
+      if (!(u < w && v < h)) return null;
+      x = bounds.x + bounds.width * u / w;
+      y = bounds.y + bounds.height * v / h;
+    }
+    const nx = (x - win.x) / win.width;
+    const ny = (y - win.y) / win.height;
+    return nx >= 0 && nx < 1 && ny >= 0 && ny < 1 ? [nx, ny] : null;
+  };
+  const start = endpoint(act.target_id, act.point ?? act.from_point, act.coordinate);
+  if (!start) return null;
+  const gesture = { ...ref, width: win.width, height: win.height, kind: act.type, start };
+  if (act.type === 'drag') {
+    const end = endpoint(act.to_target_id, act.to_point, act.to_coordinate);
+    if (!end || (start[0] === end[0] && start[1] === end[1])) return null;
+    gesture.end = end;
+  } else if (act.type === 'modifier_click') {
+    const parsed = modifiers.safeParse(act.modifiers);
+    if (!parsed.success || new Set(parsed.data).size !== parsed.data.length) return null;
+    gesture.modifiers = parsed.data;
+  }
+  return 'window_gesture ' + JSON.stringify(gesture);
+};
+
+export const scrollCommand = (act, x, y) => {
+  const amt = Math.max(1, Math.min(20, Math.round(Number(act.amount) || 5)));
+  const direction = String(act.direction || 'down').toLowerCase();
+  const delta = new Map([['up', [0, amt]], ['down', [0, -amt]], ['left', [-amt, 0]], ['right', [amt, 0]]]).get(direction);
+  return delta ? ['scroll', x, y, ...delta].join(' ') : null;
+};
+
+export const waitForUiIdle = async (rpc, timeoutMs = 850) => {
+  const result = await rpc('pilot.wait_for_ui_idle', { timeout_ms: timeoutMs }, timeoutMs + 350).catch(() => null);
+  return result?.idle === true;
+};

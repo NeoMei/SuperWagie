@@ -1,0 +1,46 @@
+import { expect, it } from 'vitest';
+import { desktopCommand, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
+import { translateGuiPlusToolCall } from './superpilot-runtime.js';
+import { nativeCommand } from './superpilot-native.js';
+
+const win = { pid: 12, window_id: 39, x: 100, y: 50, width: 800, height: 500, masked: false };
+const ctx = { win, wins: [win], targets: [{ id: 9, cx: 300, cy: 300 }], bounds: win,
+  imageSize: { width: 1600, height: 1000 }, protectedOwner: () => false, goal: '读取剪贴板' };
+const gesture = (act) => JSON.parse(desktopCommand(act, ctx).slice('window_gesture '.length));
+const gui = (args) => translateGuiPlusToolCall({ name: 'computer', arguments: args }).actions[0];
+
+it('scopes drags and menu hover to the captured window in both coordinate spaces', () => {
+  expect(gesture({ type: 'drag', target_id: 9, to_point: [800, 700] })).toMatchObject({
+    pid: 12, window_id: 39, start: [0.25, 0.5], end: [0.8, 0.7] });
+  expect(gesture(gui({ action: 'drag', start_coordinate: [400, 500], coordinate: [1280, 700] })).end).toEqual([0.8, 0.7]);
+  expect(gesture(gui({ action: 'hover', coordinate: [800, 50] })).start).toEqual([0.5, 0.05]);
+  expect(gesture({ type: 'modifier_click', target_id: 9, modifiers: ['cmd', 'shift'] }).modifiers).toEqual(['cmd', 'shift']);
+  for (const act of [{ type: 'hover', target_id: 3, point: [0, 0] }, { type: 'drag', target_id: 9 },
+    { type: 'drag', target_id: 9, to_point: [1001, 100] }, { type: 'modifier_click', target_id: 9, modifiers: ['ctrl'] }]) {
+    expect(desktopCommand(act, ctx)).toBeNull();
+  }
+});
+
+it('requires current windows, valid tokens and an explicit clipboard request', () => {
+  const focus = { type: 'focus_window', window_id: 39, pid: 23 };
+  expect(desktopCommand(focus, ctx)).toBe('focus_window {"pid":12,"window_id":39}');
+  expect(desktopCommand(focus, { ...ctx, wins: [{ ...win, masked: true }] })).toBeNull();
+  expect(desktopCommand({ ...focus, window_id: 38 }, ctx)).toBeNull();
+  expect(desktopCommand({ type: 'clipboard_get' }, ctx)).toBe('clipboard_get');
+  expect(desktopCommand({ type: 'clipboard_set', text: 'a\nb' }, ctx)).toBe('clipboard_set "a\\nb"');
+  expect(desktopCommand({ type: 'clipboard_get' }, { ...ctx, goal: 'read' })).toBeNull();
+  const field = { element_token: 's00000001:5', driver_role: 'AXTextField', driver_label: 'Name', editable: true };
+  expect(nativeCommand({ type: 'set_value', value: 'Pilot' }, field, win, '')).toContain('"op":"set_value"');
+});
+
+it('keeps horizontal scroll signed and waits for a bounded idle response', async () => {
+  expect(scrollCommand(gui({ action: 'hscroll', pixels: -120 }), 13, 17)).toBe('scroll 13 17 -2 0');
+  expect(scrollCommand({ direction: 'right', amount: 4 }, 0, 0)).toBe('scroll 0 0 4 0');
+  expect(scrollCommand({ direction: 'down', amount: 4 }, 0, 0)).toBe('scroll 0 0 0 -4');
+  expect(await waitForUiIdle(async (method, params, timeout) => {
+    expect([method, params.timeout_ms, timeout]).toEqual(['pilot.wait_for_ui_idle', 850, 1200]);
+    return { idle: true };
+  })).toBe(true);
+  expect(await waitForUiIdle(async () => ({ idle: false }))).toBe(false);
+  expect(await waitForUiIdle(async () => { throw new Error('timeout'); })).toBe(false);
+});

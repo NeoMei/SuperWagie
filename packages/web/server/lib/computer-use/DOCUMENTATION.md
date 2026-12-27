@@ -88,3 +88,16 @@ the native worker waits up to 100 ms from capture start for OCR. It reports
 a missed deadline explicitly and discards late results. Sparse and modal
 windows have a longer wait. Text-only planning and corrective reads request
 full OCR.
+
+Window gestures derive both endpoints from the current capture. The driver
+must confirm the same window and size before converting to screenshot pixels.
+Strict background mode refuses foreground-only modifier clicks and focus
+changes. Horizontal scrolling uses signed dx. A clipboard request needs
+explicit user intent and goes through SafetyGate. Read responses are for a
+temporary local card only, never planner context, speech or action summaries.
+
+After mutations the host calls pilot.wait_for_ui_idle. Two identical nonempty AX reads
+or two consecutive low tile differences in the same window release the wait. The sampler uses masked downscaled frames and
+its own gate, without advancing the planner's baseline. An unstable UI ends
+the batch before a dependent input. Requested delays and human takeover
+cooldowns remain separate.
