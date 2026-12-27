@@ -33,6 +33,7 @@ import { orderMobileWorkspaceTabs, shownMobileWorkspaceTabs, type MobileWorkspac
 import {
   carrySurfaceToZone,
   getZoneView,
+  resolveZoneActiveTab,
   resolveZoneActiveTabId,
   keepZoneViewsOnTabs,
   shownContextModes,
@@ -60,6 +61,17 @@ import {
   selectionQuickRepliesFromApprovalText,
   type SelectionQuickReply,
 } from '@/lib/selectionQuickReplies';
+import {
+  canShareContextPanel,
+  restoreRememberedPanels,
+  sharedContextPanelsSchema,
+  sharedPanelClosed,
+  sharedPanelInZone,
+  sharedPanelMoved,
+  sharedPanelShown,
+  startSharingPanels,
+  type SharedContextPanels,
+} from './sharedPanels';
 
 export type PendingDiffScope = 'working' | 'staged' | 'turn' | 'branch' | 'commit' | 'pr';
 export type ReviewDiffRequest = {
@@ -156,7 +168,7 @@ type ContextPanelTabDescriptor = {
   ownerSessionId?: string | null;
 };
 
-type ContextPanelDirectoryState = {
+export type ContextPanelDirectoryState = {
   // The right zone, kept top-level (see lib/workspace/zones.ts).
   isOpen: boolean;
   expanded: boolean;
@@ -580,12 +592,12 @@ const noteBrowserTabAddressRequested = (
   noteBrowserTabOpenedWithAddress(directory, tabID);
 };
 
-const upsertContextPanelTab = (
+export function upsertContextPanelTab(
   current: ContextPanelDirectoryState,
   descriptor: ContextPanelTabDescriptor,
   placement: ContextZonePlacement,
   options?: { reveal?: boolean },
-): ContextPanelDirectoryState => {
+): ContextPanelDirectoryState {
   const reveal = options?.reveal !== false;
   const nextTab = createContextPanelTab(descriptor);
   // A real file tab replaces the empty editor placeholder ('file' with no
@@ -640,13 +652,13 @@ const upsertContextPanelTab = (
     isOpen: reveal ? true : view.isOpen,
     activeTabId,
   }), placement);
-};
+}
 
-const closeContextPanelTabs = (
+export function closeContextPanelTabs(
   current: ContextPanelDirectoryState,
   tabIds: readonly string[],
   placement: ContextZonePlacement,
-): ContextPanelDirectoryState => {
+): ContextPanelDirectoryState {
   const closed = new Set(tabIds);
   const closedTabs = current.tabs.filter((tab) => closed.has(tab.id));
   let nextTabs = current.tabs.filter((tab) => !closed.has(tab.id));
@@ -693,7 +705,7 @@ const closeContextPanelTabs = (
     if (patch) next = withZoneView(next, zone, patch);
   }
   return settleZones(next, placement);
-};
+}
 
 const reorderContextPanelTabs = (
   current: ContextPanelDirectoryState,
@@ -777,15 +789,15 @@ const moveContextPanelFileTabs = (
  * PR it was asked to show is held in memory only, so restored as it was it
  * would show whatever that project has checked out, with no way to switch.
  */
-const withoutForeignComparisons = (
+export function withoutForeignComparisons(
   byDirectory: Record<string, ContextPanelDirectoryState>,
-): Record<string, ContextPanelDirectoryState> => {
+): Record<string, ContextPanelDirectoryState> {
   const isForeign = (tab: ContextPanelTab) => (tab.mode === 'diff' || tab.mode === 'walkthrough') && tab.targetDirectory !== null;
   if (!Object.values(byDirectory).some((panel) => panel.tabs.some(isForeign))) return byDirectory;
   return Object.fromEntries(Object.entries(byDirectory).map(([directory, panel]) => [directory, panel.tabs.some(isForeign)
     ? { ...panel, tabs: panel.tabs.map((tab) => (isForeign(tab) ? { ...tab, targetDirectory: null } : tab)) }
     : panel]));
-};
+}
 
 type LegacyZoneSizes = { sizes: Partial<Record<ContextZone, number>>; touchedAt: number };
 
@@ -793,10 +805,10 @@ type LegacyZoneSizes = { sizes: Partial<Record<ContextZone, number>>; touchedAt:
  * Builds before v26 kept zone sizes per directory; `legacySizes` collects
  * each directory's, so the migration can keep the last one the user worked in.
  */
-const sanitizeContextPanelByDirectory = (
+export function sanitizeContextPanelByDirectory(
   value: unknown,
   legacySizes?: LegacyZoneSizes[],
-): Record<string, ContextPanelDirectoryState> => {
+): Record<string, ContextPanelDirectoryState> {
   if (!value || typeof value !== 'object') {
     return {};
   }
@@ -900,7 +912,7 @@ const sanitizeContextPanelByDirectory = (
   }
 
   return next;
-};
+}
 
 const clampContextPanelRoots = (
   byDirectory: Record<string, ContextPanelDirectoryState>,
@@ -948,6 +960,8 @@ interface UIStore {
   mobileWorkStatusHiddenSections: string[];
   /** Surfaces the user moved off the right zone, per device (lib/workspace/zones.ts). */
   contextSurfaceZones: ContextZonePlacement;
+  sharedContextPanels: SharedContextPanels | null;
+  sharedPanelsFollowedChat: boolean;
   contextEditorTreeVisible: boolean;
   /** Which side of the file surface its tree column docks to. */
   fileTreeSide: 'left' | 'right';
@@ -1285,6 +1299,7 @@ interface UIStore {
   fileEditorKeymap: FileEditorKeymap;
   /** vimrc map lines applied whenever the file editor runs in Vim mode. */
   fileEditorVimMappings: string;
+  fileEditorLineBlame: boolean;
 
   setTheme: (theme: 'light' | 'dark' | 'system') => void;
   toggleSidebar: () => void;
@@ -1330,10 +1345,10 @@ interface UIStore {
   closeContextPanelTab: (directory: string, tabID: string) => void;
   /** Closes the file tab showing `filePath`, as its close button does. */
   closeContextFile: (directory: string, filePath: string) => void;
-  closeContextPanelTabs: (directory: string, tabIds: readonly string[]) => void;
+  closeContextPanelTabs: (directory: string, tabIds: readonly string[], options?: { onlyHere?: boolean }) => void;
   /** Closes the right zone. */
   closeContextPanel: (directory: string) => void;
-  closeContextZone: (directory: string, zone: ContextZone) => void;
+  closeContextZone: (directory: string, zone: ContextZone, options?: { onlyHere?: boolean }) => void;
   /** One zone is expanded at a time; expanding one collapses the others. */
   toggleContextPanelExpanded: (directory: string, zone?: ContextZone) => void;
   /** Per-surface width retained for the customized panel behavior. */
@@ -1347,6 +1362,8 @@ interface UIStore {
    * on screen it goes along: the zone it left closes and the new one opens on it.
    */
   moveContextSurfaceToZone: (mode: ContextPanelMode, zone: ContextZone) => void;
+  setPanelsRememberedPerFolder: (directory: string, remembered: boolean) => void;
+  showSharedContextPanels: (directory: string, available: readonly ContextPanelMode[], arrived?: readonly ContextPanelMode[]) => void;
   setWorkStatusSectionExpanded: (sectionId: string, expanded: boolean) => void;
   setMessageQueueExpanded: (expanded: boolean) => void;
   setWorkStatusScrollTop: (scrollTop: number) => void;
@@ -1581,6 +1598,7 @@ interface UIStore {
   resetAllShortcutOverrides: () => void;
   setFileEditorKeymap: (value: FileEditorKeymap) => void;
   setFileEditorVimMappings: (value: string) => void;
+  setFileEditorLineBlame: (value: boolean) => void;
 }
 
 
@@ -1626,6 +1644,8 @@ export const useUIStore = create<UIStore>()(
         mobileWorkspaceHiddenTabs: [],
         mobileWorkStatusHiddenSections: ['subagents'],
         contextSurfaceZones: {},
+        sharedContextPanels: null,
+        sharedPanelsFollowedChat: false,
         contextEditorTreeVisible: false,
         fileTreeSide: 'right',
         contextEditorVisible: true,
@@ -1838,6 +1858,7 @@ export const useUIStore = create<UIStore>()(
         shortcutOverrides: {},
         fileEditorKeymap: 'default',
         fileEditorVimMappings: '',
+        fileEditorLineBlame: false,
 
         setTheme: (theme) => {
           set({ theme });
@@ -1993,7 +2014,8 @@ export const useUIStore = create<UIStore>()(
             : tab;
 
           // Revealing a real file shows it, even if the editor was hidden.
-          const showsFile = nextTab.mode === 'file' && Boolean(nextTab.targetPath) && options?.reveal !== false;
+          const reveals = options?.reveal !== false;
+          const showsFile = nextTab.mode === 'file' && Boolean(nextTab.targetPath) && reveals;
 
           set((state) => {
             const prev = state.contextPanelByDirectory[normalizedDirectory];
@@ -2003,12 +2025,13 @@ export const useUIStore = create<UIStore>()(
               [normalizedDirectory]: upsertContextPanelTab(current, nextTab, state.contextSurfaceZones, options),
             };
 
-            return {
+            const opened = {
               contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20),
               contextEditorVisible: showsFile || state.contextEditorVisible,
               reviewDiffRequest: nextTab.mode === 'diff' && state.reviewDiffRequest?.panelDirectory === normalizedDirectory
                 ? null : state.reviewDiffRequest,
             };
+            return reveals ? { ...opened, ...sharedPanelShown(state, nextTab.mode) } : opened;
           });
         },
 
@@ -2038,7 +2061,10 @@ export const useUIStore = create<UIStore>()(
                 targetDirectory: targetDirectory === normalizedDirectory ? null : targetDirectory,
               }, placement),
             };
-            return { contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20) };
+            return {
+              contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20),
+              ...sharedPanelShown(state, 'pr'),
+            };
           });
           return buildContextPanelTabID('pr', dedupeKey);
         },
@@ -2241,6 +2267,7 @@ export const useUIStore = create<UIStore>()(
             return {
               contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20),
               contextEditorVisible: showsFile || state.contextEditorVisible,
+              ...sharedPanelShown(state, targetTab.mode),
             };
           });
         },
@@ -2313,7 +2340,7 @@ export const useUIStore = create<UIStore>()(
           useFilesViewTabsStore.getState().removeOpenPath(normalizedDirectory, normalizedFilePath);
         },
 
-        closeContextPanelTabs: (directory, tabIds) => {
+        closeContextPanelTabs: (directory, tabIds, options) => {
           const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
           // The Tracker's branch tab stays: closing every item leaves it.
           const branchTabIds = new Set((get().contextPanelByDirectory[normalizedDirectory]?.tabs ?? [])
@@ -2347,12 +2374,17 @@ export const useUIStore = create<UIStore>()(
               [normalizedDirectory]: next,
             };
 
-            return {
+            const closed = {
               contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20),
               contextEditorTreeVisible: returnedToTree || state.contextEditorTreeVisible,
               reviewDiffRequest: state.reviewDiffRequest?.panelDirectory === normalizedDirectory
                 && closedTabs.some((tab) => tab.mode === 'diff') ? null : state.reviewDiffRequest,
             };
+            if (options?.onlyHere) return closed;
+            const stillShown = shownContextModes(next, placement);
+            return [...shownContextModes(current, placement)]
+              .filter((mode) => !stillShown.has(mode))
+              .reduce((patch, mode) => ({ ...patch, ...sharedPanelClosed({ ...state, ...patch }, mode) }), closed);
           });
 
           // Keep the editor's own open-file state in sync so closed files do not
@@ -2368,7 +2400,7 @@ export const useUIStore = create<UIStore>()(
           get().closeContextZone(directory, 'right');
         },
 
-        closeContextZone: (directory, zone) => {
+        closeContextZone: (directory, zone, options) => {
           const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
           if (!normalizedDirectory) {
             return;
@@ -2380,12 +2412,15 @@ export const useUIStore = create<UIStore>()(
               return state;
             }
 
+            const current = touchContextPanelState(prev, state.contextSurfaceZones);
+            const closedMode = options?.onlyHere ? undefined : resolveZoneActiveTab(current, state.contextSurfaceZones, zone)?.mode;
+            const closed = closedMode ? sharedPanelClosed(state, closedMode) : {};
             const byDirectory = {
               ...state.contextPanelByDirectory,
-              [normalizedDirectory]: withZoneView(touchContextPanelState(prev, state.contextSurfaceZones), zone, { isOpen: false }),
+              [normalizedDirectory]: withZoneView(current, zone, { isOpen: false }),
             };
 
-            return { contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20) };
+            return { ...closed, contextPanelByDirectory: clampContextPanelRoots(byDirectory, 20) };
           });
         },
 
@@ -2477,8 +2512,59 @@ export const useUIStore = create<UIStore>()(
               byDirectory[directory] = carrySurfaceToZone(panel, mode, from, zone, placement);
             }
 
-            return { contextSurfaceZones: placement, contextPanelByDirectory: byDirectory };
+            return {
+              contextSurfaceZones: placement,
+              contextPanelByDirectory: byDirectory,
+              ...sharedPanelMoved(state, mode, placement),
+            };
           });
+        },
+
+        setPanelsRememberedPerFolder: (directory, remembered) => {
+          set((state) => {
+            const shared = state.sharedContextPanels;
+            if (remembered === (shared === null)) return state;
+            if (shared) {
+              return {
+                sharedContextPanels: null,
+                sharedPanelsFollowedChat: false,
+                contextPanelByDirectory: restoreRememberedPanels(state, shared),
+              };
+            }
+            return {
+              sharedContextPanels: startSharingPanels(
+                state.contextPanelByDirectory,
+                state.contextSurfaceZones,
+                normalizeDirectoryPath((directory || '').trim()),
+              ),
+            };
+          });
+        },
+
+        showSharedContextPanels: (directory, available, arrived) => {
+          const normalizedDirectory = normalizeDirectoryPath((directory || '').trim());
+          if (!normalizedDirectory) return;
+          for (const zone of CONTEXT_ZONES) {
+            const state = get();
+            if (!state.sharedContextPanels) return;
+            const placement = state.contextSurfaceZones;
+            const wanted = sharedPanelInZone(state.sharedContextPanels, placement, zone);
+            if (arrived && !(wanted && arrived.includes(wanted))) continue;
+            const panel = state.contextPanelByDirectory[normalizedDirectory];
+            const tab = panel && getZoneView(panel, zone).isOpen ? resolveZoneActiveTab(panel, placement, zone) : null;
+            const shown = tab?.mode;
+            if (shown && shown === wanted) {
+              const showsOtherChat = shown !== 'pr' && Boolean(tab.targetDirectory);
+              if (!showsOtherChat || arrived) continue;
+              state.closeContextZone(normalizedDirectory, zone, { onlyHere: true });
+              state.openContextSurface(normalizedDirectory, shown);
+              continue;
+            }
+            if (shown === wanted || (shown && !canShareContextPanel(shown))) continue;
+            if (wanted && available.includes(wanted)) state.openContextSurface(normalizedDirectory, wanted);
+            else if (shown) state.closeContextZone(normalizedDirectory, zone, { onlyHere: true });
+          }
+          if (!get().sharedPanelsFollowedChat) set({ sharedPanelsFollowedChat: true });
         },
 
         setWorkStatusSectionExpanded: (sectionId, expanded) => {
@@ -3595,6 +3681,11 @@ export const useUIStore = create<UIStore>()(
         },
         setAgentWorkflowToolEnabled: (value) => {
           set({ agentWorkflowToolEnabled: value });
+          if (value) return;
+          for (const [directory, panel] of Object.entries(get().contextPanelByDirectory)) {
+            const workflowTabIds = panel.tabs.filter((tab) => tab.mode === 'workflows').map((tab) => tab.id);
+            if (workflowTabIds.length > 0) get().closeContextPanelTabs(directory, workflowTabIds, { onlyHere: true });
+          }
         },
         setAgentToolsCodeMode: (value) => {
           set({ agentToolsCodeMode: value });
@@ -3747,6 +3838,10 @@ export const useUIStore = create<UIStore>()(
           set({ fileEditorVimMappings: value.slice(0, 10_000) });
         },
 
+        setFileEditorLineBlame: (value) => {
+          set({ fileEditorLineBlame: Boolean(value) });
+        },
+
         toggleExpandedInput: () => {
           set((state) => ({ isExpandedInput: !state.isExpandedInput }));
         },
@@ -3761,6 +3856,7 @@ export const useUIStore = create<UIStore>()(
         version: 32,
         merge: (persistedState, currentState) => {
           const merged = Object.assign({}, currentState, persistedState);
+          merged.sharedContextPanels = sharedContextPanelsSchema.parse(merged.sharedContextPanels ?? null);
           const helpPanel = merged.contextPanelByDirectory?.[PRODUCT_HELP_PANEL_KEY];
           if (!helpPanel) return merged;
           return {
@@ -4082,6 +4178,7 @@ export const useUIStore = create<UIStore>()(
           // v23 -> v24: workspace zones. Panels gain closed left/bottom zones
           // (the sanitize above), and nothing is placed off the right.
           state.contextSurfaceZones = zonePlacementSchema.parse(state.contextSurfaceZones);
+          state.sharedContextPanels = sharedContextPanelsSchema.parse(state.sharedContextPanels ?? null);
 
           return state;
         },
@@ -4097,6 +4194,7 @@ export const useUIStore = create<UIStore>()(
           mobileWorkspaceHiddenTabs: state.mobileWorkspaceHiddenTabs,
           mobileWorkStatusHiddenSections: state.mobileWorkStatusHiddenSections,
           contextSurfaceZones: state.contextSurfaceZones,
+          sharedContextPanels: state.sharedContextPanels,
           contextEditorTreeVisible: state.contextEditorTreeVisible,
           fileTreeSide: state.fileTreeSide,
           contextEditorVisible: state.contextEditorVisible,
@@ -4244,6 +4342,7 @@ export const useUIStore = create<UIStore>()(
           shortcutOverrides: state.shortcutOverrides,
           fileEditorKeymap: state.fileEditorKeymap,
           fileEditorVimMappings: state.fileEditorVimMappings,
+          fileEditorLineBlame: state.fileEditorLineBlame,
         })
       }
     ),

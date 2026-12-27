@@ -7,7 +7,7 @@ import { REFERENCE_META_TEXT, referenceNumberLabel } from '@/components/referenc
 import type { IconName } from '@/components/icon/icons';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { usePendingComposerReferences } from '@/components/chat/composer/pendingComposerReferences';
 import type { ReferencePickerItem, ReferencePickerSelection } from '@/components/references/referencePickerItems';
@@ -20,15 +20,18 @@ import type { RepositoryChangeRequestReference, RepositoryDiscussionReference, P
 import type { PullRequestSource } from '@/lib/diff/pullRequestDiff';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import type { ChangeRequestSubmitRequirement, DiscussionCloseReason, SetStateInput, SourceControlCapabilities } from '@/lib/source-control/types';
+import type { ChangeRequestSubmitRequirement, DiscussionCloseReason, MergeBypass, MergeChangeRequestInput, SetStateInput, SourceControlCapabilities } from '@/lib/source-control/types';
 import { useChangeRequestDiffServing, useSourceControlProvider } from '@/lib/source-control/providers/registry';
 import { formatChangeRequestReference } from '@/lib/source-control/providers/terminology';
+import type { TrackedThread } from '@/lib/trackedItems/model';
 import { usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionStore';
+import { useTrackedRecords } from '@/stores/useTrackedItemsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useWalkthroughStore } from '@/stores/useWalkthroughStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSession } from '@/sync/sync-context';
 import { resolvePullLinkTarget } from './boardRepository';
+import { mergeBypassMessage, offeredMergeBypass } from './mergeBypass';
 import { landsWithIt, mergeChoiceOf } from './mergeChoice';
 import { newMutationKey } from './mutationKey';
 
@@ -127,7 +130,8 @@ export const SourceBoardActions: React.FC<{
     submitRequirementsUnreadable?: boolean;
     /** Whether the host would merge or submit the previewed change, from its status; null when it does not say. */
     mergeable?: boolean | null;
-}> = ({ item, project, context, onStartWorktree, onChanged, startIn, onLeave, worktreeAvailable, stack = null, onStartOnTop, submitRequirements, submitRequirementsUnreadable = false, mergeable = null }) => {
+    mergeBypass?: MergeBypass;
+}> = ({ item, project, context, onStartWorktree, onChanged, startIn, onLeave, worktreeAvailable, stack = null, onStartOnTop, submitRequirements, submitRequirementsUnreadable = false, mergeable = null, mergeBypass }) => {
     const { t } = useI18n();
     const { sourceControl, trackers } = useRuntimeAPIs();
     const confirmation = useConfirmDialog();
@@ -136,6 +140,12 @@ export const SourceBoardActions: React.FC<{
     const pull: RepositoryChangeRequestReference | null = item.source === 'repository' && item.reference.kind === 'pull' ? item.reference : null;
     const descriptor = useSourceControlProvider(pull?.provider);
     const openPull = pull && pull.state === 'open' ? pull : null;
+    const trackedPulls = React.useMemo<TrackedThread<'pull'>[]>(() => openPull && context ? [{
+        provider: context.provider, instance: context.instance, accountId: context.accountId,
+        kind: 'pull', owner: openPull.sourceRepo.owner, repo: openPull.sourceRepo.repo, number: openPull.number,
+    }] : [], [context, openPull]);
+    const [liveRecord] = useTrackedRecords(trackedPulls);
+    const liveMerge = liveRecord?.type === 'pull' ? liveRecord.state : null;
     // Asked only while an open PR is previewed: nothing else merges.
     const capabilities = useCapabilities(openPull ? context : null);
 
@@ -203,7 +213,9 @@ export const SourceBoardActions: React.FC<{
     const stackOnTop = onStartOnTop && openPull && descriptor.features.branchHeads && isStackable(openPull) ? () => onStartOnTop(openPull) : null;
     const stackOnTopLabel = t('stacks.actions.newOnTop');
 
-    const merge = async () => {
+    const bypassOffer = context && mergeMethod && !submits ? offeredMergeBypass(openPull, mergeBypass, liveMerge) : null;
+
+    const merge = async (bypass?: MergeBypass) => {
         if (!openPull || !context || !mergeMethod || submitBlocked) return;
         const methodNote = t(MERGE_METHOD_KEYS[mergeMethod], { base: openPull.base });
         const stackNote = submits
@@ -213,22 +225,30 @@ export const SourceBoardActions: React.FC<{
                 : landsBelow.length === 1
                     ? t('stacks.merge.alsoBelow.one', { reference: referenceOf(landsBelow[0].number) })
                     : t('stacks.merge.alsoBelow.other', { count: landsBelow.length, references: landsBelow.map((layer) => referenceOf(layer.number)).join(', ') });
-        const approved = await confirmation.confirm({
+        const landing = stackNote ? `${stackNote}\n\n${methodNote}` : methodNote;
+        const approved = await confirmation.confirm(bypass ? {
+            title: t('sourceBoard.merge.bypass.confirmTitle', { reference }),
+            message: `${mergeBypassMessage(t, { title: openPull.title, base: openPull.base, holds: bypass.holds })}\n\n${landing}`,
+            action: t('sourceBoard.merge.bypass.confirm'),
+            destructive: true,
+        } : {
             title: submitsBelow
                 ? t(landsBelow.length === 1 ? 'sourceBoard.submit.confirmTitleWithChain.one' : 'sourceBoard.submit.confirmTitleWithChain.other', { reference, count: landsBelow.length })
                 : t(`sourceBoard.merge.confirmTitle.${descriptor.terminology.changeRequest}`, { reference }),
-            message: stackNote ? `${stackNote}\n\n${methodNote}` : methodNote,
+            message: landing,
             action: t(submits ? 'gitView.pr.mergeMethod.submit' : 'sourceBoard.actions.merge'),
         });
         if (!approved) return;
         setBusy('merge');
         try {
-            const receipt = await sourceControl.changeRequestMerge({
+            const payload: MergeChangeRequestInput = {
                 ...context,
                 idempotencyKey: newMutationKey(),
                 target: { project: { owner: openPull.sourceRepo.owner, name: openPull.sourceRepo.repo }, number: openPull.number, head: openPull.head, base: openPull.base, headSha: openPull.headSha },
                 method: mergeMethod,
-            });
+            };
+            if (bypass) payload.bypassRules = true;
+            const receipt = await sourceControl.changeRequestMerge(payload);
             const { merged, outcome, message } = receipt.result;
             if (submits) {
                 if (merged) toast.success(t('sourceBoard.toast.submitted', { reference }));
@@ -272,6 +292,13 @@ export const SourceBoardActions: React.FC<{
         }
     };
 
+    const hasMergeMenu = mergeMethods.length > 1 || bypassOffer !== null;
+    const bypassItem = bypassOffer ? (
+        <DropdownMenuItem onSelect={() => void merge(bypassOffer)}>
+            {t('sourceBoard.merge.bypass.action')}
+        </DropdownMenuItem>
+    ) : null;
+
     const maintenance = (
         <>
             {openPull && !openPull.draft && mergeMethod ? (
@@ -282,14 +309,14 @@ export const SourceBoardActions: React.FC<{
                         size="sm"
                         variant="outline"
                         // Two halves of one control: the inner corners stay square.
-                        className={cn(mergeMethods.length > 1 && 'rounded-e-none')}
+                        className={cn(hasMergeMenu && 'rounded-e-none')}
                         disabled={busy === 'merge' || submitBlocked}
                         onClick={() => void merge()}
                     >
                         <Icon name={busy === 'merge' ? 'loader-4' : 'git-merge'} className={busy === 'merge' ? 'size-3.5 animate-spin' : 'size-3.5'} />
                         {t(MERGE_METHOD_LABELS[mergeMethod])}
                     </Button>
-                    {mergeMethods.length > 1 ? (
+                    {hasMergeMenu ? (
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                                 <Button
@@ -302,12 +329,14 @@ export const SourceBoardActions: React.FC<{
                                     <Icon name="arrow-down-s" className="size-3.5" />
                                 </Button>
                             </DropdownMenuTrigger>
-                            <DropdownMenuContent align="start" className="w-56">
+                            <DropdownMenuContent align="start" className="w-64">
                                 <DropdownMenuRadioGroup value={mergeMethod} onValueChange={(value) => chooseMergeMethod(String(value))}>
                                     {mergeMethods.map((method) => (
                                         <DropdownMenuRadioItem key={method} value={method}>{t(MERGE_METHOD_LABELS[method])}</DropdownMenuRadioItem>
                                     ))}
                                 </DropdownMenuRadioGroup>
+                                {bypassItem ? <DropdownMenuSeparator /> : null}
+                                {bypassItem}
                             </DropdownMenuContent>
                         </DropdownMenu>
                     ) : null}

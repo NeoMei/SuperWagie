@@ -77,6 +77,13 @@ about 40 px wide. Extending on gutter `mouseover` froze the range as soon as a
 hand drifted into the code, never scrolled, and the click after a release that
 was not over the pressed line number often cleared the range (#5556).
 
+`FilesView` keeps unfinished line, whole-file, and selected-code comments per
+file in `lib/unfinishedComments.ts` until Attach or Cancel, surviving file
+switches, tab closes, unmounts, and path moves. Open edits of saved comments
+register in `components/comments/openCommentEdits.ts` against their composer
+target so unsaved edits stay scoped to their chat and pasted images held by
+unfinished comments are reserved in `heldCommentImageNames`.
+
 File tree ownership and request rules are in `files/DOCUMENTATION.md`.
 `DiffView` gates repository discovery, comparisons, per-file reads, viewport
 measurement and keyboard navigation on visibility. Hidden refresh hints retain
@@ -91,10 +98,11 @@ identity, so showing or hiding the view re-renders only the expanded entries
 A Changes tab opened without a scope (the context rail, multirun) stores
 `diffScope: null`, and `DiffView` opens it on Branch whenever the Branch scope
 is offered, else on the working tree. The Branch scope is offered whenever the
-checked-out branch has a comparison base (chosen, the open pull request's, the
-one it was created from, or the default branch; never the branch itself), so a
-repository without a remote gets it from the reflog and the default branch
-does not get it at all. The default follows the branch until the person picks a scope,
+checked-out branch has a comparison base: automatic detection skips both the
+branch itself and its own remote-tracking copy, while an explicit user choice
+may select that remote-tracking copy to compare local commits against what was
+pushed. A tab whose stored scope is Branch also stays available while another
+ref, including that remote copy, can be chosen in the picker. The default follows the branch until the person picks a scope,
 which is persisted on the tab; coercing a default Branch view back to the
 working tree is not persisted either. Such a tab starts on Branch and shows
 the base being resolved until the base is known; it moves to the working tree
@@ -104,7 +112,10 @@ and jump to Branch when the base arrived). The Git view and the pull request
 view take the same base for a new pull request and for updates
 (`useBranchPullRequestBase`): a base chosen for the branch, its open pull
 request's target, or the parent it was made on (a lower layer of a stack),
-and the worktree's own guess only when none of those answers. The Git view,
+and the worktree's own guess only when none of those answers. A chosen base
+naming the branch itself, such as its own remote-tracking copy, is skipped for
+pull request targets so the open pull request target or parent branch still
+wins. The Git view,
 Changes, mobile Changes and Walkthrough each ask for the branch's pull request
 themselves (`hooks/useBranchPullRequestRequest.ts`) while shown: the base
 prefers its target, and the Git header's pull request chip reads the same
@@ -164,8 +175,9 @@ Changes and the walkthrough search their whole changeset from one bar
 (`diffFind/`). Cmd/Ctrl+F opens it through the `find_in_file` registration,
 which declines while the surface is hidden, while another surface's text field
 holds focus, and for a key pressed inside another element marked
-`data-find-surface` (Files carries it too); Files, the Markdown preview and the
-chat composer then keep the key. A Cmd/Ctrl-click on a word opens the bar on
+`data-find-surface` (Files carries it too) or anywhere inside another context
+panel whose tabs and header sit outside its surface; Files, the Markdown
+preview and the chat composer then keep the key. A Cmd/Ctrl-click on a word opens the bar on
 that word and lands on the next occurrence after the clicked one, told apart by
 side, since a deletion and an addition row can share a line number and offset.
 
@@ -480,9 +492,31 @@ shell does not mount.
 
 Files save hints read the effective `save_file` binding. CodeMirror search uses
 `lib/codemirror/findShortcut.ts` ahead of editing keymaps and removes the old
-hard-coded Mod+F entry. `diffFileShortcuts.ts` registers next/previous file commands
-with the shared registry; retained hidden views and input/dialog targets decline,
-and navigation stops at the current list boundaries.
+hard-coded Mod+F entry. `files/useFileFindKeybinds.ts` claims `find_in_file`
+while focus sits anywhere in the active file's visible context panel, including
+its tab strip and toolbar, and returns focus to an already open search input.
+`diffFileShortcuts.ts` registers next/previous file commands with the shared
+registry; retained hidden views and input/dialog targets decline, and
+navigation stops at the current list boundaries.
+
+## Open-file toolbar menu, diff layout, commit draft, and merge bypass
+
+- The open file's "More actions" menu in `FilesView` separates type-specific
+  editor options from universal file actions with a divider. The universal
+  group offers Open in desktop app, local Reveal, Copy Path, Copy Relative
+  Path, Save file, Rename, and Delete, reusing the file-tree dialogs so files
+  hidden from the tree still support rename and delete.
+- `diffView/diffLayout.ts` (`useDiffLayout`) applies the Diff layout preference
+  across `DiffView` and `GitView` Changes: Dynamic renders new files inline and
+  modified files side by side once the measured host reaches 1100 px.
+- `git/commitDraftStore.ts` (`useCommitDraft` inside `CommitSection`) isolates
+  commit message typing subscriptions to the commit box so typing does not
+  re-render `GitView` or its file rows.
+- `sourceBoard/mergeBypass.ts` offers "Merge past branch rules..." at the end
+  of the merge method menu in `SourceBoardActions` and `PullRequestView` only
+  when `pull.mergeBypass` matches the displayed `headSha` and live state still
+  requires a bypass; selecting it opens a confirmation dialog listing the
+  skipped protections before sending `bypassRules: true`.
 
 ## Product help destinations
 

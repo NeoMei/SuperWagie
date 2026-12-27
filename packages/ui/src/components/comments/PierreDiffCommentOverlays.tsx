@@ -2,6 +2,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import type { SelectedLineRange } from '@pierre/diffs';
 import type { InlineCommentDraft } from '@/stores/useInlineCommentDraftStore';
+import type { CommentImages } from '@/lib/unfinishedComments';
 import { InlineCommentCard } from './InlineCommentCard';
 import { InlineCommentInput } from './InlineCommentInput';
 import { toPierreAnnotationId } from './PierreDiffCommentUtils';
@@ -12,9 +13,10 @@ interface PierreDiffCommentOverlaysProps {
   selection: SelectedLineRange | null;
   editingDraftId: string | null;
   commentText: string;
-  onTextChange: (text: string) => void;
+  commentImages?: CommentImages;
+  onTextChange: (text: string, images: CommentImages) => void;
   fileLabel: string;
-  onSave: (text: string, range?: SelectedLineRange) => void;
+  onSave: (text: string, range?: SelectedLineRange) => boolean | void;
   onCancel: () => void;
   onEdit: (draft: InlineCommentDraft) => void;
   onDelete: (draft: InlineCommentDraft) => void;
@@ -49,6 +51,7 @@ export function PierreDiffCommentOverlays(props: PierreDiffCommentOverlaysProps)
     selection,
     editingDraftId,
     commentText,
+    commentImages,
     onTextChange,
     fileLabel,
     onSave,
@@ -191,6 +194,7 @@ export function PierreDiffCommentOverlays(props: PierreDiffCommentOverlaysProps)
           return createPortal(
             <InlineCommentInput
               initialText={commentText}
+              initialImages={commentImages}
               onTextChange={onTextChange}
               fileLabel={fileLabel}
               lineRange={{
@@ -229,6 +233,7 @@ export function PierreDiffCommentOverlays(props: PierreDiffCommentOverlaysProps)
         return createPortal(
           <InlineCommentInput
             initialText={commentText}
+            initialImages={commentImages}
             onTextChange={onTextChange}
             fileLabel={fileLabel}
             lineRange={selection}

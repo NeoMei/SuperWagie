@@ -9,11 +9,13 @@ import { isIMECompositionEvent } from '@/lib/ime';
 import { formatShortcutForDisplay } from '@/lib/shortcuts';
 import { useCommentImagePaste } from './useCommentImagePaste';
 import { useCommentFieldPicker } from './useCommentFieldPicker';
+import type { CommentImages } from '@/lib/unfinishedComments';
 
 export interface InlineCommentInputProps {
   initialText?: string;
-  onTextChange?: (text: string) => void;
-  onSave: (text: string, range?: { start: number; end: number; side?: 'additions' | 'deletions' }) => void;
+  initialImages?: CommentImages;
+  onTextChange?: (text: string, images: CommentImages) => void;
+  onSave: (text: string, range?: { start: number; end: number; side?: 'additions' | 'deletions' }) => boolean | void;
   onCancel: () => void;
   fileLabel?: string;
   lineRange?: { start: number; end: number; side?: 'additions' | 'deletions' };
@@ -46,6 +48,7 @@ const MAX_FIELD_HEIGHT_PX = 120;
  */
 export function InlineCommentInput({
   initialText = '',
+  initialImages,
   onTextChange,
   onSave,
   onCancel,
@@ -62,7 +65,7 @@ export function InlineCommentInput({
   const [text, setText] = React.useState(initialText);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const saveShortcut = formatShortcutForDisplay('enter');
-  void isEditing;
+  const imagePaste = useCommentImagePaste(initialImages);
 
   const resizeTextarea = () => {
     const element = textareaRef.current;
@@ -73,7 +76,7 @@ export function InlineCommentInput({
 
   const handleTextChange = (value: string) => {
     setText(value);
-    onTextChange?.(value);
+    onTextChange?.(value, imagePaste.snapshotPastedImages());
   };
 
   React.useLayoutEffect(resizeTextarea, [text]);
@@ -113,7 +116,6 @@ export function InlineCommentInput({
 
   // A pasted image becomes a citation in the text; the caret lands after it
   // once the new text renders. Snippets chosen from the picker do the same.
-  const imagePaste = useCommentImagePaste();
   const pendingCaretRef = useRef<number | null>(null);
   React.useLayoutEffect(() => {
     const caret = pendingCaretRef.current;
@@ -145,12 +147,25 @@ export function InlineCommentInput({
     replaceRange(pasted.from, pasted.to, pasted.insertion);
   };
 
+  const landingRef = useRef(false);
+  const saveRef = useRef<() => void>(() => {});
   const save = () => {
     if (text.trim()) {
-      onSave(text, normalizeRange(stableRangeRef.current));
+      const landing = isEditing ? imagePaste.landCitedImages(text) : null;
+      if (landing) {
+        if (landingRef.current) return;
+        landingRef.current = true;
+        void landing.then((landed) => {
+          landingRef.current = false;
+          if (landed) saveRef.current();
+        });
+        return;
+      }
+      if (onSave(text, normalizeRange(stableRangeRef.current)) === false) return;
       void imagePaste.attachCitedImages(text);
     }
   };
+  saveRef.current = save;
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (isIMECompositionEvent(event)) return;

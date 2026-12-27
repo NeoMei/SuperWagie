@@ -17,7 +17,9 @@ import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { Icon } from '@/components/icon/Icon';
 import { useFileTreeUpload } from '@/components/views/files/useFileTreeUpload';
 import { AUTO_RELIST_MAX_ENTRIES, useFileTreeChanges, type FileTreeChangeBatch } from '@/components/views/files/useFileTreeChanges';
+import { rebaseMovedPath, subscribeToFilePathMoves } from '@/lib/filePathMoves';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useDraftSpaceTarget } from '@/lib/spaces/useDraftSpaceTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
@@ -152,11 +154,13 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
   routeRef.current = route;
   const entriesRef = React.useRef(entries);
   entriesRef.current = entries;
-  const reloadChangedDirectory = React.useCallback(({ directories }: FileTreeChangeBatch) => {
+  const reloadChangedDirectory = React.useCallback(({ directories, byUser }: FileTreeChangeBatch) => {
     const current = routeRef.current;
     if (current.type !== 'browser') return;
-    if (directories && !directories.some((directory) => normalizePath(directory) === normalizePath(current.directory))) return;
-    if (entriesRef.current.length > AUTO_RELIST_MAX_ENTRIES) return;
+    const normalizedCurrent = normalizePath(current.directory);
+    if (directories && !directories.some((directory) => normalizePath(directory) === normalizedCurrent)) return;
+    const isByUser = Boolean(byUser?.some((directory) => normalizePath(directory) === normalizedCurrent));
+    if (!isByUser && entriesRef.current.length > AUTO_RELIST_MAX_ENTRIES) return;
     void loadDirectory(current.directory, { background: true });
   }, [loadDirectory]);
   useFileTreeChanges({ root, active: visible, whileInactive: 'hold', onChanges: reloadChangedDirectory });
@@ -232,6 +236,18 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
     if (pendingFileFocusPath) useUIStore.getState().setPendingFileFocusPath(null);
   }, [pendingFileFocusPath, pendingFileNavigation, root, setSelectedPath]);
 
+  React.useEffect(() => subscribeToFilePathMoves(({ runtimeKey, from, to }) => {
+    if (runtimeKey !== getRuntimeKey()) return;
+    setRoute((current) => {
+      const path = current.type === 'file' ? rebaseMovedPath(current.path, from, to) : null;
+      return current.type === 'file' && path ? { ...current, path } : current;
+    });
+  }), []);
+
+  const showReturnDirectory = React.useCallback(() => {
+    setRoute((current) => (current.type === 'file' ? { type: 'browser', directory: current.returnDirectory } : current));
+  }, []);
+
   if (!root) {
     return <MobileFilesState message={t('mobile.files.empty.noDirectory')} />;
   }
@@ -247,7 +263,7 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
             type="button"
             className="-ms-1 flex size-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label={t('header.actions.backAria')}
-            onClick={() => setRoute({ type: 'browser', directory: route.returnDirectory })}
+            onClick={showReturnDirectory}
             style={{ touchAction: 'manipulation' }}
           >
             <RiArrowLeftLine className="size-5" />
@@ -259,7 +275,7 @@ const MobileFilesSurfaceForRoot: React.FC<MobileFilesSurfaceProps & { root: stri
         <div className="min-h-0 flex-1 overflow-hidden">
           <ErrorBoundary>
             <React.Suspense fallback={<MobileFilesState loading message={t('filesView.state.loading')} />}>
-              <LazyFilesEditor mode="editor-only" />
+              <LazyFilesEditor mode="editor-only" visible={visible} onFileDeleted={showReturnDirectory} />
             </React.Suspense>
           </ErrorBoundary>
         </div>

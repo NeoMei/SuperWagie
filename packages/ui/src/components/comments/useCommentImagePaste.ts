@@ -1,6 +1,5 @@
 import React from 'react';
 
-import { toast } from '@/components/ui';
 import {
   assignImageAttachmentFilenames,
   buildAttachmentCitationText,
@@ -8,7 +7,9 @@ import {
 } from '@/components/chat/attachmentCitations';
 import { buildImagePasteInsertion, withInlineInsertionBoundaries } from '@/components/chat/composer/text';
 import { useI18n } from '@/lib/i18n';
+import { heldCommentImageNames, type CommentImages } from '@/lib/unfinishedComments';
 import { useInputStore } from '@/sync/input-store';
+import { attachCommentImages, reportCommentImageFailure } from './openCommentEdits';
 
 const clipboardImages = (data: DataTransfer): File[] => {
   // The same image often arrives both as a file and as a file item.
@@ -37,19 +38,13 @@ interface CommentImageInsertion {
  * so a cancelled comment leaves nothing behind, and an image whose citation
  * was deleted from the text is dropped.
  */
-export const useCommentImagePaste = () => {
+export const useCommentImagePaste = (initialImages?: CommentImages) => {
   const { t } = useI18n();
-  const pendingRef = React.useRef(new Map<string, File>());
+  const pendingRef = React.useRef(new Map<string, File>(initialImages));
   // Live set of the pending names, read by the comment editor so a citation
   // renders as a chip the moment it is inserted.
-  const pendingFilenamesRef = React.useRef(new Set<string>());
+  const pendingFilenamesRef = React.useRef(new Set<string>(initialImages?.keys()));
 
-  /**
-   * Takes the images out of a paste into a comment whose text is `value` with
-   * `selection` selected, and returns where their citations go, or null when
-   * the paste carries no image and belongs to the field. The caller cancels
-   * the paste and applies the insertion.
-   */
   const takePastedImages = React.useCallback((
     clipboardData: DataTransfer,
     value: string,
@@ -61,6 +56,7 @@ export const useCommentImagePaste = () => {
     const filenames = assignImageAttachmentFilenames(images, [
       ...useInputStore.getState().attachedFiles.map((file) => file.filename),
       ...pendingRef.current.keys(),
+      ...heldCommentImageNames(),
     ]);
     filenames.forEach((filename, index) => {
       pendingRef.current.set(filename, renameFileForAttachmentCitation(images[index], filename));
@@ -77,18 +73,23 @@ export const useCommentImagePaste = () => {
   }, []);
 
   /** Attaches the pasted images still cited in the final comment text. */
-  const attachCitedImages = React.useCallback(async (commentText: string): Promise<void> => {
-    const cited = Array.from(pendingRef.current)
-      .filter(([filename]) => commentText.includes(buildAttachmentCitationText([filename])))
-      .map(([, file]) => file);
+  const attachCitedImages = React.useCallback(async (commentText: string, ownerKey: string | null = null): Promise<void> => {
+    const images = new Map(pendingRef.current);
     pendingRef.current.clear();
     pendingFilenamesRef.current.clear();
-
-    const { addAttachedFile } = useInputStore.getState();
-    for (const file of cited) {
-      const attached = await addAttachedFile(file).catch(() => false);
-      if (!attached) toast.error(t('chat.chatInput.toast.clipboardAttachFailed'));
+    if (await attachCommentImages(images, commentText, ownerKey) === false) {
+      reportCommentImageFailure(t('chat.chatInput.toast.clipboardAttachFailed'));
     }
+  }, [t]);
+
+  const landingRef = React.useRef<Promise<boolean> | null>(null);
+  const landCitedImages = React.useCallback((commentText: string, ownerKey: string | null = null): Promise<boolean> | null => {
+    landingRef.current ??= attachCommentImages(pendingRef.current, commentText, ownerKey)?.then((landed) => {
+      landingRef.current = null;
+      if (!landed) reportCommentImageFailure(t('chat.chatInput.toast.clipboardAttachFailed'));
+      return landed;
+    }) ?? null;
+    return landingRef.current;
   }, [t]);
 
   const discardPastedImages = React.useCallback(() => {
@@ -96,10 +97,22 @@ export const useCommentImagePaste = () => {
     pendingFilenamesRef.current.clear();
   }, []);
 
+  const snapshotPastedImages = React.useCallback((): CommentImages => new Map(pendingRef.current), []);
+
+  const adoptPastedImages = React.useCallback((images: CommentImages) => {
+    for (const [filename, file] of images) {
+      pendingRef.current.set(filename, file);
+      pendingFilenamesRef.current.add(filename);
+    }
+  }, []);
+
   return {
     takePastedImages,
     attachCitedImages,
+    landCitedImages,
     discardPastedImages,
+    snapshotPastedImages,
+    adoptPastedImages,
     pendingFilenames: pendingFilenamesRef.current,
   };
 };

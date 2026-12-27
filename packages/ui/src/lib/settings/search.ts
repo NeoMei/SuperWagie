@@ -272,6 +272,14 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     isAvailable: (ctx) => !ctx.isMobile && !ctx.isVSCode,
   },
   {
+    id: 'layout.panels-per-folder',
+    page: 'general',
+    titleKey: 'settings.layout.general.panels.perFolder',
+    descriptionKey: 'settings.layout.general.panels.perFolderDescription',
+    keywords: ['panel', 'panels', 'rail', 'extension', 'project', 'global', 'stay open', 'switch chat'],
+    isAvailable: (ctx) => !ctx.isMobile && !ctx.isVSCode,
+  },
+  {
     id: 'appearance.terminal-quick-keys',
     page: 'general',
     titleKey: 'settings.openchamber.visual.field.terminalQuickKeys',
@@ -1061,6 +1069,13 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     page: 'git',
     titleKey: 'settings.openchamber.git.showGitignored',
     keywords: ['ignored', 'files', 'gitignore'],
+  },
+  {
+    id: 'git.line-blame',
+    page: 'git',
+    titleKey: 'settings.openchamber.git.lineBlame',
+    keywords: ['blame', 'author', 'commit', 'annotate'],
+    isAvailable: (ctx) => !ctx.isMobile && !ctx.isTablet && !ctx.isVSCode,
   },
   {
     id: 'usage.work-status-panel',

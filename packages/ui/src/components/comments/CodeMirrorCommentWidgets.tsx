@@ -3,6 +3,7 @@ import { InlineCommentCard } from './InlineCommentCard';
 import { InlineCommentInput } from './InlineCommentInput';
 import type { InlineCommentDraft } from '@/stores/useInlineCommentDraftStore';
 import type { BlockWidgetDef } from '@/components/ui/CodeMirrorEditor';
+import type { CommentImages } from '@/lib/unfinishedComments';
 
 type LineRange = {
   start: number;
@@ -14,13 +15,14 @@ interface CodeMirrorCommentWidgetsOptions {
   drafts: InlineCommentDraft[];
   editingDraftId: string | null;
   commentText: string;
-  onTextChange: (text: string) => void;
+  commentImages?: CommentImages;
+  onTextChange: (text: string, images: CommentImages) => void;
   selection: LineRange | null;
   isDragging: boolean;
   fileLabel: string;
   newWidgetId: string;
   mapDraftToRange: (draft: InlineCommentDraft) => LineRange;
-  onSave: (text: string, range?: LineRange) => void;
+  onSave: (text: string, range?: LineRange) => boolean | void;
   onCancel: () => void;
   onEdit: (draft: InlineCommentDraft) => void;
   onDelete: (draft: InlineCommentDraft) => void;
@@ -31,6 +33,7 @@ export function buildCodeMirrorCommentWidgets(options: CodeMirrorCommentWidgetsO
     drafts,
     editingDraftId,
     commentText,
+    commentImages,
     onTextChange,
     selection,
     isDragging,
@@ -55,6 +58,7 @@ export function buildCodeMirrorCommentWidgets(options: CodeMirrorCommentWidgetsO
           <InlineCommentInput
             key={`edit-${draft.id}`}
             initialText={commentText}
+            initialImages={commentImages}
             onTextChange={onTextChange}
             fileLabel={fileLabel}
             lineRange={draftRange}
@@ -93,8 +97,9 @@ export function buildCodeMirrorCommentWidgets(options: CodeMirrorCommentWidgetsO
       id: newWidgetId,
       content: (
         <InlineCommentInput
-          key={newWidgetId}
+          key={`${newWidgetId}:${fileLabel}`}
           initialText={commentText}
+          initialImages={commentImages}
           onTextChange={onTextChange}
           fileLabel={fileLabel}
           lineRange={normalizedSelection}

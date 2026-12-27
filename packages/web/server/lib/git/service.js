@@ -19,8 +19,10 @@ import { assertReadableCommittedSide, hasIndexEntry } from './index-snapshot.js'
 import { patchLinePath } from './patch-paths.js';
 import { isRecord } from '../shared/guards.js';
 import { overlayEnvironment } from '../environment/variables.js';
+import { withoutNoglob } from './network-env.js';
 import { primaryWorktreeRootFromGitDir, unsupportedRepositoryRootReason } from './repository-root.js';
 import { createStashOperations } from './stash.js';
+import { isUnbornHeadTarget } from './unborn-head.js';
 import { randomUUID } from 'crypto';
 
 const fsp = fs.promises;
@@ -464,8 +466,9 @@ const toSimpleGitEnv = (env) => Object.fromEntries(Object.entries(env).filter(([
 // Transport configuration is owned by repository bindings and the credential
 // broker, so no caller needs simple-git's unsafe SSH-command or
 // credential-helper escapes any more.
-const createGit = async (directory, { stallTimeoutMs = 0, optionalLocks = true } = {}) => {
-  const env = await buildGitEnv(directory);
+const createGit = async (directory, { stallTimeoutMs = 0, optionalLocks = true, network = false } = {}) => {
+  const gitEnv = await buildGitEnv(directory);
+  const env = network ? withoutNoglob(gitEnv) : gitEnv;
   // `git status` holds `.git/index.lock` while it refreshes the index, and a
   // `git commit` the user runs in a terminal at that moment fails with
   // "index.lock: File exists" (#2229). Read-only callers opt out of that
@@ -592,7 +595,7 @@ const toGitPath = (value) => value.replace(/\\/g, '/');
 
 const isInsideOrSameDirectory = (root, target) => {
   const relative = path.relative(root, target);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 };
 
 const toRepositoryRoot = (directoryPath, topLevel) => {
@@ -941,7 +944,7 @@ const normalizeStartRef = (value) => {
 };
 
 function isValidCommitHash(hash) {
-  return typeof hash === 'string' && /^[0-9a-fA-F]{7,40}$/.test(hash);
+  return typeof hash === 'string' && /^[0-9a-fA-F]{7,64}$/.test(hash);
 }
 
 const parseRemoteBranchRef = (value) => {
@@ -1193,10 +1196,11 @@ const execGitFile = (file, args, { input, deadline, signal, ...options }) => (
   })
 );
 
-export const runGitCommand = async (cwd, args, { env: envOverride, timeoutMs = 0, input, indexFile, local = false, signal } = {}) => {
+export const runGitCommand = async (cwd, args, { env: envOverride, timeoutMs = 0, input, indexFile, local = false, network = false, signal } = {}) => {
   const readsEnd = Date.now() + timeoutMs;
   try {
-    const env = envOverride || await buildGitEnv(cwd, !local);
+    const gitEnv = envOverride || await buildGitEnv(cwd, !local);
+    const env = network ? withoutNoglob(gitEnv) : gitEnv;
     const options = {
       cwd,
       env: indexFile === undefined ? env : { ...env, GIT_INDEX_FILE: indexFile },
@@ -1228,6 +1232,7 @@ export const runGitCommand = async (cwd, args, { env: envOverride, timeoutMs = 0
       stderr: String(error?.stderr || ''),
       message: parseGitErrorText(error),
       timedOut: Boolean(timeoutMs > 0 && error?.killed && !signal?.aborted),
+      spawnFailed: error?.code === 'ENOENT' || error?.code === 'EACCES',
     };
   }
 };
@@ -1696,7 +1701,7 @@ export async function computeIntegratePlan(input = {}) {
   const cherry = await runGitCommandOrThrow(repoRoot, ['cherry', targetBranch, sourceBranch], 'Failed to compute cherry commits');
   const plus = new Set();
   for (const line of trimGitLines(cherry.stdout)) {
-    const match = line.match(/^\+\s+([0-9a-f]{7,40})\b/i);
+    const match = line.match(/^\+\s+([0-9a-f]{7,64})\b/i);
     if (match) {
       plus.add(match[1]);
     }
@@ -2601,20 +2606,60 @@ const applyUpstreamConfiguration = async (args) => {
 
 const warnedUnsupportedRoots = new Set();
 
+class NoWorkTreeError extends Error {
+  constructor() {
+    super('This folder is a bare repository or a .git folder, so it has no working tree and no changes to show. Open one of its worktrees, or the folder that contains the repository.');
+    this.code = 'GIT_REPOSITORY_UNREADABLE';
+  }
+}
+
+const rejectNoWorkTree = async (runGit, error) => {
+  const probe = await runGit(['rev-parse', '--is-inside-work-tree']);
+  if (probe.success && probe.stdout.trim() === 'false') throw new NoWorkTreeError();
+  throw error;
+};
+
+// What the user reads when Git could not tell whether a directory is a
+// repository: Git's own words (a refused `safe.directory` names the command
+// that fixes it), else why there were none.
+const probeFailureMessage = (result) => {
+  if (result.timedOut) return `Git did not answer within ${GIT_PROBE_TIMEOUT_MS / 1000} seconds.`;
+  if (result.spawnFailed) return `Git could not be started: ${result.message}`;
+  return result.stderr.trim() || result.message || 'Git could not read this directory.';
+};
+
 // Whether `directoryPath` is in a supported repository, and where its working
 // tree starts. One process answers both: in the desktop app every Git process
 // is forked from the Electron main process, and a status read asks this first.
 // `repoRoot` is null inside a bare repository or a .git directory, where Git
 // prints the git dir and then fails on `--show-toplevel`; those still count
 // as repositories.
-const probeRepository = async (directoryPath) => {
+//
+// `failOnGitError`: a Git that could not answer (not spawnable, a refused
+// `safe.directory`, a timeout) throws a `GIT_REPOSITORY_UNREADABLE` error with
+// Git's own message instead of reading as "not a repository". A missing
+// directory still reads as one. `strict` adds a throw for that too.
+const probeRepository = async (directoryPath, { strict = false, failOnGitError = strict } = {}) => {
   const notRepository = { isRepository: false, repoRoot: null };
   if (!directoryPath || !fs.existsSync(directoryPath)) {
+    if (strict) throw new Error('Project directory does not exist or is inaccessible');
     return notRepository;
   }
 
-  const result = await runGitCommand(directoryPath, ['rev-parse', '--git-dir', '--show-toplevel'], { timeoutMs: GIT_PROBE_TIMEOUT_MS });
+  const options = { timeoutMs: GIT_PROBE_TIMEOUT_MS };
+  // English messages, so "not a git repository" is recognised whatever the locale.
+  if (failOnGitError) options.env = { ...await buildGitEnv(directoryPath), LC_ALL: 'C' };
+  const result = await runGitCommand(directoryPath, ['rev-parse', '--git-dir', '--show-toplevel'], options);
   const [gitDir = '', topLevel = ''] = result.stdout.split(/\r?\n/).map((line) => line.trim());
+  if (failOnGitError && !result.success) {
+    if (result.exitCode === 128 && !gitDir && /^fatal: not a git repository \(or any (?:of the parent directories\):|parent up to mount point [^\r\n]+\))/i.test(result.stderr.trim())) {
+      return notRepository;
+    }
+    // Bare repositories and .git directories have a git dir but no work tree.
+    if (!(gitDir && result.exitCode === 128 && /must be run in a work tree/i.test(result.stderr))) {
+      throw Object.assign(new Error(probeFailureMessage(result)), { code: 'GIT_REPOSITORY_UNREADABLE' });
+    }
+  }
   if (!gitDir) return notRepository;
   if (!result.success) return { isRepository: true, repoRoot: null };
 
@@ -2629,8 +2674,8 @@ const probeRepository = async (directoryPath) => {
   return notRepository;
 };
 
-export async function isGitRepository(directory) {
-  return (await probeRepository(normalizeDirectoryPath(directory))).isRepository;
+export async function isGitRepository(directory, options) {
+  return (await probeRepository(normalizeDirectoryPath(directory), options)).isRepository;
 }
 
 export async function getGlobalIdentity() {
@@ -3090,7 +3135,7 @@ async function readStatus(normalizedDirectory, lightMode) {
     const gitOptions = { stallTimeoutMs: GIT_STATUS_STALL_TIMEOUT_MS, optionalLocks: false };
     const { directoryPath, repoRoot, git } = repository.repoRoot
       ? { directoryPath: normalizedDirectory, repoRoot: repository.repoRoot, git: await createGit(repository.repoRoot, gitOptions) }
-      : await createRepositoryGitContext(normalizedDirectory, gitOptions);
+      : await createRepositoryGitContext(normalizedDirectory, gitOptions).catch((error) => rejectNoWorkTree((args) => runGitCommand(normalizedDirectory, args, { timeoutMs: GIT_PROBE_TIMEOUT_MS }), error));
 
     // `-unormal` lists a directory with no tracked files as one `dir/` entry
     // and stops walking it at its first file. `-uall` would walk every file
@@ -3369,6 +3414,7 @@ async function readStatus(normalizedDirectory, lightMode) {
       // with no commit yet. Any other failure (timeout, corrupt repository) is
       // not that answer, and stays false so the repository reads as established.
       unborn: headProbe.exitCode === 1,
+      headCommit: headProbe.exitCode === 0 ? (headProbe.stdout.trim() || null) : null,
       ahead,
       behind,
       aheadBase,
@@ -3389,7 +3435,7 @@ async function readStatus(normalizedDirectory, lightMode) {
       // continue enumerating other projects instead of treating GitError as 500.
       throw new Error('fatal: not a git repository (or any of the parent directories): .git');
     }
-    console.error('Failed to get Git status:', error);
+    if (!(error instanceof NoWorkTreeError)) console.error('Failed to get Git status:', error);
     throw error;
   }
 }
@@ -3717,7 +3763,7 @@ export function parseBranchCreationSource(reflogText) {
     const source = match[1].trim();
     // Bare `HEAD` (`git switch -c` from the current branch) and `HEAD@{...}`
     // (detached start) both lack a named source; a raw commit hash does too.
-    if (!source || /^HEAD(@|$)/.test(source) || /^[0-9a-f]{7,40}$/i.test(source)) {
+    if (!source || /^HEAD(@|$)/.test(source) || /^[0-9a-f]{7,64}$/i.test(source)) {
       return null;
     }
     return source;
@@ -4609,12 +4655,12 @@ async function getRemoteDefaultBranches(git) {
 const REMOTE_HEADS_TTL_MS = 30_000;
 const remoteHeadsCache = new Map();
 
-const readRemoteHeads = (git, directory, remote, localRefs) => {
+const readRemoteHeads = (directory, remote, localRefs) => {
   const key = `${directory}\0${remote.name}\0${remote.refs?.fetch ?? ''}`;
   const localKey = localRefs.join('\n');
   const cached = remoteHeadsCache.get(key);
   if (cached && cached.localKey === localKey && Date.now() - cached.at < REMOTE_HEADS_TTL_MS) return cached.heads;
-  const heads = git.raw(['ls-remote', '--heads', '--', remote.name]).then((output) => {
+  const heads = createGit(directory, { network: true }).then((git) => git.raw(['ls-remote', '--heads', '--', remote.name])).then((output) => {
     const names = new Set();
     for (const line of output.trim().split('\n')) {
       if (line.includes('\trefs/heads/')) names.add(line.split('\t')[1].replace('refs/heads/', ''));
@@ -4643,7 +4689,7 @@ async function filterActiveRemoteBranches(git, directory, remoteBranches) {
     await Promise.all(remotes.map(async (remote) => {
       try {
         const localRefs = remoteBranches.filter((branch) => branch.startsWith(`remotes/${remote.name}/`));
-        branchesByRemote.set(remote.name, await readRemoteHeads(git, directory, remote, localRefs));
+        branchesByRemote.set(remote.name, await readRemoteHeads(directory, remote, localRefs));
       } catch {
         unreachableRemotes.add(remote.name);
       }
@@ -4714,7 +4760,7 @@ const gitRefExists = async (git, ref) => {
  * does not exist yet. Anything we cannot resolve is checked out as requested,
  * leaving git's own DWIM behavior intact.
  */
-const resolveBranchCheckoutTarget = async (git, branchName) => {
+const resolveBranchCheckoutTarget = async (git, repoRoot, branchName) => {
   const requested = String(branchName || '').trim();
   if (!requested) {
     throw new Error('Branch name is required');
@@ -4746,7 +4792,7 @@ const resolveBranchCheckoutTarget = async (git, branchName) => {
   // to the normal create-with-tracking path.
   if (!(await gitRefExists(git, `refs/remotes/${remoteRef}`))) {
     try {
-      await git.fetch(remote.name, localBranch);
+      await (await createGit(repoRoot, { network: true })).fetch(remote.name, localBranch);
     } catch (error) {
       throw new Error(`Failed to fetch ${localBranch} from ${remote.name}: ${error?.message || error}`);
     }
@@ -4760,10 +4806,10 @@ const resolveBranchCheckoutTarget = async (git, branchName) => {
 };
 
 export async function checkoutBranch(directory, branchName) {
-  const { git } = await createRepositoryGitContext(directory);
+  const { git, repoRoot } = await createRepositoryGitContext(directory);
 
   try {
-    const target = await resolveBranchCheckoutTarget(git, branchName);
+    const target = await resolveBranchCheckoutTarget(git, repoRoot, branchName);
     if (target.remoteRef) {
       await git.raw(['checkout', '-b', target.branch, '--track', target.remoteRef]);
     } else {
@@ -5823,7 +5869,7 @@ const fetchRemoteBranchRef = async (primaryWorktree, remoteName, branchName) => 
   }
 
   const refspec = `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`;
-  const result = await runGitCommand(primaryWorktree, ['fetch', '--', remote, refspec], { timeoutMs: SOURCE_BRANCH_FETCH_TIMEOUT_MS });
+  const result = await runGitCommand(primaryWorktree, ['fetch', '--', remote, refspec], { network: true, timeoutMs: SOURCE_BRANCH_FETCH_TIMEOUT_MS });
   if (result.timedOut) {
     throw new Error(`Fetching ${remote}/${branch} did not finish within ${SOURCE_BRANCH_FETCH_TIMEOUT_MS / 1000} seconds`);
   }
@@ -6947,12 +6993,19 @@ export async function getLog(directory, options = {}) {
     };
     // A fresh `git init` sits on a branch with no commits yet: HEAD names a
     // branch that does not resolve. Its history is empty, not an error.
-    if (!options.to && !(await checkRef('HEAD'))) {
-      const unborn = await git.raw(['symbolic-ref', '-q', 'HEAD']).then(() => true, () => false);
-      if (unborn) return { all: [], latest: null, total: 0 };
-    }
+    const targetIsUnborn = () => isUnbornHeadTarget((args) => runGitCommand(repoRoot, args), options.to);
+    if (!options.to && await targetIsUnborn()) return { all: [], latest: null, total: 0 };
 
     const resolvedFrom = await resolveBaseRefForLog(options.from, checkRef);
+
+    if (options.to) {
+      const probe = await runGitCommand(repoRoot, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${options.to}^{commit}`]);
+      if (!probe.success && probe.exitCode === 1) {
+        if (await targetIsUnborn()) return { all: [], latest: null, total: 0 };
+        throw Object.assign(new Error(`Revision '${options.to}' not found`), { code: 'revision_not_found' });
+      }
+      if (!probe.success) throw new Error(probe.message || 'Failed to verify revision');
+    }
 
     // simple-git's `to` alone means HEAD..to, which is empty for the current
     // branch. A single requested ref means its reachable history instead.

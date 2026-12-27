@@ -1203,6 +1203,19 @@ describe('createWebSourceControlAPI', () => {
     })).rejects.toMatchObject({ code: 'SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN' });
   });
 
+  it('names a rule bypass only when the merge asks for one', async () => {
+    const bodies: string[] = [];
+    const fetchMock: typeof fetch = async (_input, init) => {
+      bodies.push(String(init?.body));
+      return Response.json(mutationReceipt({ merged: true }));
+    };
+    const api = createWebSourceControlAPI({ fetch: fetchMock });
+    await api.changeRequestMerge({ ...mutationContext, method: 'squash' });
+    await api.changeRequestMerge({ ...mutationContext, method: 'squash', bypassRules: true });
+    expect(bodies[0]).not.toContain('bypass');
+    expect(bodies[1]).toContain('"bypassRules":true');
+  });
+
   it('normalizes GitLab identities and uses GitLab auth routes', async () => {
     const api = createWebSourceControlAPI({ fetch: runtimeFetchMock });
     runtimeFetchMock.mockResolvedValueOnce(Response.json({
