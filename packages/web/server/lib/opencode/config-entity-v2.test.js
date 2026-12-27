@@ -11,7 +11,7 @@ process.env.XDG_CONFIG_HOME = path.join(root, 'xdg');
 delete process.env.OPENCODE_CONFIG;
 
 const { parseMdFile } = await import('./shared.js');
-const { getAgentConfig, getAgentPermissions, updateAgent, createAgent, listDisabledAgents } = await import('./agents.js');
+const { getAgentConfig, getAgentPermissions, updateAgent, createAgent, deleteAgent, listDisabledAgents } = await import('./agents.js');
 const { getCommandConfig, updateCommand } = await import('./commands.js');
 const { getMcpConfig, listMcpConfigs, updateMcpConfig } = await import('./mcp.js');
 
@@ -36,6 +36,36 @@ describe('entity modules speak OpenCode 2 shapes', () => {
   afterAll(() => {
     fs.rmSync(root, { recursive: true, force: true });
     delete process.env.XDG_CONFIG_HOME;
+  });
+
+  it('counts the rules of a global opencode.jsonc beside opencode.json', () => {
+    const globalDir = path.join(root, 'xdg', 'opencode');
+    fs.mkdirSync(globalDir, { recursive: true });
+    try {
+      fs.writeFileSync(path.join(globalDir, 'opencode.json'), '{}');
+      fs.writeFileSync(path.join(globalDir, 'opencode.jsonc'), '{ "permission": { "edit": "deny" } }');
+      expect(getAgentPermissions('reviewer', projectDir).effective).toEqual([
+        { action: 'edit', resource: '*', effect: 'deny', source: 'global' },
+      ]);
+    } finally {
+      fs.rmSync(globalDir, { recursive: true, force: true });
+    }
+  });
+
+  it('deletes a user agent from whichever global file defines it', () => {
+    const configDir = path.join(process.env.XDG_CONFIG_HOME, 'opencode');
+    const files = ['opencode.json', 'opencode.jsonc'].map((name) => path.join(configDir, name));
+    fs.mkdirSync(configDir, { recursive: true });
+    try {
+      fs.writeFileSync(files[0], '{ "agents": { "first": { "mode": "all" } } }');
+      fs.writeFileSync(files[1], '{ "agents": { "second": { "mode": "all" } } }');
+      deleteAgent('second', projectDir, 'user');
+      deleteAgent('first', projectDir, 'user');
+      expect(() => deleteAgent('second', projectDir, 'user')).toThrow('User agent second not found');
+      for (const file of files) expect(fs.readFileSync(file, 'utf8')).not.toMatch(/first|second/);
+    } finally {
+      for (const file of files) fs.rmSync(file, { force: true });
+    }
   });
 
   it('reads a v1 agent markdown file and answers the v2 shape', () => {

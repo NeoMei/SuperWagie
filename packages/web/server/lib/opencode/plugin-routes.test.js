@@ -3,6 +3,7 @@ import express from 'express';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { pathToFileURL } from 'node:url';
 import request from 'supertest';
 
 import { registerPluginRoutes } from './plugin-routes.js';
@@ -195,6 +196,27 @@ describe('opencode plugin routes', () => {
       .expect(200);
 
     expect(response.body.results[0]).toEqual({ kind: 'path-missing', spec: windowsPath, absolutePath: windowsPath });
+    expect(getNpmInfo).not.toHaveBeenCalled();
+  });
+
+  test('GET /registry reads a file URL as a path and never asks npm about it', async () => {
+    const getNpmInfo = mock(async () => ({ ok: false, status: 404, error: 'not found' }));
+    createRegistryApp(getNpmInfo);
+    const directory = fs.mkdtempSync(path.join(rootDir, 'plugin-url-'));
+    const existingPath = path.join(directory, 'plugin.js');
+    fs.writeFileSync(existingPath, '// plugin', 'utf8');
+    const existing = pathToFileURL(existingPath).href;
+    const missingPath = path.join(directory, 'gone.js');
+    const missing = pathToFileURL(missingPath).href;
+
+    const response = await request(app)
+      .get(`/api/config/plugins/registry?specs=${encodeURIComponent(existing)},${encodeURIComponent(missing)}`)
+      .expect(200);
+
+    expect(response.body.results).toEqual([
+      { kind: 'path-ok', spec: existing, absolutePath: existingPath },
+      { kind: 'path-missing', spec: missing, absolutePath: missingPath },
+    ]);
     expect(getNpmInfo).not.toHaveBeenCalled();
   });
 

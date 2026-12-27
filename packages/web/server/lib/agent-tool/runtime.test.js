@@ -798,6 +798,15 @@ describe('managed agent tool runtime', () => {
 
     await runtime.materializePlugin({ includeControl: true, includeSchedule: false });
     expect(await loadTools(dataDir, 'schedule-disabled')).not.toHaveProperty('openchamber_schedule');
+
+    const pluginDir = await runtime.materializePlugin({ includeControl: true, includeSchedule: false });
+    const manifestPath = path.join(pluginDir, 'package.json');
+    const entryPath = path.join(pluginDir, 'index.js');
+    await fs.utimes(manifestPath, 1, 1);
+    await fs.utimes(entryPath, 1, 1);
+    await runtime.materializePlugin({ includeControl: true, includeSchedule: false });
+    expect((await fs.stat(manifestPath)).mtimeMs).toBe(1000);
+    expect((await fs.stat(entryPath)).mtimeMs).toBe(1000);
   });
 
   it('runs a schedule action from the schedule tool and no longer from the control tool', async () => {

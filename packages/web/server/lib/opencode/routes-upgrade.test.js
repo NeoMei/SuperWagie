@@ -89,6 +89,14 @@ describe('OpenCode upgrade routes', () => {
     }
   });
 
+  it('offers the next prerelease of the same version', async () => {
+    globalThis.fetch = vi.fn(async (input) => jsonResponse({ version: String(input).endsWith('/api/info') ? '2.6.0-beta.1' : '2.6.0-beta.2' }));
+    const { app } = createApp({ getOpenCodeUpgradeCapability: () => supportedCapability });
+
+    const response = await request(app).get('/api/opencode/upgrade-status').expect(200);
+    expect(response.body).toMatchObject({ available: true, currentVersion: '2.6.0-beta.1', latestVersion: '2.6.0-beta.2' });
+  });
+
   it('keeps the running version and staged update when the registry is unavailable', async () => {
     globalThis.fetch = vi.fn(async (input) => (
       String(input).endsWith('/api/info')
