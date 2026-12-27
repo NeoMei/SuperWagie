@@ -73,11 +73,11 @@ export const useCommentImagePaste = (initialImages?: CommentImages) => {
   }, []);
 
   /** Attaches the pasted images still cited in the final comment text. */
-  const attachCitedImages = React.useCallback(async (commentText: string, ownerKey: string | null = null): Promise<void> => {
+  const attachCitedImages = React.useCallback(async (commentText: string, ownerKey: string | null = null, ownsDraft?: () => boolean): Promise<void> => {
     const images = new Map(pendingRef.current);
     pendingRef.current.clear();
     pendingFilenamesRef.current.clear();
-    if (await attachCommentImages(images, commentText, ownerKey) === false) {
+    if (await attachCommentImages(images, commentText, ownerKey, ownsDraft) === false) {
       reportCommentImageFailure(t('chat.chatInput.toast.clipboardAttachFailed'));
     }
   }, [t]);

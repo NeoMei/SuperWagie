@@ -14,6 +14,7 @@ import type { CommentImages } from '@/lib/unfinishedComments';
 export interface InlineCommentInputProps {
   initialText?: string;
   initialImages?: CommentImages;
+  imageOwner?: { key: string; isCurrent: () => boolean };
   onTextChange?: (text: string, images: CommentImages) => void;
   onSave: (text: string, range?: { start: number; end: number; side?: 'additions' | 'deletions' }) => boolean | void;
   onCancel: () => void;
@@ -49,6 +50,7 @@ const MAX_FIELD_HEIGHT_PX = 120;
 export function InlineCommentInput({
   initialText = '',
   initialImages,
+  imageOwner,
   onTextChange,
   onSave,
   onCancel,
@@ -162,7 +164,7 @@ export function InlineCommentInput({
         return;
       }
       if (onSave(text, normalizeRange(stableRangeRef.current)) === false) return;
-      void imagePaste.attachCitedImages(text);
+      void imagePaste.attachCitedImages(text, imageOwner?.key, imageOwner?.isCurrent);
     }
   };
   saveRef.current = save;

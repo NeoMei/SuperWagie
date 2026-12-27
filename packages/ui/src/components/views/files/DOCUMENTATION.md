@@ -714,7 +714,10 @@ records the exact editor text and inclusive source lines, including ranges
 whose final position is the start of the next line. The file path and the
 main composer are captured before the comment input opens. On save the
 composer owner and runtime must still match, so switching to another session
-in the same directory cannot attach the earlier selection there.
+in the same directory cannot attach the earlier selection there. The unfinished
+quote keeps that owner through file changes and remounts. Returning to the same
+saved session in the same runtime allows attachment again. A new draft or
+pending BTW question cannot inherit a previous owner's quote by reusing its key.
 
 ## Table columns and quotes
 
