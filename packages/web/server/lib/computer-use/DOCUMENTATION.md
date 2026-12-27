@@ -184,6 +184,8 @@ Each successful edit or focus change must match its expected diff. A fresh
 window, changed unrelated field, modal, idle timeout, missing or ambiguous
 control, or unchanged token discards the remaining actions. Every surviving
 step uses the fresh id and passes the same guards as an individual action.
+A missing tile diff or a non-increasing capture id discards the tail. The
+new set of target tokens must be unique and disjoint from the old one.
 
 ### Why tool requests have separate tickets
 

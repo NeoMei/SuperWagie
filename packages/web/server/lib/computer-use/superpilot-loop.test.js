@@ -9,7 +9,7 @@ import { createSuperPilotRuntime } from './superpilot-runtime.js';
 const win = { pid: 20, window_id: 3, owner_name: 'Editor', masked: false };
 const frame = (id, targets = []) => ({
   ok: true, target_window: win, active_windows: [win], jpeg_b64: 'frame' + id,
-  som_targets: targets, outcome: { stored: { frame_id: id } },
+  som_targets: targets, outcome: { stored: { frame_id: id }, raw_changed_ratio: 0.02 },
 });
 const done = { done: true, actions: [{ type: 'none' }], reply: 'Verified success' };
 
@@ -160,7 +160,11 @@ it('discards a speculative tail on a noop, modal, window switch, unrelated edit 
     frame(2, fields(2)), frame(2, [...fields(2, 'Alpha'), { region: 'modal' }]),
     { ...frame(2, fields(2, 'Alpha')), target_window: { ...win, window_id: 4 } },
     frame(2, fields(2, 'Alpha').map((t, i) => i ? { ...t, value: 'other' } : t)),
-    frame(2, fields(1, 'Alpha')),
+    frame(2, fields(1, 'Alpha')), frame(1, fields(2, 'Alpha')),
+    { ...frame(2, fields(2, 'Alpha')), outcome: { stored: { frame_id: 2 } } },
+    { ...frame(2, fields(2, 'Alpha')), outcome: { raw_changed_ratio: 0.25, stored: { frame_id: 2 } } },
+    frame(2, fields(2, 'Alpha').map((t) => ({ ...t, element_token: 's00000002:2' }))),
+    frame(2, fields(2, 'Alpha').map((t, i) => ({ ...t, element_token: 's00000001:' + (1 - i) }))),
   ]) {
     const { actions, requests } = await simulate({ plans: [writePair, done],
       frames: [frame(1, fields(1)), next, frame(3)], verdict: { satisfied: false } });

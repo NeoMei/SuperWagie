@@ -2935,7 +2935,7 @@ export const createSuperPilotRuntime = ({
           + '7. 若 `viaVoice=true` 且明显是与旁人闲聊（非对助手说话），返回 `"intent": "ignore_ambient", "done": true, "actions": [{"type": "none"}]`。严禁未点名向 Antigravity / 犇马 自身窗口输入或删除文字！';
 
         const continuation = !page && !prevClickStalled && pendingBatch
-          ? pendingBatch(somTargets, targetWin, snap.outcome?.raw_changed_ratio)
+          ? pendingBatch(somTargets, targetWin, snap.outcome)
           : null;
         if (pendingBatch && !continuation) diffNotes.push('同屏操作预期与新画面不符，已丢弃后续步骤，请重新规划。');
         pendingBatch = null;
@@ -3336,7 +3336,7 @@ export const createSuperPilotRuntime = ({
             reobserve = true;
             if (out?.ok) {
               mutatedUiThisTurn = true;
-              pendingBatch = speculate(rawActions, somTargets, targetWin);
+              pendingBatch = speculate(rawActions, somTargets, targetWin, snap.outcome?.stored?.frame_id);
               const observation = extractJsonFromText(out.detail);
               driverDiff = observation?.diff || JSON.stringify(observation?.counts || {});
             } else if (!['stale_ref', 'background_unavailable', 'suspected_noop'].includes(out?.detail)) {

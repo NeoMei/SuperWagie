@@ -11,8 +11,8 @@ const stableRows = (targets, changed) => JSON.stringify(targets
 const usable = (t) => t?.element_token && t.enabled !== false && t.region !== 'modal'
   && !t.masked && Number.isFinite(t.cx) && Number.isFinite(t.cy);
 
-export const speculate = (actions, targets, win) => {
-  if (actions.length < 2 || !win?.pid || !win.window_id || win.masked || targets.some((t) => t.region === 'modal')) return null;
+export const speculate = (actions, targets, win, frameId) => {
+  if (!Number.isSafeInteger(frameId) || actions.length < 2 || !win?.pid || !win.window_id || win.masked || targets.some((t) => t.region === 'modal')) return null;
   const controls = [];
   for (const act of actions) {
     if (!['set_value', 'type_into', 'click', 'select'].includes(act?.type)
@@ -21,20 +21,27 @@ export const speculate = (actions, targets, win) => {
     const target = matches[0];
     if (matches.length !== 1 || !usable(target) || targets.filter((t) => signature(t) === signature(target)).length !== 1) return null;
     if (['set_value', 'type_into'].includes(act.type) && (!target.editable || target.value)) return null;
+    if (controls.some((prior) => prior.element_token === target.element_token)) return null;
     controls.push(target);
   }
   const first = actions[0];
   const expected = first.type === 'type_into' ? first.text : first.value || first.text;
   const before = stableRows(targets, controls[0]);
-  return (current, window, changedRatio) => {
-    if (!window || window.masked || scope(window) !== scope(win) || changedRatio > 0.15
+  return (current, window, outcome) => {
+    const nextId = outcome?.stored?.frame_id;
+    const changedRatio = outcome?.raw_changed_ratio;
+    if (!Number.isSafeInteger(nextId) || nextId <= frameId
+        || !Number.isFinite(changedRatio) || changedRatio < 0 || changedRatio > 0.15) return null;
+    if (!window || window.masked || scope(window) !== scope(win)
         || current.some((t) => t.region === 'modal')) return null;
     const bound = [];
     for (const prior of controls) {
       const matches = current.filter((t) => signature(t) === signature(prior));
-      if (matches.length !== 1 || !usable(matches[0]) || matches[0].element_token === prior.element_token) return null;
+      if (matches.length !== 1 || !usable(matches[0])) return null;
       bound.push(matches[0]);
     }
+    const tokens = new Set(bound.map((target) => target.element_token));
+    if (tokens.size !== bound.length || controls.some((prior) => tokens.has(prior.element_token))) return null;
     const [changed] = bound;
     if (stableRows(current, changed) !== before) return null;
     if (first.type === 'click') {
