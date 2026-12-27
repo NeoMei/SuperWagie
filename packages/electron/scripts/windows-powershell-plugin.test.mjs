@@ -27,7 +27,7 @@ test('the installed core has one matching shell launch site', () => {
 });
 
 test('only local PowerShell launch arguments change, leaving the approved command intact', () => {
-  const command = "Write-Output '犇马✓'\r\nWrite-Output \"$env:COMPUTERNAME\" # trailing comment";
+  const command = "Write-Output '犇马✓'\r\nGet-Process -Id $PID\r\nWrite-Output \"$env:COMPUTERNAME\" # trailing comment";
   const input = Object.freeze({ command, shell: 'pwsh.exe' });
   const args = launch(input);
   assert.deepEqual(Array.from(args.slice(0, -1)), ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command']);
@@ -44,13 +44,46 @@ test('rejects source drift and ignores unrelated chunks', () => {
   assert.throws(() => rewriteWindowsShell(template + argsLine), /Shell.create/);
 });
 
-for (const shell of ['powershell.exe', 'pwsh.exe']) {
+const hosts = process.platform === 'win32' ? ['powershell.exe', 'pwsh.exe'] : ['pwsh'];
+for (const shell of hosts) {
+  const skip = process.platform !== 'win32' && !process.env.SUPERWAGIE_TEST_POWERSHELL;
+  const run = (command) => {
+    const executable = process.platform === 'win32' ? shell : process.env.SUPERWAGIE_TEST_POWERSHELL;
+    const result = spawnSync(executable, Array.from(launch({ shell, command })), { windowsHide: true, timeout: 20000 });
+    assert.ifError(result.error);
+    return result;
+  };
+  const newline = process.platform === 'win32' ? '\r\n' : '\n';
   test(`${shell} preserves default pipeline and console output with no BOM and retains the exit code`,
-    { skip: process.platform !== 'win32' }, () => {
-      const command = "Write-Output '首行 犇马✓'\r\n[Console]::WriteLine('第二行')\r\nexit 17";
-      const result = spawnSync(shell, Array.from(launch({ shell, command })), { windowsHide: true, timeout: 20000 });
-      assert.ifError(result.error);
+    { skip }, () => {
+      const result = run("Write-Output '首行 犇马✓'\r\n[Console]::WriteLine('第二行')\r\nexit 17");
       assert.equal(result.status, 17, result.stderr.toString());
-      assert.deepEqual(result.stdout, Buffer.from('首行 犇马✓\r\n第二行\r\n'));
+      assert.deepEqual(result.stdout, Buffer.from(`首行 犇马✓${newline}第二行${newline}`));
     });
+  test(`${shell} preserves leading using and param declarations and quoting`, { skip }, () => {
+    const result = run([
+      '# leading comment',
+      'using namespace System.IO',
+      '[CmdletBinding()]',
+      "param([string] $name = '犇马''s✓')",
+      '[Path]::GetFileName("dir/$name")',
+      'Write-Output "‘中文’"',
+      '# trailing comment',
+    ].join('\r\n'));
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.equal(result.stderr.length, 0, result.stderr.toString());
+    assert.deepEqual(result.stdout, Buffer.from(`犇马's✓${newline}‘中文’${newline}`));
+  });
+  test(`${shell} preserves a top-level parameter block and an implicit failure`, { skip }, () => {
+    const result = run("param($value = '犇马✓')\r\nWrite-Output $value\r\nWrite-Error 'expected'");
+    assert.deepEqual(result.stdout, Buffer.from(`犇马✓${newline}`));
+    assert.equal(result.status, 1);
+    assert.match(result.stderr.toString(), /expected/);
+    assert.doesNotMatch(result.stderr.toString(), /CommandNotFoundException|param:/);
+  });
+  test(`${shell} accepts named script blocks`, { skip }, () => {
+    const result = run("param($word = '犇马✓')\r\nend { Write-Output $word }");
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.deepEqual(result.stdout, Buffer.from(`犇马✓${newline}`));
+  });
 }

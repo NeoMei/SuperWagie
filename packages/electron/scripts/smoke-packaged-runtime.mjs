@@ -192,9 +192,11 @@ try {
   if (process.platform === 'win32') {
     checkpoint('Windows multiline PowerShell');
     const command = [
+      'using namespace System.IO',
+      "param($name = '犇马✓')",
       "$ErrorActionPreference = 'Stop'",
       "Write-Output ('console-codepage=' + [Console]::OutputEncoding.CodePage)",
-      "Write-Output 'pipeline-default=犇马✓'",
+      "Write-Output ('pipeline-default=' + [Path]::GetFileName($name))",
       "[Console]::WriteLine('console-default=犇马✓')",
       '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
       "[Console]::WriteLine('utf8-output-begin')",
