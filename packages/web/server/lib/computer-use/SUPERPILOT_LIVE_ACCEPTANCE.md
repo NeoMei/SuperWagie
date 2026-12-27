@@ -1,5 +1,130 @@
 # SuperPilot live macOS acceptance, 2026-12-27
 
+## Local interrupt deadline and physical recheck
+
+The feature worktree used `5945116602` on `feat/builtin-superpilot`.
+SuperPilot `8959a05` added a bilingual keyword preview. The final engine
+`ecb11d0` also checks weak onsets for periodic energy, keeping preceding
+unvoiced consonants in the existing pre-roll. The player drain remains
+1,350 ms. Strict Developer ID verification passed for team `UJ9QW86MZ3`.
+The manifest matched the source, configuration, signed executable and
+four keyword files. The signed SHA-256 was
+`069d6c6171aa60d76ab9ef8692995e3a5b7529d80e5dcc7d080ab86d23e262ca`.
+
+### Why the 1,610.8 ms case was slow
+
+In the previous six-command session, the second 暂停 started an epoch
+around 93 ms. The first usable partial took about 1,610 ms. Once it
+arrived, cancellation and the receipt took about 1 ms. Contended
+SenseVoice inference alone could exceed the entire 1,200 ms budget.
+Changing its thread count or scheduling priority did not prevent that.
+
+The streaming PCM and native microphone paths now try a local Zipformer
+on the first live preview. The decoder requires a complete leading
+停止, 暂停 or Stop with plausible timestamps. A match inside 别暂停 must
+not qualify. The private decoder pads right context without adding to
+the recording. The first voiced preview waits for 450 ms after VAD
+onset with the keyword model, or 330 ms without it. Shorter words still
+get a preview after 120 ms of quiet. Every final transcript continues
+through SenseVoice. Stale previews, obsolete epochs and self echoes
+still fail the existing checks. There is no timer-based cancellation.
+
+An intermediate signed build missed two repeated English previews
+and reached 1,280.5 and 1,493.6 ms. Two similar-sounding Chinese words
+also yielded wrong previews. Longer first-word context and stronger
+evidence for 停止 resolved those cases in the final run. The 31 negative
+utterances produced no stop previews in the checked vocabulary.
+
+### Signed engine and host timing
+
+The test fed 30 ms PCM frames at real time on this Mac, with mic capture
+blocked, a pending local fixture for the model request, and no cloud
+requests. Timing starts at the first chunk containing the synthetic word.
+It ends when the host receives a successful `pilot.stop` for the same
+speech epoch. Each case also required one abort, one stop, an exact
+local final transcript, an idle host and no remote transcription.
+The six-command order was 停止, 暂停, Stop, 停止, 暂停, Stop.
+
+| Load on 10 logical CPUs | Commands | Median ms | Slowest ms | ≥ 1,200 ms |
+| --- | ---: | ---: | ---: | ---: |
+| 10 CPU workers, five sessions including −55, −48 and −42 dBFS noise | 21 | 554.7 | 702.6 | 0 |
+| 48 busy threads, each burst active through its receipt | 6 | 535.2 | 653.4 | 0 |
+| 96 busy threads, each burst active through its receipt | 6 | 541.7 | 650.3 | 0 |
+
+All 33 passed. Median was 546.8 ms and nearest-rank p95 was 688.0 ms.
+The two six-command sessions at 10 workers confirmed the fifth word
+at 662.3 and 658.8 ms. A separate six-command run started 96 threads
+3.2 s before feeding the fifth utterance and kept them active until
+its receipt at 784.0 ms. Only that word was under the added pressure.
+With ten CPU workers, three additional commands at 0, 330 and 720 ms
+after release of a silent player confirmed in 528.7, 535.7 and 587.0 ms.
+Across the 33 main cases, six targeted-session commands and three
+release cases, all 42 receipts were below 1,200 ms. The maximum was
+784.0 ms and the median was 546.1 ms.
+
+These timings use synthesized local speech. The device tests below
+measure speaker bleed and the effect of the guard. No new human
+near-field utterance was collected. This sample cannot establish a
+hard upper bound under arbitrary CPU starvation, on an unrecognized
+phrase, or on the full-recognizer fallback.
+
+### Five low-volume comparisons
+
+Each trial used a private built-in speaker queue at gain 0.20 and a
+private built-in microphone queue for at most six seconds. A muted
+reference drove the actual signed player. A second local daemon received
+the same input without playback protection. A separate in-memory replay
+compared nominal clip end and energy-aligned end with the same drain.
+Those estimates can differ from actual player exit. Test timestamps
+and counts were retained, with no captured audio or transcript saved
+or sent off-device. Before and after device and volume snapshots matched
+on every run. All queues were released.
+
+| Trial | Engine | Clip | Unprotected starts | Signed starts / commits / queued | Nominal / aligned starts | Live time after release | Strict result |
+| --- | --- | --- | ---: | --- | --- | ---: | --- |
+| 1 | `8959a05` | 暂停 | 0 | 0 / 0 / 0 | 0 / 0 | 1,860 ms | Inconclusive control |
+| 2 | `8959a05` | 停止 | 4 | 1 / 1 / 1 | 1 / 1 | 2,130 ms | Failed |
+| 3 | `8959a05` | Stop | 3 | 1 / 1 / 1 | 1 / 0 | 1,950 ms | Failed, unreliable alignment |
+| 4 | `ecb11d0` | Three stop words | 1 | 0 / 0 / 0 | 0 / 0 | 750 ms | Passed |
+| 5 | `ecb11d0` | Narration | 2 | 0 / 0 / 0 | 1 / 1 | 1,260 ms | Live passed, replay failed |
+
+Trial 2 produced a scoped unprotected stop about 585 ms after estimated
+acoustic onset. Its final transcript did not confirm the word. The
+protected start occurred 1,500 ms after release. Trial 3 started 1,260 ms
+after release and produced no protected stop keyword. The late sounds
+cannot be identified from timing alone. Synthetic weak broadband bursts
+could reproduce a false start after the old recovery interval. The
+updated detector rejected those while accepting a following voiced vowel.
+
+The last two live runs produced zero protected partials, final stop
+matches, starts, commits or queued utterances. In trial 5 the signed
+player released at 4,650 ms. With the earlier hypothetical release
+times, the replays started at 4,740 and 4,920 ms and each committed once.
+This prevents an all-clear for the replay test. The final two clips were
+echo controls, with no stop request issued from the unprotected input.
+
+### Reproduction and installation
+
+For a fresh arm64 feature build, point `SUPERPILOT_KWS_DIR` at the
+extracted [Sherpa bilingual keyword model](https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2)
+when running `node packages/electron/scripts/prepare-superpilot.mjs`.
+The upstream archive SHA-256 is
+`68447f4fbc67e70eee3a93961f36e81e98f47aef73ce7e7ca00885c6cd3616a6`.
+Staging verifies the chunk-8 encoder, decoder, joiner and token table.
+A complete staged set is reusable. Weights are outside Git. There is no
+runtime network installation. With the bundled Sherpa 1.13.8 library
+and local SenseVoice present, verify `pilot.status.local_engines.stop_words_ready`.
+Missing or incompatible keyword resources leave ordinary ASR available.
+A signed copy without the four assets passed two fallback startup tests.
+
+From SuperPilot, with `SUPERPILOT_SHERPA_LIB_PATH` and
+`SUPERPILOT_SENSEVOICE_DIR` pointing at local assets, run
+`python3 tools/watch_latency.py "$SP_ENGINE" --stop-words stop-zh.wav pause-zh.wav stop-en.wav`
+using trimmed synthetic mono PCM16 WAVs at 16 kHz. This checks all six
+daemon receipts individually. The host timing above additionally checks
+the model abort and feed. The workspace passed 75 Rust tests, 67 host
+tests, two staging tests and the branch's changed-code checks.
+
 ## Post-playback recovery and built-in speaker retest
 
 The physical tests used host `46b7cf4a98` on `feat/builtin-superpilot`. The last
