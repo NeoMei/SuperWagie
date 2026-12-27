@@ -2470,6 +2470,7 @@ export const createSuperPilotRuntime = ({
     capX = 0,
     capY = 0,
     imageSize = null,
+    iconHints = [],
   } = {}) => {
     const desc = String(targetDesc || '').trim();
     if (!desc || !cleanJpegB64) return null;
@@ -2486,6 +2487,7 @@ export const createSuperPilotRuntime = ({
           type: 'text',
           text:
             `${imageSize ? `截图分辨率: ${imageSize.width}x${imageSize.height}\n` : ''}`
+            + (iconHints.length ? `当前帧无文字区域的图形中心（0..1000）：${JSON.stringify(iconHints)}。仅供查找图标，须从截图独立确认目标和位置，无法确认则返回 found=false。\n` : '')
             + `待精确定位 UI 目标: ${desc}`,
         },
         { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${cleanJpegB64}` } },
@@ -2791,6 +2793,7 @@ export const createSuperPilotRuntime = ({
           // Custom controls and dialogs may be absent from AX on the first observation.
           include_ocr: step === 1 || textOnlyPlannerActive || prevClickStalled,
           first_pass_ocr: step === 1 && !textOnlyPlannerActive,
+          include_icon_hints: !textOnlyPlannerActive && !agentTab && (step === 1 || prevClickStalled),
           include_som: true,
           include_driver: currentMode !== 'guide' && currentMode !== 'dry_run' && !agentTab,
           prefer_target_window: currentMode !== 'guide',
@@ -3210,6 +3213,7 @@ export const createSuperPilotRuntime = ({
             const refined = await groundUnnumberedTargetWithGuiGrounder({
               targetDesc: String(act.target_desc || stepLabel).trim(),
               cleanJpegB64: snap.jpeg_b64,
+              iconHints: snap.icon_hints ?? [],
               capW,
               capH,
               capX,

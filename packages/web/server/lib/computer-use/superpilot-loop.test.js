@@ -208,3 +208,15 @@ it('stops a repeating action on an unchanged screen before the third dispatch', 
   expect(actions).toHaveLength(2);
   expect(feed.at(-1).ok).toBe(false);
 });
+
+it('uses icon hints only for visual grounding and never turns them into a click', async () => {
+  const hint = [491, 827];
+  const { requests, actions } = await simulate({
+    frames: [{ ...frame(1), icon_hints: [hint] }, frame(2), frame(3)],
+    plans: [{ actions: [{ type: 'click', target_desc: 'toolbar icon' }] }, { found: false }, done],
+    verdict: { satisfied: false },
+  });
+  expect(actions).toHaveLength(0);
+  const seen = requests.map((messages) => JSON.stringify(messages).includes(JSON.stringify(hint)));
+  expect(seen).toEqual([false, true, false, false]);
+});

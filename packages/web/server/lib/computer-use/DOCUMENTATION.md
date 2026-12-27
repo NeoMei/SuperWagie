@@ -200,3 +200,12 @@ nothing. Approved browser opens require the exact approved URL on a fresh
 agent tab read. The host checks the fresh GUI or returned tab and fails
 closed without retry. No shell, script source or executable path comes from
 the planner. Web, VS Code and mobile hosts have no local runner.
+
+### Why icon hints have no target id
+
+Only the visual grounder receives optional normalized centers for aligned,
+unlabeled shapes. The engine computes them on the current masked capture
+outside AX and OCR rectangles. They cannot supply a handle, a numbered
+action, a verification result or any automatic input. Missing evidence
+leaves the clean-image path unchanged. The experimental Core ML detector
+remains outside the application.
