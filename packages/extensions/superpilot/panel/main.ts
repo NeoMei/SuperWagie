@@ -538,6 +538,8 @@ button,select,input{font:inherit;color:inherit}
 .float-pill{height:27px;padding:0 9px;border-radius:999px;border:1px solid var(--oc-border);background:var(--oc-elevated);font-size:11px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;flex:none}
 .float-pill:hover:not(:disabled){background:var(--oc-hover)}
 .float-pill.on{border-color:color-mix(in srgb,var(--oc-primary) 55%,var(--oc-border));background:color-mix(in srgb,var(--oc-primary) 13%,transparent);color:var(--oc-fg);font-weight:600}
+.float-pill.interrupt{border-color:#d94236;background:#d94236;color:#fff;font-weight:600}
+.float-pill.interrupt:hover{filter:brightness(1.08)}
 .autohide-row{display:flex;align-items:center;justify-content:center;gap:6px;font-size:11px;color:var(--oc-muted);cursor:pointer;user-select:none}
 .autohide-row input{accent-color:var(--oc-primary);margin:0;cursor:pointer}
 
@@ -854,7 +856,8 @@ const runAction = async (
   payload?: Record<string, unknown>,
   scrollStreamToBottom = false,
 ): Promise<void> => {
-  if (busyAction) return;
+  const isPreemptive = name === 'estop' || name === 'voice-stop' || name === 'chat';
+  if (busyAction && !isPreemptive) return;
   busyAction = name;
   lastError = null;
   render();
@@ -991,7 +994,8 @@ const renderFeedItem = (item: PilotFeedItem, disabled: boolean): string => {
 
 function render(forceScrollBottom = false): void {
   const view = statusView;
-  const disabled = Boolean(busyAction);
+  const disabled = Boolean(busyAction && busyAction !== 'chat');
+  const isAgentBusy = Boolean(view?.agentLoopStep || view?.ttsSpeaking || busyAction === 'chat');
   const voiceLive = Boolean(view?.micActive);
 
   // 1. Topbar (in-place updates so `<select>` never flickers)
@@ -1122,6 +1126,7 @@ function render(forceScrollBottom = false): void {
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:5px;flex:none">
+          <button type="button" id="sp-interrupt-pill" class="float-pill interrupt hidden" data-act="estop"></button>
           <button type="button" id="sp-tts-pill" class="float-pill" data-act="toggle-tts"></button>
           <button type="button" id="sp-float-pill" class="float-pill" data-act="toggle-mascot"></button>
         </div>
@@ -1149,6 +1154,13 @@ function render(forceScrollBottom = false): void {
       </div>
       <button type="button" id="sp-hero-voice-btn" class="hero-voice-btn start" data-act="voice-start"></button>
     `;
+  }
+
+  const interruptPill = document.getElementById('sp-interrupt-pill') as HTMLButtonElement | null;
+  if (interruptPill) {
+    interruptPill.classList.toggle('hidden', !isAgentBusy);
+    interruptPill.title = t('interruptTitle');
+    interruptPill.textContent = t('interruptNow');
   }
 
   const ttsPill = document.getElementById('sp-tts-pill') as HTMLButtonElement | null;
@@ -1188,7 +1200,7 @@ function render(forceScrollBottom = false): void {
     if (heroBtn) {
       heroBtn.className = 'hero-voice-btn stop';
       heroBtn.dataset.act = 'voice-stop';
-      heroBtn.disabled = disabled;
+      heroBtn.disabled = false;
       heroBtn.innerHTML = `${SVG.hangupHero}<span>${escapeHtml(t('stopVoiceHero'))}</span>`;
     }
   } else {
@@ -1218,7 +1230,7 @@ function render(forceScrollBottom = false): void {
     inputEl.placeholder = t('inputPlaceholder');
   }
   sendBtnEl.textContent = t('sendBtn');
-  sendBtnEl.disabled = disabled;
+  sendBtnEl.disabled = false;
 
   // 6. Settings Drawer
   const modesHtml = ALL_PILOT_MODES.map((m) => {
@@ -1253,7 +1265,7 @@ function render(forceScrollBottom = false): void {
         <button type="button" class="btn pri" data-act="start" ${disabled ? 'disabled' : ''}>${escapeHtml(view.running ? t('restartDaemon') : t('startDaemon'))}</button>
         ${view.running ? `<button type="button" class="btn" data-act="stop" ${disabled ? 'disabled' : ''}>${escapeHtml(t('stopDaemon'))}</button>` : ''}
         <button type="button" class="btn" data-act="hud" ${disabled ? 'disabled' : ''}>${escapeHtml(t('testHud'))}</button>
-        <button type="button" class="btn danger" data-act="estop" ${disabled ? 'disabled' : ''}>${escapeHtml(t('emergencyStop'))}</button>
+        <button type="button" class="btn danger" data-act="estop">${escapeHtml(t('emergencyStop'))}</button>
       </div>
     </div>
 
@@ -1354,9 +1366,9 @@ function render(forceScrollBottom = false): void {
 
 const submitFallbackNote = async (): Promise<void> => {
   const text = inputEl.value.trim();
-  if (!text || busyAction) return;
+  if (!text) return;
   inputEl.value = '';
-  await runAction('chat', '/api/superpilot/chat', { text, attachScreen: true }, true);
+  await runAction('chat', '/api/superpilot/chat', { text, attachScreen: true, async: true }, true);
 };
 
 inputEl.addEventListener('compositionstart', () => {
@@ -1552,16 +1564,21 @@ host.onReady((context: HostReadyContext) => {
   scheduleNextIdleTheaterStep();
   if (pollTimer) return;
   void loadStatus();
-  // Adaptive fast poll: 360ms during active voice sessions so spoken transcripts print immediately; 2.8s when idle
+  // Adaptive fast poll: 280ms during active voice sessions OR in-flight thinking/speaking so steps stream live & stay interruptible; 2.8s when idle
   let lastIdlePollAt = 0;
   pollTimer = setInterval(() => {
-    if (busyAction || document.hidden) return;
+    if (document.hidden || (busyAction && busyAction !== 'chat')) return;
     const now = Date.now();
-    if (statusView?.micActive || (now - lastIdlePollAt >= 2_800)) {
+    if (
+      statusView?.micActive
+      || Boolean(statusView?.agentLoopStep)
+      || Boolean(statusView?.ttsSpeaking)
+      || (now - lastIdlePollAt >= 2_800)
+    ) {
       lastIdlePollAt = now;
       void loadStatus();
     }
-  }, 360);
+  }, 280);
   // 1s local clock tick so the voice call timer (`00:01`, `00:02`...) updates smoothly
   timerTick = setInterval(() => {
     if (statusView?.micActive && !busyAction && activeTab === 'main') {

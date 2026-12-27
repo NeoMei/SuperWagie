@@ -1166,4 +1166,111 @@ describe('computer-use config ownership', () => {
     expect(dupMatch.ambiguous).toBe(true);
     expect(dupMatch.count).toBe(2);
   });
+
+  it('preempts in-flight VLM thinking immediately in full-duplex when user barges in with stop or a new command', async () => {
+    const bundledSuperPilotDir = fileURLToPath(
+      new URL('../../../../electron/resources/superpilot', import.meta.url),
+    );
+    const bundledBin = path.join(bundledSuperPilotDir, process.platform === 'win32' ? 'superpilot.exe' : 'superpilot');
+    if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(bundledBin)) {
+      return;
+    }
+
+    const root = makeTempRoot();
+    const dataDir = path.join(root, 'data');
+    const mcp = makeMcpStore();
+    let vlmCalls = 0;
+    let firstCallAborted = false;
+
+    const runtime = createComputerUseRuntime({
+      openchamberDataDir: dataDir,
+      opencodeConfigDir: path.join(root, 'opencode-config'),
+      platform: 'darwin',
+      arch: 'arm64',
+      env: {
+        ...process.env,
+        HOME: root,
+        OPENCHAMBER_RUNTIME: 'desktop',
+        SUPERPILOT_HUD_DISABLED: '1',
+        SUPERPILOT_TTS_DISABLED: '1',
+        OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: bundledSuperPilotDir,
+      },
+      ...mcp,
+      superPilotOverrides: {
+        fetchImpl: async (url, opts) => {
+          if (String(url).includes('/chat/completions')) {
+            vlmCalls += 1;
+            if (vlmCalls === 1) {
+              await new Promise((resolve, reject) => {
+                const timer = setTimeout(resolve, 10_000);
+                opts?.signal?.addEventListener('abort', () => {
+                  clearTimeout(timer);
+                  firstCallAborted = true;
+                  reject(new DOMException('Aborted', 'AbortError'));
+                });
+              });
+            }
+            return new Response(
+              JSON.stringify({
+                choices: [
+                  {
+                    message: {
+                      content: '{"intent":"answer","done":true,"actions":[{"type":"none"}],"reply":"已切换新指令回答"}',
+                    },
+                  },
+                ],
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            );
+          }
+          return new Response('{}', { status: 200 });
+        },
+        resolveUniHubBinding: async () => ({
+          baseUrl: 'https://llmrouter.quukk.com/v1',
+          apiKey: 'uh-test-barge-in-key',
+          fastModel: 'qwen3-vl-plus',
+          verifyModel: 'qwen3-vl-plus',
+          asrModel: 'qwen3-asr-flash',
+          ttsModel: 'qwen3-tts-flash',
+        }),
+      },
+    });
+
+    try {
+      await runtime.initializeAtStartup();
+
+      // 1. Async chat returns immediately (<50ms) while VLM Call #1 is still thinking
+      const t0 = Date.now();
+      const launchRes = await runtime.handleGuestRequest({
+        guest: { id: SUPERPILOT_GUEST_ID },
+        method: 'POST',
+        path: '/api/superpilot/chat',
+        body: JSON.stringify({ text: '分析当前屏幕所有细节并分六步整理', attachScreen: true, async: true }),
+      });
+      expect(launchRes.status).toBe(200);
+      expect(Date.now() - t0).toBeLessThan(400);
+      const launchSt = JSON.parse(launchRes.body);
+      expect(Boolean(launchSt.agentLoopStep)).toBe(true);
+
+      // Wait until VLM Call #1 is actively blocked inside the 10s network fetch
+      for (let i = 0; i < 30 && vlmCalls < 1; i += 1) {
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      expect(vlmCalls).toBe(1);
+      expect(firstCallAborted).toBe(false);
+
+      // 2. User barges in mid-thinking with a new spoken command -> immediately aborts Call #1 and completes Call #2!
+      const bargeSt = await runtime.superpilot.sendChat({
+        text: '不对，直接回答今天星期几',
+        attachScreen: true,
+        viaVoice: true,
+      });
+      expect(firstCallAborted).toBe(true);
+      expect(bargeSt.agentLoopStep).toBeNull();
+      expect(bargeSt.feed.some((f) => f.lane === '全双工即时打断')).toBe(true);
+      expect(bargeSt.feed[bargeSt.feed.length - 1]?.text).toBe('已切换新指令回答');
+    } finally {
+      await runtime.stop();
+    }
+  });
 });

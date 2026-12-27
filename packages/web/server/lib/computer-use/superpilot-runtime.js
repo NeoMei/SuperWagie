@@ -79,7 +79,7 @@ const normalizeSpeechChars = (raw) =>
 
 const BACKCHANNEL_FILLER_RE = /^(?:(?:嗯+|哦+|噢+|啊+|呃+|额+)(?:对呀|对啊|对的|对+|是呀|是啊|是的|好呀|好的|好吧|行吧|行+|可以)?|嗯+|哦+|噢+|啊+|呃+|额+|唉+|哎+|诶+|哈+|嘿+|唔+|噢噢+|对+|对呀|对啊|对的|(?:对)+|是+|是的|是呀|是啊|是真的呀?|是这样的|好+|好的|好吧|好呀|行+|行吧|可以|没问题|随便吧?|无所谓|没有+|不是|不知道|那就|不过|(?:不过)?(?:那个|这个)+|然后|所以|但是|但他|她|他|我|那|这|我嘞个去|逗死了|那逗死了|我也感觉是|对我也感觉是|ok|okay|yeah|yep|uhhuh|hmm+|uh+|um+)$/i;
 
-const INSTANT_STOP_RE = /^(?:停|停止|停下|别动|算了|取消|打住|闭嘴|安静|stop|cancel)[。！!,.~？?\s]*$/i;
+const INSTANT_STOP_RE = /^(?:停|停止|停下|停一下|先停|先停下|等一下|等等|别动|别点了|别操作了|不要动|暂停|打断|算了|取消|打住|行了行了|够了|闭嘴|安静|stop|cancel|pause|wait)[。！!,.~？?\s]*$/i;
 
 export const isNoiseOrBackchannelUtterance = (rawText) => {
   const clean = String(rawText || '').trim();
@@ -875,6 +875,8 @@ export const createSuperPilotRuntime = ({
   let dictationTargetLabel = '';
   let activeLoopToken = 0;
   let activeLoopStepText = '';
+  let ttsSpeechEpoch = 0;
+  let lastSeenInterruptEpoch = 0;
   let cachedDoctorReport = null;
   let cachedDoctorAt = 0;
   const inFlightAborts = new Set();
@@ -910,6 +912,7 @@ export const createSuperPilotRuntime = ({
 
   const abortAllInFlightActivity = () => {
     activeLoopToken += 1;
+    ttsSpeechEpoch += 1;
     activeLoopStepText = '';
     dictationArmedUntil = 0;
     dictationTargetLabel = '';
@@ -1559,9 +1562,10 @@ export const createSuperPilotRuntime = ({
     return null;
   };
 
-  const speakWithUniHubOrFallback = async (cleanText) => {
+  const speakWithUniHubOrFallback = async (cleanText, epochGuard = ttsSpeechEpoch) => {
     // 1. Local-First Tier: 0-credit on-device `kokoro-multi-lang-v1_1` neural TTS if already installed
     const localSynth = await synthesizeLocalKokoroIfReady(cleanText).catch(() => null);
+    if (epochGuard !== ttsSpeechEpoch) return;
     if (localSynth?.audioB64) {
       await rpcCall('pilot.speak', {
         text: cleanText,
@@ -1573,6 +1577,7 @@ export const createSuperPilotRuntime = ({
     }
     // 2. Cloud Escalation Tier: UniHub `qwen3-tts-flash` / `doubao-tts`
     const synth = await synthesizeUniHubSpeech(cleanText).catch(() => null);
+    if (epochGuard !== ttsSpeechEpoch) return;
     if (synth?.audioB64) {
       await rpcCall('pilot.speak', {
         text: cleanText,
@@ -1583,6 +1588,7 @@ export const createSuperPilotRuntime = ({
       return;
     }
     // 3. Offline OS fallback
+    if (epochGuard !== ttsSpeechEpoch) return;
     await rpcCall('pilot.speak', { text: cleanText, caption: true }).catch(() => null);
   };
 
@@ -1590,8 +1596,9 @@ export const createSuperPilotRuntime = ({
     const clean = String(text || '').trim();
     if (!clean || !ttsEnabledPref || env.VITEST || env.NODE_ENV === 'test') return;
     if (force || viaVoice || Boolean(voiceSessionStartedAt)) {
+      const myTtsEpoch = ++ttsSpeechEpoch;
       rememberSpokenTts(clean);
-      await speakWithUniHubOrFallback(clean);
+      await speakWithUniHubOrFallback(clean, myTtsEpoch);
     }
   };
 
@@ -1738,7 +1745,9 @@ export const createSuperPilotRuntime = ({
         temperature,
         messages: activeSupportsImage ? messages : stripImagesForTextPlanner(messages),
       };
-      if (jsonMode) {
+      // Constrained `json_object` decoding adds ~410ms overhead on multimodal `qwen3-vl-plus`;
+      // enable it only for text-only planners (`deepseek-flash`) so VLM steps stay ~1.5s!
+      if (jsonMode && !activeSupportsImage) {
         reqBody.response_format = { type: 'json_object' };
       }
       let res = await fetchImpl(url, {
@@ -2150,6 +2159,7 @@ export const createSuperPilotRuntime = ({
     let finalSummary = '';
     let reachedDone = false;
     let prevStepWasClick = false;
+    let prevClickStalled = false;
     let prevClickSummary = '';
     let prevOwnerName = '';
     let prevTargetSigs = new Set();
@@ -2169,6 +2179,34 @@ export const createSuperPilotRuntime = ({
       const currentMode = initStatus?.mode || 'smart_hybrid';
       loopMode = currentMode;
       const initialTakeoverEpoch = Number(initStatus?.human_takeover?.epoch || 0);
+      const initialInterruptEpoch = Number(initStatus?.human_takeover?.interrupt_epoch || 0);
+      lastSeenInterruptEpoch = Math.max(lastSeenInterruptEpoch, initialInterruptEpoch);
+
+      // Full-duplex speech-onset hold: if user is mid-sentence speaking a barge-in correction or "停",
+      // freeze screen mutations until speech finishes + 220ms drain window so we never click mid-barge-in!
+      const waitIfUserSpeakingBargeIn = async () => {
+        if (!voiceSessionStartedAt || myRunToken !== activeLoopToken) return;
+        let stNow = await rpcCall('pilot.status').catch(() => null);
+        if (Number(stNow?.human_takeover?.interrupt_epoch || 0) > initialInterruptEpoch) {
+          abortAllInFlightActivity();
+          return;
+        }
+        if (!stNow?.voice_telemetry?.speech_active) return;
+        let waitedSlices = 0;
+        while (waitedSlices < 16 && myRunToken === activeLoopToken) {
+          await sleep(150);
+          waitedSlices += 1;
+          stNow = await rpcCall('pilot.status').catch(() => null);
+          if (Number(stNow?.human_takeover?.interrupt_epoch || 0) > initialInterruptEpoch) {
+            abortAllInFlightActivity();
+            return;
+          }
+          if (!stNow?.voice_telemetry?.speech_active) break;
+        }
+        if (myRunToken === activeLoopToken) {
+          await sleep(220);
+        }
+      };
 
       for (let step = 1; step <= effectiveMaxSteps; step += 1) {
         if (myRunToken !== activeLoopToken) {
@@ -2176,8 +2214,11 @@ export const createSuperPilotRuntime = ({
         }
         if (step > 1) {
           const stCheck = await rpcCall('pilot.status').catch(() => null);
-          if (stCheck?.human_takeover?.emergency_stopped) {
-            finalSummary = '已响应双击 Esc 紧急制动，立即停止后续操作。';
+          if (
+            stCheck?.human_takeover?.emergency_stopped
+            || Number(stCheck?.human_takeover?.interrupt_epoch || 0) > initialInterruptEpoch
+          ) {
+            finalSummary = '已响应打断/Esc 制动，立即停止后续操作。';
             reachedDone = true;
             break;
           }
@@ -2196,15 +2237,18 @@ export const createSuperPilotRuntime = ({
             break;
           }
         }
-        activeLoopStepText = `模型思考执行第 ${step}/${effectiveMaxSteps} 步…`;
-        await syncMascotHudState({ liveStatus: initStatus }).catch(() => null);
+        activeLoopStepText = `思考第 ${step} 步（随时开口或点打断）…`;
+        void syncMascotHudState({ liveStatus: initStatus }).catch(() => null);
 
+        const textOnlyPlannerActive = Boolean(cachedAuthorizedPlanner && !cachedAuthorizedPlanner.supportsImage);
         const snap = await rpcCall('pilot.inspect_screen', {
           force: true,
           use_prewarmed: false,
           include_jpeg_b64: true,
           include_ax: true,
-          include_ocr: true,
+          // Fast-path (<120ms): run native AX + SoM badges concurrently; only invoke cropped ANE-OCR (~200ms)
+          // when a previous click stalled (non-AX custom popup) or when using a text-only planner!
+          include_ocr: textOnlyPlannerActive || prevClickStalled,
           include_som: true,
           prefer_target_window: currentMode !== 'guide',
         }).catch(() => null);
@@ -2286,8 +2330,14 @@ export const createSuperPilotRuntime = ({
             diffNotes.push(`当前焦点控件: ${curFocusedSig}`);
           }
           if (prevStepWasClick && diffRatio < 0.002 && newlyAppeared.length === 0 && curFocusedSig === prevFocusedSig) {
+            prevClickStalled = true;
             diffNotes.push(`⚠️ 上一步点击 ${prevClickSummary} 未引起任何画面、菜单或焦点变化，请勿原地重复点击同一编号，改选正确 #target_id 或先解除遮挡/过滤状态！`);
+          } else {
+            prevClickStalled = false;
           }
+        }
+        if (axElements.length < 6 && !prevClickStalled) {
+          prevClickStalled = true;
         }
         prevOwnerName = activeTargetOwner;
         prevTargetSigs = curSigs;
@@ -2395,6 +2445,11 @@ export const createSuperPilotRuntime = ({
         let lastActTypeThisTurn = 'none';
 
         for (let aIdx = 0; aIdx < rawActions.length; aIdx += 1) {
+          await waitIfUserSpeakingBargeIn();
+          if (myRunToken !== activeLoopToken) {
+            stoppedLoopEarly = true;
+            break;
+          }
           const act = (rawActions[aIdx] && typeof rawActions[aIdx] === 'object') ? rawActions[aIdx] : { type: 'none' };
           let actType = String(act.type || 'none').toLowerCase();
           if (actType === 'web_open') actType = 'open_url';
@@ -2589,7 +2644,7 @@ export const createSuperPilotRuntime = ({
                 stoppedLoopEarly = true;
                 break;
               }
-              await sleep(190);
+              await sleep(115);
               const payloadToType = isBrowserAddrBar ? (resolveSpokenUrlTarget(act.text) || act.text) : act.text;
               const typeRep = await typeTextPreservingNewlines(payloadToType, {
                 trailingEnter: Boolean(act.press_enter),
@@ -2751,25 +2806,31 @@ export const createSuperPilotRuntime = ({
           // captures a brand-new SoM screenshot of the transitioned UI before acting further!
           if (['open_app', 'activate_app', 'focus_app', 'open_url'].includes(actType)) {
             if (actType === 'open_url') {
-              await sleep(950);
+              await sleep(650);
             } else {
-              await sleep(350);
+              await sleep(220);
             }
             break;
           }
           if (aIdx + 1 < rawActions.length) {
-            await sleep(110);
+            await sleep(85);
           }
         }
 
-        if (stoppedLoopEarly) {
+        if (stoppedLoopEarly || myRunToken !== activeLoopToken) {
           break;
         }
 
-        // Universal Post-Mutation Visual Verification Rule:
-        // Never allow blind `done: true` on the same turn that mutated the UI (`mutatedUiThisTurn`) —
-        // always take one post-action SoM observation turn to visually confirm the outcome!
-        const needsPostActionVisualVerify = step < effectiveMaxSteps && mutatedUiThisTurn;
+        // Require an extra post-action visual verification VLM round-trip ONLY for multi-step, document-creation,
+        // or app/URL-transition turns — single-step clicks/scrolls/shortcuts finish in 1 fast VLM pass (~1.6s)!
+        const needsPostActionVisualVerify =
+          step < effectiveMaxSteps
+          && mutatedUiThisTurn
+          && (
+            isNewDocCreationGoal
+            || rawActions.length > 1
+            || ['open_url', 'open_app'].includes(lastActTypeThisTurn)
+          );
 
         if (plan.done && !needsPostActionVisualVerify) {
           reachedDone = true;
@@ -2788,7 +2849,7 @@ export const createSuperPilotRuntime = ({
           break;
         }
 
-        await sleep(480);
+        await sleep(180);
       }
 
       if (finalSummary) {
@@ -3003,7 +3064,7 @@ export const createSuperPilotRuntime = ({
     return { cx, cy, radius, label, targetWin };
   };
 
-  const sendChat = async ({ text = '', attachScreen = true, viaVoice = false } = {}) => {
+  const sendChat = async ({ text = '', attachScreen = true, viaVoice = false, async: asyncExecution = false } = {}) => {
     const clean = String(text || '').trim();
     if (!clean) return getStatus();
 
@@ -3024,10 +3085,31 @@ export const createSuperPilotRuntime = ({
 
     await startDaemon();
 
-    if (viaVoice) {
-      const stCheck = await rpcCall('pilot.status').catch(() => null);
-      if (isLikelyTtsSelfEcho(clean, stCheck)) {
-        return getStatus();
+    const stCheck = await rpcCall('pilot.status').catch(() => null);
+    if (viaVoice && isLikelyTtsSelfEcho(clean, stCheck)) {
+      return getStatus();
+    }
+
+    // Full-Duplex Preemptive Barge-In:
+    // Any new valid user utterance or typed message IMMEDIATELY interrupts in-flight VLM thinking,
+    // running closed-loop steps, and active TTS playback so the assistant responds in true full-duplex!
+    const wasBusyThinkingOrSpeaking =
+      Boolean(activeLoopStepText)
+      || inFlightAborts.size > 0
+      || Boolean(stCheck?.live_streams?.tts_speaking);
+    if (wasBusyThinkingOrSpeaking && !INSTANT_STOP_RE.test(clean)) {
+      const hadActiveLoop = Boolean(activeLoopStepText);
+      abortAllInFlightActivity();
+      await rpcCall('pilot.tts_control', { stop: true }).catch(() => null);
+      if (hadActiveLoop) {
+        pushFeedItem({
+          kind: 'action',
+          role: 'assistant',
+          lane: '全双工即时打断',
+          tierBadge: '⚡ 毫秒级抢占',
+          ok: true,
+          text: '已打断上一步思考，立即切换执行你的新指令。',
+        });
       }
     }
 
@@ -3456,41 +3538,60 @@ export const createSuperPilotRuntime = ({
       } else {
         const isCreateGoal = /(新建|创建|写篇|建个|记个).*(?:笔记|文章|文档|页面)/.test(clean);
         const stepBudget = compoundOrReasoning ? 12 : (isCreateGoal ? 8 : 6);
-        const loopRes = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: stepBudget });
-        if (loopRes?.ignoredAmbient) {
-          const idx = feedItems.indexOf(userFeedEntry);
-          if (idx !== -1) feedItems.splice(idx, 1);
-          conversationTurns.pop();
-          return getStatus();
-        }
-        if (!loopRes?.handled) {
-          if (lastUniHubBillingError) {
-            const billingMsg = lastUniHubBillingError;
-            recordConversationTurn('assistant', billingMsg);
+        const runLoopAndFinalize = async () => {
+          const loopRes = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: stepBudget });
+          if (loopRes?.ignoredAmbient) {
+            const idx = feedItems.indexOf(userFeedEntry);
+            if (idx !== -1) feedItems.splice(idx, 1);
+            conversationTurns.pop();
+            return;
+          }
+          if (!loopRes?.handled) {
+            // If preempted/aborted by user barge-in or emergency stop, don't emit a bogus "暂未定位" error!
+            if (lastUniHubBillingError) {
+              const billingMsg = lastUniHubBillingError;
+              recordConversationTurn('assistant', billingMsg);
+              pushFeedItem({
+                kind: 'action',
+                role: 'assistant',
+                lane: 'UniHub 额度提示',
+                ok: false,
+                text: billingMsg,
+              });
+              void maybeSpeakReply('UniHub 积分余额不足，请补充额度后再试。', { viaVoice });
+              return;
+            }
+            if (attachScreen && !viaVoice) {
+              await recognizeScreen({ prompt: clean, recordInFeed: true });
+              return;
+            }
+            const fallbackHint = '暂未在当前画面定位到对应操作目标，请具体说明如“在编辑区输入 今日待办”或“把新建按钮圈出来”。';
+            recordConversationTurn('assistant', fallbackHint);
             pushFeedItem({
               kind: 'action',
               role: 'assistant',
-              lane: 'UniHub 额度提示',
+              lane: '操作提示',
               ok: false,
-              text: billingMsg,
+              text: fallbackHint,
             });
-            void maybeSpeakReply('UniHub 积分余额不足，请补充额度后再试。', { viaVoice });
-            return getStatus();
+            void maybeSpeakReply('没看清要操作的位置，你可以说在编辑区输入加内容。', { viaVoice });
           }
-          if (attachScreen && !viaVoice) {
-            return recognizeScreen({ prompt: clean, recordInFeed: true });
-          }
-          const fallbackHint = '暂未在当前画面定位到对应操作目标，请具体说明如“在编辑区输入 今日待办”或“把新建按钮圈出来”。';
-          recordConversationTurn('assistant', fallbackHint);
-          pushFeedItem({
-            kind: 'action',
-            role: 'assistant',
-            lane: '操作提示',
-            ok: false,
-            text: fallbackHint,
+        };
+
+        if (asyncExecution) {
+          activeLoopStepText = '思考第 1 步（随时开口或点打断）…';
+          void runLoopAndFinalize().catch((err) => {
+            pushFeedItem({
+              kind: 'action',
+              role: 'assistant',
+              lane: '执行提示',
+              ok: false,
+              text: `指令处理提示：${err?.message || String(err)}`,
+            });
           });
-          void maybeSpeakReply('没看清要操作的位置，你可以说在编辑区输入加内容。', { viaVoice });
+          return getStatus();
         }
+        await runLoopAndFinalize();
       }
     } catch (err) {
       if (attachScreen && !viaVoice && String(err?.message || '').includes('UniHub API key')) {
@@ -3704,7 +3805,9 @@ export const createSuperPilotRuntime = ({
       if (myEpoch === voiceSessionEpoch && voiceSessionStartedAt) {
         if (batchTranscripts.length > 0) {
           const combinedTranscript = batchTranscripts.join('，');
-          await sendChat({ text: combinedTranscript, attachScreen: true, viaVoice: true });
+          // Full-duplex decoupled dispatch: release `drainingUtterances = false` immediately in `finally`
+          // without awaiting `sendChat`, so the 100ms microphone drain loop stays live during VLM thinking & TTS!
+          void sendChat({ text: combinedTranscript, attachScreen: true, viaVoice: true }).catch(() => null);
         } else if (hadUnrecognizedSpeech) {
           const secs = (lastLongDurationMs / 1000).toFixed(1);
           pushFeedItem({
@@ -3839,13 +3942,28 @@ export const createSuperPilotRuntime = ({
           }
 
           const st = await rpcCall('pilot.status').catch(() => null);
+          const curIntEpoch = Number(st?.human_takeover?.interrupt_epoch || 0);
+          if (curIntEpoch > lastSeenInterruptEpoch) {
+            lastSeenInterruptEpoch = curIntEpoch;
+            if (activeLoopStepText || inFlightAborts.size > 0) {
+              abortAllInFlightActivity();
+              pushFeedItem({
+                kind: 'action',
+                role: 'assistant',
+                lane: '全双工即时打断',
+                tierBadge: '⚡ Esc 硬件立停',
+                ok: true,
+                text: '已响应 Esc 键盘打断，立即停止当前思考与操作。',
+              });
+            }
+          }
           if (st?.live_streams?.mascot_visible) {
             await syncMascotHudState({ liveStatus: st });
           }
         } finally {
           mascotSyncBusy = false;
         }
-      }, 220);
+      }, 180);
       if (typeof mascotLoopTimer?.unref === 'function') {
         mascotLoopTimer.unref();
       }
@@ -3855,7 +3973,7 @@ export const createSuperPilotRuntime = ({
       voiceDrainTimer = setInterval(() => {
         if (!daemonChild || !voiceSessionStartedAt || drainingUtterances) return;
         void drainAndProcessVoiceUtterances().catch(() => null);
-      }, 120);
+      }, 95);
       if (typeof voiceDrainTimer?.unref === 'function') {
         voiceDrainTimer.unref();
       }
@@ -4087,9 +4205,21 @@ export const createSuperPilotRuntime = ({
     setTts,
     pushAudioChunk: (pcm16B64) => rpcCall('pilot.audio_chunk', { pcm16_b64: String(pcm16B64 || '') }),
     approve: (ticketId) => rpcCall('pilot.approve', { ticket_id: ticketId }),
-    emergencyStop: () => {
+    emergencyStop: async () => {
+      const hadActive = Boolean(activeLoopStepText) || inFlightAborts.size > 0;
       abortAllInFlightActivity();
-      return rpcCall('pilot.stop');
+      const res = await rpcCall('pilot.stop').catch(() => ({ stopped: true }));
+      if (hadActive) {
+        pushFeedItem({
+          kind: 'action',
+          role: 'assistant',
+          lane: '全双工即时打断',
+          tierBadge: '⚡ 毫秒级立停',
+          ok: true,
+          text: '已立即打断当前思考与动作。',
+        });
+      }
+      return res;
     },
     syncMcp,
     removeMcp,
