@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readBrowserPage, browserCommand } from './superpilot-browser.js';
+import { readBrowserPage, browserCommand, checkedBrowserCommand, requiresBrowserRef } from './superpilot-browser.js';
 
 const window = { owner_name: 'Google Chrome', window_title: 'Fixture - Google Chrome' };
 const agent = { tab_id: 21, scope: 'agent', title: 'Fixture', active: true };
@@ -24,5 +24,30 @@ describe('scoped BrowserSkill page', () => {
     expect(await readBrowserPage(window, 22, read)).toBeNull();
     expect(await readBrowserPage(window, 21, async () => { throw new Error('offline'); })).toBeNull();
     expect(await readBrowserPage({ owner_name: 'TextEdit' }, null, read)).toBeNull();
+  });
+
+  it('rejects reused input refs and a changed page between planning and execution', async () => {
+    const page = await readBrowserPage(window, 21, read);
+    const fill = { type: 'web_fill', ref: '@e1', text: 'query' };
+    const fresh = (snap) => () => readBrowserPage(window, 21, async () => snap);
+    expect(await checkedBrowserCommand(fill, page, fresh(snapshot))).toBe(browserCommand(fill, page));
+    for (const change of [
+      { tab_id: 22 }, { url: 'https://example.test/new' }, { scope: 'user' }, { dialogs: [{}] },
+      { text: '@e1 textbox "Search"' }, { text: '@e1 searchbox "Other"' },
+      { text: '@e1 searchbox "Search" [disabled]' }, { text: '@e1 searchbox "Search"\n@e1 button "Next"' },
+    ]) {
+      expect(await checkedBrowserCommand(fill, page, fresh({ ...snapshot, ...change }))).toBeNull();
+    }
+    expect(browserCommand({ type: 'web_select', ref: '@e3', value: 'x' }, page)).toBeNull();
+    expect(await readBrowserPage({ ...window, masked: true }, 21, read)).toBeNull();
+  });
+
+  it('keeps desktop mutations away from a background DOM task', () => {
+    for (const type of ['right_click', 'drag', 'hover', 'delete_line', 'scroll', 'click_menu', 'press']) {
+      expect(requiresBrowserRef(type)).toBe(true);
+    }
+    for (const type of ['open_url', 'focus_window', 'open_app', 'web_click', 'wait']) {
+      expect(requiresBrowserRef(type)).toBe(false);
+    }
   });
 });

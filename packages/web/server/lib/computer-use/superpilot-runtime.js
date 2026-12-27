@@ -1,6 +1,6 @@
 import { desktopActions, desktopCommand, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
 import { createHybridRecovery, nativeCommand } from './superpilot-native.js';
-import { browserCommand, readBrowserPage } from './superpilot-browser.js';
+import { checkedBrowserCommand, readBrowserPage, requiresBrowserRef } from './superpilot-browser.js';
 import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -3035,7 +3035,8 @@ export const createSuperPilotRuntime = ({
           }
 
           if (actType.startsWith('web_')) {
-            const cmd = browserCommand(act, page);
+            const cmd = await checkedBrowserCommand({ ...act, type: actType }, page, () => readPage(targetWin));
+            if (myRunToken !== activeLoopToken) break;
             reobserve = true;
             if (!cmd) {
               executedHistory.push(`${step}.无效网页引用或参数，请重新观察`);
@@ -3054,7 +3055,7 @@ export const createSuperPilotRuntime = ({
             pushFeedItem({ kind: 'action', role: 'assistant', lane: LANE_LABELS.browser_skill_dom, ok: out.ok, text: stepLabel });
             break;
           }
-          if (page && ['click', 'type_into', 'type', 'press', 'double_click', 'set_value', 'select'].includes(actType)) {
+          if (page && requiresBrowserRef(actType)) {
             reobserve = true;
             executedHistory.push(`${step}.网页须从当前引用表选择 @eN`);
             break;

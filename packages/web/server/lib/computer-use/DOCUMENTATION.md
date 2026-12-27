@@ -67,6 +67,13 @@ open action. Each DOM action binds the current snapshot ref and tab to a bsk
 expectation. A guard rejection needs a new observation. An unknown write result
 ends the run to prevent replay. Guide and dry run skip live browser probes.
 
+### Why recheck browser refs
+
+An agent tab can navigate or reuse a field number during planning. Before a
+write, the host compares the tab, available URL and full row to a fresh read.
+While planning against a DOM table it blocks desktop gestures and keystrokes
+because the visible desktop may belong to a different window.
+
 The signed daemon reads structured window elements over the managed Cua socket.
 A unique AX frame and role bind each SoM target to a session token. The planner
 sees the SoM number only. Native text entry and an optional Return share one
