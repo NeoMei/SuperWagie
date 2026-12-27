@@ -13,6 +13,18 @@ const binaryName = isWin ? 'superpilot.exe' : 'superpilot';
 const sha256File = (filePath) =>
   crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 
+// sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20, chunk 8. Keep these
+// pins in sync with superpilot-audio's stop_words.rs. No runtime downloads.
+const stopModelFiles = [
+  ['tokens.txt', 'stop-tokens.txt', '2d3f32311f9b692b964da3c90e830258d3e78e013cb0c992dbfb15cd5a1a71b0'],
+  ['encoder-epoch-13-avg-2-chunk-8-left-64.int8.onnx', 'stop-encoder.onnx', '2ca84d6bfe73e1ea3c9c49f600f7cad1c9ddd423c53c906b8bfe802444dd78d5'],
+  ['decoder-epoch-13-avg-2-chunk-8-left-64.onnx', 'stop-decoder.onnx', '63a22dd60f40fff082ac3e09afa507f6787da36df76ded2fbe145fa233e22c21'],
+  ['joiner-epoch-13-avg-2-chunk-8-left-64.int8.onnx', 'stop-joiner.onnx', '190d4067b4cc20b72a42a1916e69d92052000fb7051a427ebb1bc72a69207dc1'],
+];
+
+const validStopFile = (file, sha) =>
+  fs.existsSync(file) && fs.lstatSync(file).isFile() && sha256File(file) === sha;
+
 const listFiles = (dir) =>
   fs.readdirSync(dir)
     .filter((entry) => entry !== '.gitkeep' && entry !== 'manifest.json' && !entry.startsWith('.'))
@@ -32,8 +44,17 @@ export const stageSuperPilotResource = ({
     || path.resolve(electronDir, '..', '..', '..', 'SuperPilot'),
   target = `${process.platform}-${process.arch}`,
   destDir = outputDir,
+  kwsDir = process.env.SUPERPILOT_KWS_DIR,
 } = {}) => {
   fs.mkdirSync(destDir, { recursive: true });
+  const hasStopModel = Boolean(kwsDir)
+    || stopModelFiles.some(([, name]) => fs.existsSync(path.join(destDir, name)));
+  if (hasStopModel) {
+    for (const [source, name, sha] of stopModelFiles) {
+      const file = kwsDir ? path.join(kwsDir, source) : path.join(destDir, name);
+      if (!validStopFile(file, sha)) throw new Error(`Missing or invalid stop model file: ${file}`);
+    }
+  }
   const existingManifestPath = path.join(destDir, 'manifest.json');
   const existingBinPath = path.join(destDir, binaryName);
   const candidateSourceBin = process.env.SUPERPILOT_PREBUILT_BINARY
@@ -53,6 +74,12 @@ export const stageSuperPilotResource = ({
         manifest.component === 'superpilot'
         && manifest.target === target
         && sha256File(existingBinPath) === manifest.binarySha256
+        && stopModelFiles.every(([, name, sha]) => {
+          const entry = manifest.files?.find((file) => file.path === name);
+          return hasStopModel
+            ? entry?.sha256 === sha && validStopFile(path.join(destDir, name), sha)
+            : !entry;
+        })
         && sourceUnchanged
         && configUnchanged
       ) {
@@ -98,6 +125,15 @@ export const stageSuperPilotResource = ({
 
   if (fs.existsSync(defaultToml)) {
     fs.copyFileSync(defaultToml, path.join(destDir, 'superpilot.default.toml'));
+  }
+
+  if (kwsDir) {
+    for (const [source, name, sha] of stopModelFiles) {
+      const dest = path.join(destDir, name);
+      fs.rmSync(dest, { force: true });
+      fs.copyFileSync(path.join(kwsDir, source), dest);
+      if (!validStopFile(dest, sha)) throw new Error(`Failed to stage stop model file: ${name}`);
+    }
   }
 
   const srcLicense = path.join(sourceDir, 'LICENSE');
