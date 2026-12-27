@@ -293,6 +293,35 @@ test('on the phone a rename updates the header and a delete returns to the folde
   });
 }, 30_000);
 
+test('an image landing after its comment input unmounts cannot finish the old save', async () => {
+  const { InlineCommentInput } = await import('../comments/InlineCommentInput');
+  const { buildAttachmentCitationText } = await import('../chat/attachmentCitations');
+  const { useInputStore } = await import('@/sync/input-store');
+  const original = useInputStore.getState().addAttachedFile;
+  const images = new Map([['note.png', new File(['x'], 'note.png')]]);
+  const citation = buildAttachmentCitationText(['note.png']);
+  let finishRead: (landed: boolean) => void = () => {};
+  const landing = new Promise<boolean>((resolve) => { finishRead = resolve; });
+  const saves: string[] = [];
+  let reads = 0;
+  useInputStore.setState({ addAttachedFile: () => { reads++; return landing; } });
+  try {
+    await withView([], <InlineCommentInput isEditing initialText={citation} initialImages={images}
+      onCancel={() => {}} onSave={(text) => { saves.push(text); }} />, async (container) => {
+      const field = container.querySelector('textarea');
+      await act(async () => {
+        field?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      });
+      expect(reads).toBe(1);
+    });
+    await act(async () => { finishRead(true); });
+    expect(saves).toEqual([]);
+  } finally {
+    finishRead(false);
+    useInputStore.setState({ addAttachedFile: original });
+  }
+}, 30_000);
+
 for (const reopen of [false, true]) {
   test(`a source quote keeps its original chat when switching sessions (reopen: ${reopen})`, async () => {
     const { EditorView, showTooltip } = await import('@codemirror/view');

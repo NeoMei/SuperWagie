@@ -18,11 +18,27 @@ const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { ChangesPanel } = await import('./ChangesPanel');
 const { CommitSection } = await import('./CommitSection');
-const { readCommitDraft, resetCommitDraftsForTests, setCommitDraftMessage } = await import('./commitDraftStore');
+const { readCommitDraft, resetCommitDraftsForTests, setCommitDraftMessage, setCommitDraftHighlights, clearCommitDraft } = await import('./commitDraftStore');
 
 afterEach(() => {
   stopCountingRenders();
   resetCommitDraftsForTests();
+});
+
+test('a late generation or commit only changes the originating server at the same path', async () => {
+  const directory = '/repo';
+  const generate = async (runtimeKey: string) => {
+    await Promise.resolve();
+    setCommitDraftMessage(directory, 'from A', runtimeKey);
+    setCommitDraftHighlights(directory, ['private A'], runtimeKey);
+  };
+  const pending = generate('server-a');
+  setCommitDraftMessage(directory, 'from B', 'server-b');
+  await pending;
+  expect(readCommitDraft(directory, 'server-b')).toEqual({ commitMessage: 'from B', generatedHighlights: [] });
+  clearCommitDraft(directory, 'server-b');
+  expect(readCommitDraft(directory, 'server-a')).toEqual({ commitMessage: 'from A', generatedHighlights: ['private A'] });
+  expect(readCommitDraft(directory, 'server-b').commitMessage).toBe('');
 });
 
 test('typing a commit message renders only the commit box and neither the panel nor its changed-file rows', async () => {
@@ -36,7 +52,7 @@ test('typing a commit message renders only the commit box and neither the panel 
 
   function WorkingChangesHarness() {
     const onCommitMessageChange = React.useCallback((value: string) => {
-      setCommitDraftMessage(directory, value);
+      setCommitDraftMessage(directory, value, 'local');
     }, []);
     return (
       <div>
@@ -74,6 +90,7 @@ test('typing a commit message renders only the commit box and neither the panel 
         />
         <CommitSection
           directory={directory}
+          runtimeKey="local"
           stagedCount={3}
           onCommitMessageChange={onCommitMessageChange}
           onInsertHighlights={() => undefined}
@@ -115,7 +132,7 @@ test('typing a commit message renders only the commit box and neither the panel 
     }
     const renders = stopCountingRenders();
 
-    expect(readCommitDraft(directory).commitMessage).toBe(message);
+    expect(readCommitDraft(directory, 'local').commitMessage).toBe(message);
     expect(renders.get('CommitSection') ?? 0).toBeGreaterThan(0);
     expect([
       ['WorkingChangesHarness', renders.get('WorkingChangesHarness') ?? 0],

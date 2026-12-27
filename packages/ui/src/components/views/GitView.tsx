@@ -661,8 +661,8 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
   }, [authoritativeProjectRoot, worktreeMetadata?.projectDirectory]);
 
   const setCommitMessage = React.useCallback((next: string | ((current: string) => string)) => {
-    setCommitDraftMessage(gitDirectory, next);
-  }, [gitDirectory]);
+    setCommitDraftMessage(gitDirectory, next, binding.scope.runtimeKey);
+  }, [gitDirectory, binding.scope.runtimeKey]);
   const [visibleChangePaths, setVisibleChangePaths] = React.useState<string[]>([]);
   const [isGitmojiPickerOpen, setIsGitmojiPickerOpen] = React.useState(false);
   const actionPanelScrollRef = React.useRef<HTMLElement | null>(null);
@@ -745,8 +745,8 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
     return 'HEAD';
   }, [worktreeMetadata?.createdFromBranch, status, rootBranchHint]);
   const clearGeneratedHighlights = React.useCallback(() => {
-    setCommitDraftHighlights(gitDirectory, []);
-  }, [gitDirectory]);
+    setCommitDraftHighlights(gitDirectory, [], binding.scope.runtimeKey);
+  }, [gitDirectory, binding.scope.runtimeKey]);
   const [expandedCommitHashes, setExpandedCommitHashes] = React.useState<Set<string>>(new Set());
   const [commitFilesMap, setCommitFilesMap] = React.useState<Map<string, CommitFileEntry[]>>(new Map());
   const [loadingCommitHashes, setLoadingCommitHashes] = React.useState<Set<string>>(new Set());
@@ -1240,7 +1240,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
 
   const handleCommit = async (options: { pushAfter?: boolean } = {}) => {
     if (!gitDirectory) return;
-    const messageToCommit = readCommitDraft(gitDirectory).commitMessage.trim();
+    const messageToCommit = readCommitDraft(gitDirectory, binding.scope.runtimeKey).commitMessage.trim();
     if (!messageToCommit) {
       toast.error(t('gitView.toast.enterCommitMessage'));
       return;
@@ -1266,7 +1266,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
       bumpIndexRevision(gitDirectory);
       bumpIndexRevision(gitDirectory);
       toast.success(t('gitView.toast.commitCreated'));
-      clearCommitDraft(gitDirectory);
+      clearCommitDraft(gitDirectory, binding.scope.runtimeKey);
 
       if (options.pushAfter) {
         recovery = operationRecovery.start();
@@ -1343,9 +1343,9 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
             }
           }
         }
-        setCommitDraftMessage(gitDirectory, finalSubject);
+        setCommitDraftMessage(gitDirectory, finalSubject, binding.scope.runtimeKey);
       }
-      setCommitDraftHighlights(gitDirectory, highlights);
+      setCommitDraftHighlights(gitDirectory, highlights, binding.scope.runtimeKey);
 
       scrollActionPanelToBottom();
     } catch (error) {
@@ -1359,7 +1359,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
     } finally {
       setIsGeneratingMessage(false);
     }
-  }, [gitDirectory, stagedChangeEntries, settingsGitmojiEnabled, gitmojiEmojis, scrollActionPanelToBottom, t]);
+  }, [gitDirectory, binding.scope.runtimeKey, stagedChangeEntries, settingsGitmojiEnabled, gitmojiEmojis, scrollActionPanelToBottom, t]);
 
   const formatBlockingReason = (reason: ReturnType<typeof getMutationBlockingReasons>[number]): string => {
     if (reason.reason === 'attention') {
@@ -2496,6 +2496,7 @@ export const GitView: React.FC<GitViewProps> = ({ isActive }) => {
                       </div>
 
                       <CommitSection
+                        runtimeKey={binding.scope.runtimeKey}
                         directory={gitDirectory}
                         stagedCount={stagedCount}
                         onCommitMessageChange={setCommitMessage}

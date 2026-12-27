@@ -149,16 +149,20 @@ export function InlineCommentInput({
     replaceRange(pasted.from, pasted.to, pasted.insertion);
   };
 
-  const landingRef = useRef(false);
+  const landingRef = useRef<Promise<boolean> | null>(null);
+  // The controller can already be displaying a different file when the read
+  // completes. A retired input must not run its save against that controller.
+  React.useLayoutEffect(() => () => { landingRef.current = null; }, [fileLabel, isEditing]);
   const saveRef = useRef<() => void>(() => {});
   const save = () => {
     if (text.trim()) {
       const landing = isEditing ? imagePaste.landCitedImages(text) : null;
       if (landing) {
         if (landingRef.current) return;
-        landingRef.current = true;
+        landingRef.current = landing;
         void landing.then((landed) => {
-          landingRef.current = false;
+          if (landingRef.current !== landing) return;
+          landingRef.current = null;
           if (landed) saveRef.current();
         });
         return;
@@ -179,6 +183,7 @@ export function InlineCommentInput({
       save();
     } else if (event.key === 'Escape') {
       event.preventDefault();
+      landingRef.current = null;
       onCancel();
     }
   };

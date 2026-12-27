@@ -298,8 +298,8 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
   const [syncAction, setSyncAction] = React.useState<SyncAction>(null);
   const [commitAction, setCommitAction] = React.useState<CommitAction>(null);
   const setCommitMessage = React.useCallback((next: string | ((current: string) => string)) => {
-    setCommitDraftMessage(currentDirectory, next);
-  }, [currentDirectory]);
+    setCommitDraftMessage(currentDirectory, next, runtimeKey);
+  }, [currentDirectory, runtimeKey]);
   const [revertingPaths, setRevertingPaths] = React.useState<Set<string>>(new Set());
   const [isRevertingAll, setIsRevertingAll] = React.useState(false);
   const [isGeneratingMessage, setIsGeneratingMessage] = React.useState(false);
@@ -912,12 +912,12 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
   const handleInsertHighlights = React.useCallback((highlights: string[]) => {
     const normalized = highlights.map((text) => text.trim()).filter(Boolean);
     if (normalized.length === 0) {
-      setCommitDraftHighlights(currentDirectory, []);
+      setCommitDraftHighlights(currentDirectory, [], runtimeKey);
       return;
     }
-    setCommitDraftMessage(currentDirectory, (current) => `${current.trim()}${current.trim() ? '\n\n' : ''}${normalized.join('\n')}`.trim());
-    setCommitDraftHighlights(currentDirectory, []);
-  }, [currentDirectory]);
+    setCommitDraftMessage(currentDirectory, (current) => `${current.trim()}${current.trim() ? '\n\n' : ''}${normalized.join('\n')}`.trim(), runtimeKey);
+    setCommitDraftHighlights(currentDirectory, [], runtimeKey);
+  }, [currentDirectory, runtimeKey]);
 
   const handleGenerateCommitMessage = React.useCallback(async () => {
     if (!currentDirectory) return;
@@ -929,18 +929,18 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     setIsGeneratingMessage(true);
     try {
       const { message } = await generateCommitMessage(currentDirectory, selectedFilePaths);
-      setCommitDraftMessage(currentDirectory, message.subject?.trim() ?? '');
-      setCommitDraftHighlights(currentDirectory, Array.isArray(message.highlights) ? message.highlights : []);
+      setCommitDraftMessage(currentDirectory, message.subject?.trim() ?? '', runtimeKey);
+      setCommitDraftHighlights(currentDirectory, Array.isArray(message.highlights) ? message.highlights : [], runtimeKey);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('gitView.toast.generateCommitMessageFailed'));
     } finally {
       setIsGeneratingMessage(false);
     }
-  }, [currentDirectory, stagedChangeEntries, t]);
+  }, [currentDirectory, runtimeKey, stagedChangeEntries, t]);
 
   const handleCommit = async (options: { pushAfter?: boolean } = {}) => {
     if (!currentDirectory) return;
-    const messageToCommit = readCommitDraft(currentDirectory).commitMessage.trim();
+    const messageToCommit = readCommitDraft(currentDirectory, runtimeKey).commitMessage.trim();
     if (!messageToCommit) {
       toast.error(t('gitView.toast.enterCommitMessage'));
       return;
@@ -958,7 +958,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
       await git.createGitCommit(currentDirectory, messageToCommit, { files: filesToCommit });
       commitOutcome = 'local';
       toast.success(t('gitView.toast.commitCreated'));
-      clearCommitDraft(currentDirectory);
+      clearCommitDraft(currentDirectory, runtimeKey);
 
       if (options.pushAfter) {
         recovery = operationRecovery.start();
@@ -1484,6 +1484,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
           </div>
           <div className="shrink-0 border-t border-border/70 px-4 pb-4 pt-3">
             <CommitSection
+              runtimeKey={runtimeKey}
               directory={currentDirectory}
               stagedCount={stagedChangeEntries.length}
               onCommitMessageChange={setCommitMessage}
