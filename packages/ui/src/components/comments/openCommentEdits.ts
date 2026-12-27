@@ -48,7 +48,7 @@ const landImage = (file: File, ownerKey: string | null): Promise<boolean> => {
   return landing;
 };
 
-export const attachCommentImages = (images: CommentImages, text: string, ownerKey: string | null = null): Promise<boolean> | null => {
+export const attachCommentImages = (images: CommentImages, text: string, ownerKey: string | null = null, ownsDraft?: () => boolean): Promise<boolean> | null => {
   const waiting = [...images].flatMap(([filename, file]) => {
     const known = imageLandings.get(file);
     const landed = known?.key === ownerKey && known.landed;
@@ -58,6 +58,8 @@ export const attachCommentImages = (images: CommentImages, text: string, ownerKe
   const attaching = (async () => {
     let complete = true;
     for (const file of waiting) {
+      // Each read claims the currently selected chat's attachment slot.
+      if (ownsDraft && !ownsDraft()) return false;
       if (!await landImage(file, ownerKey)) complete = false;
     }
     return complete;
@@ -80,11 +82,13 @@ const imagesAttachingTo = (ownerKey: string | null): Promise<boolean>[] =>
 
 const saveOpenCommentEdits = async (
   target: InlineCommentDraftTarget,
+  ownsDraft: () => boolean,
 ): Promise<SavedCommentEdits & { waited: boolean }> => {
   const targetKey = targetKeyOf(target);
   if (!targetKey) return { saved: [], refused: null, waited: false };
   const refuse = (reason: CommentEditsRefusal['reason'], file = '') => ({ saved: [], refused: { reason, file }, waited: false });
   for (let waited = false; ; waited = true) {
+    if (!ownsDraft()) return refuse('reported');
     const edits = unsavedCommentEdits(targetKey);
     const empty = edits.find(({ text }) => !text);
     if (empty) return refuse('empty', empty.file);
@@ -94,11 +98,11 @@ const saveOpenCommentEdits = async (
       if (result === false) return refuse('reported');
       if (result !== true) savedByEditors.push(result);
     }
-    for (const { images, text } of edits) if (images) attachCommentImages(images, text, targetKey);
+    for (const { images, text } of edits) if (images) attachCommentImages(images, text, targetKey, ownsDraft);
     const attaching = imagesAttachingTo(targetKey);
     if (savedByEditors.length + attaching.length > 0) {
       const imagesLanded = await Promise.all(attaching);
-      if ((await Promise.all(savedByEditors)).includes(false)) return refuse('reported');
+      if ((await Promise.all(savedByEditors)).includes(false) || !ownsDraft()) return refuse('reported');
       if (imagesLanded.includes(false)) return refuse('image');
       continue;
     }
@@ -114,10 +118,11 @@ const saveOpenCommentEdits = async (
 
 type SendEditsCheck = {
   target: InlineCommentDraftTarget | null;
+  ownsDraft: () => boolean;
   t: (key: I18nKey, params?: I18nParams) => string;
 };
 
-export const saveCommentEditsForSend = async ({ target, t }: SendEditsCheck): Promise<'ready' | 'waited' | 'held'> => {
+export const saveCommentEditsForSend = async ({ target, t, ownsDraft }: SendEditsCheck): Promise<'ready' | 'waited' | 'held'> => {
   if (!target) return 'ready';
   const held = ({ refused }: SavedCommentEdits): boolean => {
     if (refused?.reason === 'empty') reportEmptyCommentEdit(t, refused.file);
@@ -125,7 +130,7 @@ export const saveCommentEditsForSend = async ({ target, t }: SendEditsCheck): Pr
     if (refused?.reason === 'image') reportCommentImageFailure(t('chat.chatInput.toast.clipboardAttachFailed'));
     return refused !== null;
   };
-  const own = await saveOpenCommentEdits(target);
+  const own = await saveOpenCommentEdits(target, ownsDraft);
   if (held(own)) return 'held';
   if (!own.waited) return 'ready';
   await new Promise<void>((resolve) => { setTimeout(resolve, 0); });

@@ -256,7 +256,7 @@ test('loads a cold Skill catalog for a pasted mention before submitting', async 
   }
 });
 
-for (const mode of ['send', 'queue', 'held', 'waited'] as const) {
+for (const mode of ['send', 'queue', 'held', 'waited', 'action'] as const) {
   test(`retained comment edits are checked before submit (${mode})`, async () => {
     const { getRuntimeKey } = await import('@/lib/runtime-switch');
     const { registerCommentEditor } = await import('@/components/comments/openCommentEdits');
@@ -271,7 +271,7 @@ for (const mode of ['send', 'queue', 'held', 'waited'] as const) {
     });
     if (!draftId || !key) throw new Error('Expected an attached comment');
     fileCommentStore.setState({ fields: { [fileCommentKey(place)]: { place, edits: {
-      [key]: { selection: { start: 2, end: 2 }, text: mode === 'held' ? ' ' : 'revised text', editing: { draftId, target, savedText: 'obsolete text' } },
+      [key]: { selection: { start: 2, end: 2 }, text: mode === 'held' || mode === 'action' ? ' ' : 'revised text', editing: { draftId, target, savedText: 'obsolete text' } },
     } } } });
     let waiting = mode === 'waited';
     const unregister = registerCommentEditor(target, () => {
@@ -286,7 +286,7 @@ for (const mode of ['send', 'queue', 'held', 'waited'] as const) {
       addToQueue: async (_target, item) => { queued.push(JSON.stringify(item.context)); },
     });
     try {
-      const remaining = await submitInComposer('review this', async (_view, form) => {
+      const remaining = await submitInComposer(mode === 'action' ? '/timeline' : 'review this', async (_view, form) => {
         if (mode === 'waited') form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
         if (mode === 'queue') await act(async () => {
           getSyncChildStores().update(WORKTREE, () => ({ session_status: { ses_feature: { type: 'busy' } } }));
@@ -294,9 +294,10 @@ for (const mode of ['send', 'queue', 'held', 'waited'] as const) {
       });
       expect(sent).toHaveLength(mode === 'send' || mode === 'waited' ? 1 : 0);
       expect(queued).toHaveLength(mode === 'queue' ? 1 : 0);
-      if (mode === 'held') {
-        expect(remaining).toBe('review this');
+      if (mode === 'held' || mode === 'action') {
+        expect(remaining).toBe(mode === 'action' ? '' : 'review this');
         expect(useInlineCommentDraftStore.getState().getDrafts(target)).toHaveLength(1);
+        expect(fileCommentStore.getState().fields[fileCommentKey(place)]?.edits[key]?.text).toBe(' ');
       } else {
         const submitted = mode === 'queue' ? queued[0] : JSON.stringify(sent[0].synthetic);
         expect(submitted).toContain('revised text');

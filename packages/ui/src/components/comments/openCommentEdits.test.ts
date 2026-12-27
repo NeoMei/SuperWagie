@@ -34,7 +34,7 @@ const edit = (target: typeof mine, draftId: string, text: string, images?: Comme
 
 const texts = (target: typeof mine) => useInlineCommentDraftStore.getState().getDrafts(target).map((draft) => draft.text);
 const openEdits = () => Object.values(fileCommentStore.getState().fields).flatMap(({ edits }) => Object.values(edits).map(({ text }) => text));
-const send = () => saveCommentEditsForSend({ target: mine, t: (key, params) => `${key}:${params?.file ?? ''}` });
+const send = () => saveCommentEditsForSend({ target: mine, ownsDraft: () => true, t: (key, params) => `${key}:${params?.file ?? ''}` });
 
 beforeEach(() => {
   useInlineCommentDraftStore.setState({ drafts: {} });
@@ -109,6 +109,24 @@ test('the send waits for the pictures an edit cites, and only for those', async 
   expect(await send()).toBe('waited');
   expect(added).toEqual(['image-1.png']);
   expect(await send()).toBe('ready');
+});
+
+test('switching chats during a read never starts the next picture in the new chat', async () => {
+  let current = true;
+  const tried: string[] = [];
+  useInputStore.setState({ addAttachedFile: async (file) => {
+    tried.push(file.name);
+    current = false;
+    return false;
+  } });
+  const images = new Map(['first.png', 'second.png'].map((name) => [name, new File(['x'], name)]));
+  const text = [...images.keys()].map((name) => buildAttachmentCitationText([name])).join(' ');
+  edit(mine, comment(mine), text, images);
+  const result = await saveCommentEditsForSend({ target: mine, t: (key) => key, ownsDraft: () => current });
+  expect(tried).toEqual(['first.png']);
+  expect(result).toBe('held');
+  expect(openEdits()).toEqual([text]);
+  expect(errors).toEqual([]);
 });
 
 test('a picture that cannot be attached leaves its form open, and the next send attaches only what is missing', async () => {

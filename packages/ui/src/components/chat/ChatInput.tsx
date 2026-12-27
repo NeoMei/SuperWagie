@@ -1503,10 +1503,15 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     };
     const handleSubmitRef = React.useRef<(options?: SubmitOptions) => Promise<void>>(async () => {});
 
+    const planComposerCommand = React.useCallback((text: string) => {
+        const plan = planLocalSlashCommand(text, inputMode, hasDrafts, Boolean(currentSessionId));
+        return plan?.command.name === 'handoff-review' && (isMobile || isVSCodeRuntime()) ? null : plan;
+    }, [inputMode, hasDrafts, currentSessionId, isMobile]);
+
     // Hidden editors can still own changes to an attached comment. Let their
     // images land before either delivery path snapshots the live composer.
     const savingComments = React.useRef<InlineCommentDraftTarget | null>(null);
-    const waitForComposerIntake = React.useCallback((): Promise<boolean> | null => {
+    const waitForComposerIntake = React.useCallback((presetText?: string): Promise<boolean> | null => {
         if (inlineDraftTarget && savingComments.current === inlineDraftTarget) return Promise.resolve(false);
         const intake = waitForAttachmentIntake();
         if (!hasDrafts || !inlineDraftTarget) return intake;
@@ -1517,14 +1522,17 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         return (async () => {
             if (intake && !await intake) return false;
             if (!ownsDraft()) return false;
-            const result = await saveCommentEditsForSend({ target: inlineDraftTarget, t });
+            const text = presetText ?? getCurrentInputSnapshot().message;
+            if (planComposerCommand(text)?.kind === 'action') return true;
+            if (!isBtwActive && routeGuestSlashCommand(text, inputMode, guestCommands)) return true;
+            const result = await saveCommentEditsForSend({ target: inlineDraftTarget, t, ownsDraft });
             if (result === 'held' || !ownsDraft()) return false;
             if (result === 'waited') return waitForAttachmentIntake() ?? true;
             return true;
         })().finally(() => {
             if (savingComments.current === inlineDraftTarget) savingComments.current = null;
         });
-    }, [hasDrafts, inlineDraftTarget, t, waitForAttachmentIntake]);
+    }, [hasDrafts, inlineDraftTarget, t, waitForAttachmentIntake, getCurrentInputSnapshot, planComposerCommand, isBtwActive, inputMode, guestCommands]);
 
     // Add message to queue instead of sending
     const handleQueueMessage = React.useCallback(async () => {
@@ -1839,7 +1847,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         const composerSelection = !queuedOnly && !isBtwActive && currentSessionId && currentProviderId && currentModelId
             ? captureComposerSelection(currentSessionId, currentProviderId, currentModelId, currentAgentName)
             : undefined;
-        const admission = queuedOnly ? null : waitForComposerIntake();
+        const admission = queuedOnly ? null : waitForComposerIntake(options?.presetText);
         if (admission) {
             if (isMobile) holdSend(true);
             const admitted = await admission.finally(() => {
@@ -1893,7 +1901,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         // the prompt it produces. A command the composer cannot run here is not
         // a local command at all and goes out as typed.
         let commandPlan = !queuedOnly && inputSnapshot.hasContent
-            ? planLocalSlashCommand(inputSnapshot.message, inputMode, hasDrafts, Boolean(currentSessionId))
+            ? planComposerCommand(inputSnapshot.message)
             : null;
         if (commandPlan?.kind === 'prompt') {
             const magicCommand = findMagicPromptCommand(commandPlan.command.name);
@@ -1905,7 +1913,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 });
             if (!commandIsAvailable) commandPlan = null;
         }
-        if (commandPlan?.command.name === 'handoff-review' && (isMobile || isVSCodeRuntime())) commandPlan = null;
 
         // Enter BTW before sending so the question uses its isolated selections.
         // A bare command waits for input; an argument requests one immediate send.
