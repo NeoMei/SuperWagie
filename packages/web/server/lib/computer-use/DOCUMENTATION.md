@@ -174,3 +174,16 @@ Each successful edit or focus change must match its expected diff. A fresh
 window, changed unrelated field, modal, idle timeout, missing or ambiguous
 control, or unchanged token discards the remaining actions. Every surviving
 step uses the fresh id and passes the same guards as an individual action.
+
+### Why tool requests have separate tickets
+
+Only the local macOS desktop host with LAN access off can offer local tools
+in SmartHybrid or Drive. Enterprise mode blocks them. The native SafetyGate
+binds one ticket to a typed tool, mode and interrupt epoch for at most 30
+seconds. The host consumes it through the existing approval card. Only
+fixed System Events focus scripts, an explicitly quoted shortcut name or
+the bundled BrowserSkill open command can run. The process receives separate
+arguments, a timeout and a cancellation signal. Its exit code alone proves
+nothing. The host checks the fresh GUI or the returned agent tab and fails
+closed without retry. No shell, script source or executable path comes from
+the planner. Web, VS Code and mobile hosts have no local runner.

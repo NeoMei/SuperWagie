@@ -14,18 +14,21 @@ const frame = (id, targets = []) => ({
 const done = { done: true, actions: [{ type: 'none' }], reply: 'Verified success' };
 
 // Exercise the public chat path, with no listeners, desktop, daemon or model connections.
-const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecute }) => {
+const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecute, approve, lan = false }) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'sp-fixture-'));
-  const bin = path.join(dir, process.platform === 'win32' ? 'superpilot.exe' : 'superpilot');
+  const bin = path.join(dir, 'superpilot');
   writeFileSync(bin, '');
   chmodSync(bin, 0o700);
   const requests = [];
   const actions = [];
+  const localCalls = [];
   let reads = 0;
   let turns = 0;
   let connected = true;
   const reply = ({ method, params }) => {
     if (method === 'pilot.shutdown') connected = false;
+    if (method === 'pilot.request_tool') return { ticket_id: 'one' };
+    if (method === 'pilot.consume_tool') return { approved: true };
     if (method === 'pilot.status') return { ok: true, mode };
     if (method === 'pilot.inspect_screen') return frames[reads++] ?? null;
     if (method === 'pilot.wait_for_ui_idle') return { idle: true };
@@ -37,7 +40,8 @@ const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecu
     return { ok: true };
   };
   const runtime = createSuperPilotRuntime({
-    openchamberDataDir: dir, env: { OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir, SUPERPILOT_HUD_DISABLED: '1', SUPERPILOT_TTS_DISABLED: '1' },
+    platform: 'darwin', openchamberDataDir: dir,
+    env: { OPENCHAMBER_RUNTIME: 'desktop', OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE: String(lan), OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir, SUPERPILOT_HUD_DISABLED: '1', SUPERPILOT_TTS_DISABLED: '1' },
     connect: () => {
       const stream = new EventEmitter();
       stream.setTimeout = stream.end = stream.destroy = () => {};
@@ -45,6 +49,7 @@ const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecu
       queueMicrotask(() => stream.emit(connected ? 'connect' : 'error'));
       return stream;
     },
+    execFileImpl: async (file, args) => { localCalls.push([file, args]); return { stdout: '' }; },
     spawnImpl: () => { throw new Error('No subprocesses in simulation'); },
     resolveUniHubBinding: async () => ({ baseUrl: 'https://unihub.invalid/v1', apiKey: 'fixture' }),
     fetchImpl: async (_, opts) => {
@@ -55,8 +60,13 @@ const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecu
     },
   });
   try {
-    const { feed } = await runtime.sendChat({ text: '先打开编辑器然后输入标题', attachScreen: false });
-    return { feed, requests, actions, reads };
+    const text = approve == null ? '先打开编辑器然后输入标题' : '先切换到 Editor 然后确认窗口';
+    const { feed } = await runtime.sendChat({ text, attachScreen: false });
+    if (approve != null && feed.at(-1)?.ticketId) {
+      expect(localCalls).toHaveLength(0);
+      await runtime.resolveApproval({ ticketId: feed.at(-1).ticketId, approve });
+    }
+    return { feed, requests, actions, reads, localCalls };
   } finally {
     await runtime.stopDaemon();
     rmSync(dir, { recursive: true, force: true });
@@ -143,6 +153,24 @@ it('discards a speculative tail on a noop, modal, window switch, unrelated edit 
       frames: [frame(1, fields(1)), next, frame(3)], verdict: { satisfied: false } });
     expect(actions).toHaveLength(1);
     expect(JSON.stringify(requests[1])).toContain('已丢弃后续步骤');
+  }
+});
+
+it('runs a local tool only after approval, then requires a new GUI assertion', async () => {
+  const tool = { kind: 'jxa_focus', pid: win.pid, owner: win.owner_name };
+  for (const [approve, lan, count] of [[false, false, 0], [true, false, 1], [true, true, 0]]) {
+    const { localCalls, feed, requests } = await simulate({ approve, lan,
+      plans: [{ actions: [{ type: 'local_tool', tool }] }],
+      frames: [frame(1), frame(2), { ...frame(3), frontmost_window: win }],
+      verdict: { satisfied: true, source: 'ax', evidence: 'Editor' },
+    });
+    expect(localCalls).toHaveLength(count);
+    if (count) {
+      expect(localCalls[0][0]).toBe('/usr/bin/osascript');
+      expect(feed.at(-1).ok).toBe(true);
+      expect(JSON.stringify(requests.at(-1))).toContain('frame3');
+    }
+    if (lan) expect(feed.some((entry) => entry.ticketId)).toBe(false);
   }
 });
 

@@ -1,0 +1,53 @@
+import { expect, it } from 'vitest';
+import { requestedTool, runApprovedTool } from './superpilot-tools.js';
+
+const win = { pid: 38, owner_name: 'Editor', masked: false };
+const focus = { kind: 'jxa_focus', pid: 38, owner: 'Editor' };
+const shortcut = { kind: 'shortcut', name: 'Arrange windows' };
+const browser = { kind: 'browser_open', url: 'https://example.org/' };
+
+it('accepts exact targets and refuses scripts, arbitrary flags and unrequested shortcuts', () => {
+  expect(requestedTool(focus, '切换到 Editor', [win])).toEqual(focus);
+  expect(requestedTool({ ...focus, script: 'anything' }, 'Editor', [win])).toBeNull();
+  expect(requestedTool(focus, 'Editor', [{ ...win, masked: true }])).toBeNull();
+  expect(requestedTool(shortcut, '运行快捷指令「Arrange windows」', [])).toEqual(shortcut);
+  expect(requestedTool(shortcut, 'Arrange windows', [])).toBeNull();
+  expect(requestedTool({ kind: 'shortcut', name: '--help' }, 'shortcut "--help"', [])).toBeNull();
+  expect(requestedTool(browser, '打开 https://example.org/', [])).toEqual(browser);
+  expect(requestedTool(browser, '打开 https://example.org/other', [])).toBeNull();
+});
+
+it('requires a consumed ticket before invoking any tool and checks a new observation after it', async () => {
+  for (const tool of [focus, { ...focus, kind: 'applescript_focus' }, shortcut, browser]) {
+    const calls = [];
+    let approved = false;
+    const params = {
+      tool, ticketId: 'one', active: () => true,
+      rpc: async (method) => {
+        if (method === 'pilot.consume_tool') return { approved };
+        if (method === 'pilot.wait_for_ui_idle') return { idle: true };
+        return { active_windows: [win], frontmost_window: win, jpeg_b64: 'fresh' };
+      },
+      execFile: async (path, args, opts) => {
+        expect(opts.shell).toBe(false);
+        calls.push([path, args.at(-1)]);
+      },
+      bsk: async (args) => {
+        if (args[0] === 'open') calls.push(['bsk', args[1]]);
+        return { tab_id: 7, url: browser.url, text: '@e2 link "Home"' };
+      },
+      verify: async (snapshot, page) => {
+        expect(snapshot?.jpeg_b64 || page?.url).toBe(tool.url || 'fresh');
+        return false;
+      },
+    };
+    expect(await runApprovedTool(params)).toBe(false);
+    expect(calls).toEqual([]);
+    approved = true;
+    expect(await runApprovedTool(params)).toBe(false);
+    expect(calls).toEqual([tool.pid ? ['/usr/bin/osascript', '38'] : tool.name
+      ? ['/usr/bin/shortcuts', tool.name] : ['bsk', browser.url]]);
+    expect(await runApprovedTool({ ...params, active: () => false })).toBe(false);
+    expect(calls).toHaveLength(1);
+  }
+});
