@@ -1,5 +1,108 @@
 # SuperPilot live macOS acceptance, 2026-12-27
 
+## Quiet-room device recheck with the current signed build
+
+**Five of five physical controls passed.** The earlier anomalies from
+clips 4 and 5 did not recur in the quiet room. The one manual stop and
+all 40 deliberately loaded synthetic stops were confirmed within 1,200 ms.
+This run used the same signed arm64 engine `c139b0e` and feature host
+`21a422003b` throughout. The signed engine SHA-256 was
+`05ed52f0dcf2c814b7a5a9e9cd4df43be8846b657d41f6d6456e281a14adb0b5`.
+The new regression in `422e1d1` changes only the test driver.
+
+The harness verified Developer ID team `UJ9QW86MZ3`, the manifest, the
+source and config hashes, and two clean starts with local speech detection,
+keyword recognition and SenseVoice ready. It used standalone Node, private
+data directories and Unix sockets, a local pending request, HUD off and
+an isolated copy of the signed inference libraries. The runtime sandbox
+blocked launching the installed desktop app, opening URLs and outbound IP
+connections. The installed app was not started. No full web suite ran.
+No microphone audio or ambient transcript was kept or sent off-device.
+
+### Click-to-start stop on this build
+
+The user clicked 准备 and spoke 停止 once with ten CPU workers active.
+Capture opened once and closed after 2,286 ms. The first voiced frame
+was 1,050 ms into capture, about 926 ms after the green cue. Measured
+from that frame, detection took 341 ms. The host aborted the pending
+request and received a matching `pilot.stop` receipt at **815 ms**.
+The single final 停止 transcript arrived at 1,204 ms. Preview, final
+transcript, cancellation and receipt shared one speech epoch. The host
+returned to idle. The estimate uses the mic-enable request plus the
+capture sample offset in 30 ms frames. It includes any device startup
+delay and does not independently measure acoustic mouth onset.
+
+### Device playback and immediate in-memory replays
+
+The built-in speaker played at private queue gain 0.20. The built-in
+mic supplied identical input to protected and unprotected instances.
+The signed player ran a muted reference. Each of the five captures
+lasted under six seconds, all queues closed, and default input, output
+and volume snapshots matched before and after each trial. Trial 3
+used no extra CPU load. The others used ten workers. Times in the
+first two timing columns are relative to the capture stream.
+
+| Trial | Original clip | Device start (ms) | Unguarded onset (ms) | Live coverage after release (ms) | Replays with starts |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | 4, three stop words | 579 | 2,490 | 750 | 0 / 13 |
+| 2 | 5, narration | 567 | 780 | 1,860 | 0 / 11 |
+| 3 | Reordered stop words | 564 | 1,680 | 870 | 0 / 12 |
+| 4 | 4, three stop words | 569 | 780 | 870 | 0 / 12 |
+| 5 | 5, narration | 600 | 840 | 1,830 | 0 / 14 |
+
+Every unprotected instance detected speech once during physical playback
+and reproduced the onset offline. The maximum difference between the
+device queue clock and energy alignment was 61 ms. All five protected
+runs had zero onsets, partials, stop matches, commits and queued utterances.
+Trials 4 and 5 continued through 5,850 and 5,880 ms, covering both prior
+late anomalies. The 62 distinct per-trial release estimates included
+nominal, energy-aligned, device-clock and actual player timing. All
+produced zero starts and commits. In separate positive controls, a
+synthetic 停止 injected at the nominal, energy and device release times
+started and committed exactly once in all 15 cases.
+
+The earlier detector also stayed idle on these quiet-room inputs.
+Consequently this run confirms the result in a quiet room but cannot
+attribute every earlier sound to echo or prove rejection of arbitrary
+third-party speech. The separate fragment test below isolates a specific
+defect without relying on a room recording.
+
+### Signed stop timing with the mic disabled
+
+Each case measured the first synthetic spoken chunk through a successful
+same-epoch stop receipt in the host. The checks required one abort,
+one stop, one matching final transcript, no remote ASR and an idle host.
+
+| Pressure | Commands | Median receipt (ms) | Slowest receipt (ms) |
+| --- | ---: | ---: | ---: |
+| 96 busy threads starting 3.2 s before each input | 6 | 693.4 | 897.8 |
+| 96 busy threads per burst | 6 | 664.2 | 832.2 |
+| 48 busy threads per burst | 6 | 570.5 | 654.8 |
+| Ten workers including attenuated speech and three noise levels | 21 | 554.9 | 687.4 |
+| Ten workers after three background sentences | 1 | 531.6 | 531.6 |
+
+Across 40 cases the median was 583.8 ms, nearest-rank p95 was 822.2 ms
+and the maximum abort time was 872.0 ms. The fifth 暂停 with sustained
+pressure was the slowest receipt at 897.8 ms. All three synthetic
+background sentences were transcribed without cancelling the request.
+
+### Reproducible fragment regression
+
+With the local assets configured as described below, run
+`python3 tools/watch_latency.py "$SP_ENGINE" --stop-words norm-stop.wav norm-pause.wav norm-en.wav`
+from SuperPilot using trimmed synthetic 16 kHz mono PCM16 files. Require
+speech detector readiness and check the reported fragment count.
+The test extracts 60 ms fragments, leaves one quiet 30 ms frame, then
+introduces a 150 ms, 200 Hz tone at 5,490 ms. It verifies that the
+detector stays idle and the speech epoch and queue do not change.
+
+Using these fixtures, standalone replay probes for the previous and
+current gates opened on the tone in 22 / 52 and 0 / 52 cases respectively.
+The signed engine passed all 52 fragment checks and three sustained noise
+checks. The six subsequent real-time daemon-only stop receipts each met
+the deadline, with a maximum of 663.1 ms in the final run. These six
+receipts are separate from the 40 host timings.
+
 ## Follow-up with room speech and a second signed build
 
 **Stop latency met the budget in the measured sessions. Strict speaker
