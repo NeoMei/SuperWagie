@@ -1,5 +1,152 @@
 # SuperPilot live macOS acceptance, 2026-12-27
 
+## On-device retest after waveform matching
+
+This run started with host `c7ab50d169` and engine `f02a6ed`. The current
+host is `c1382171c3` on `feat/builtin-superpilot`. The standalone engine
+is `2fc03ff`. Older results below refer to their respective builds.
+All tests used private data roots, local sockets and dry-run plans. No
+microphone recording or ambient transcript was retained. No cloud
+inference, default audio route change or system volume change was used.
+
+### Human stop under CPU load
+
+On the final pair, a user click started ten CPU workers on ten logical
+cores and enabled the external microphone. A local planner fixture held
+one real host request open. The engine used its native CoreAudio stream,
+local SenseVoice and screen watch. Only exact local stop matches were
+forwarded by the harness, with the audio payload removed. The real host
+checked partial speech using the daemon's live status.
+
+| Event | Time from microphone enable, ms |
+| --- | ---: |
+| Visual cue requested after calibration | 1,170 |
+| First above-threshold sound, estimated | 2,228 |
+| Speech activity observed | 2,358 |
+| Host aborted the waiting request | 2,651 |
+| Positive scoped stop reply received | 2,652 |
+| Speech segment closed, estimated | 3,111 |
+| Matching final transcript received | 3,221 |
+| Microphone confirmed off | 3,228 |
+
+One onset, one partial 停止, one matching final segment and one confirmed
+stop shared epoch 1. The planner was idle and there were no remote
+transcriptions. The measured deltas were **422 ms to abort and 423 ms
+to confirmation**. Rounded timestamps above may differ by 1 ms. The
+harness polled the meter at roughly 12 ms intervals, dating the start
+back to the preceding poll less one 30 ms input frame. Counting from the
+estimated start of the entire 1,140 ms buffered segment, including pre-roll,
+gave **680 ms**. Both estimates meet 1,200 ms in this single successful
+trial. Physical mouth onset and acoustic propagation were not measured
+independently.
+
+Two earlier attempts are excluded. In the first, the user missed the
+cue. A 154 ms response therefore counted as an unrelated trigger. The
+next attempt used a click-to-start panel. It recognized 停止 but the host
+had already cancelled the planner on an earlier sound, issuing two stops.
+The final host requires a directed partial from the same active speech
+epoch or a matching local stop before preempting a busy plan when
+recognition is available. A missing recognizer retains acoustic fallback.
+Native input release and player cutoff are immediate. The host change
+does not suppress every possible ambient sound or third-party command.
+
+### Short commands and repeated timing
+
+Engine `0e1577a` tolerates isolated spikes during the pause. This fixes
+a synthetic repeatable failure to close a segment. The cause of the
+first human attempt's incomplete segment is unknown. After the host
+change, one noisy English Stop still took 1,468 ms to confirm. It ended
+before the first streaming decode. Engine `2fc03ff` requests a first
+partial after 120 ms of quiet for such short words and retains the
+ordinary 480 ms final pause. The failing fixture then produced a partial
+at 556 ms and a positive stop reply at 601 ms.
+
+The final run used 16 kHz synthesized PCM in 30 ms frames, local
+SenseVoice, a waiting planner fixture, screen watch and ten CPU workers.
+The timer started at the first input frame containing fixture audio.
+Each run had one successful stop, one matching final command, one
+planner abort and zero remote ASR calls. Confirmation averaged 560.6 ms
+with median 546.2 ms and nearest-rank p95 of 636.9 ms.
+
+| Series | Runs | Stop confirmation, ms | Over 1,200 ms |
+| --- | ---: | ---: | ---: |
+| 停止, 暂停 and Stop, four rounds | 12 | 436.6–636.9 | 0 |
+| Same words at 0.22 gain and −55, −48 and −42 dBFS noise | 9 | 444.8–1,002.1 | 0 |
+
+The noisiest English case that previously failed confirmed at 603.2 ms
+in the full run. The slowest final transcript took 1,603 ms. Its stop
+had already been confirmed at 445 ms. The latency target covers stopping
+the task. Final text presentation has a separate latency.
+
+### Low-volume speaker controls
+
+Each run played a 3.51 s synthetic fixture at 0.20 per-stream gain on a
+private built-in speaker queue. Built-in microphone input stayed in
+memory for 5.7 s. The signed daemon received the input in real time.
+A second, unprotected daemon consumed the same samples as a positive
+control. Each test also ran an independent copy of the Rust gate with
+the original waveform and fixed playback timing.
+
+Run 1 used the earlier silent WAV marker, which supplied no usable
+reference. The signed daemon showed zero starts while the independent
+waveform path fired twice at 3,210 and 3,660 ms. **Run 1 failed.**
+Engine `cc6dc41` now retains soft initial frames but requires close
+speech in at least three of four frames before accepting an interruption.
+A weak match to the waveform alone cannot establish an interruption.
+
+Runs 2–5 supplied the full original WAV to the signed daemon. The isolated
+test set `SUPERPILOT_AFPLAY_MUTED=1` and verified `afplay -v 0` and the
+positive `playback_reference` receipt. Only the per-device queue was
+audible. Playback began at sample time 690 ms. The envelope match peaked
+at 910–930 ms. The signed player and tail remained active for at least
+4,230 ms after the marker in each run.
+
+| Run | Fixture | CPU workers | Envelope correlation | Signed starts / commits / queued | Unprotected starts / queued |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 2 | Spoken test phrase | 0 | 0.622 | 0 / 0 / 0 | 1 / 1 |
+| 3 | Spoken test phrase | 10 | 0.732 | 0 / 0 / 0 | 2 / 2 |
+| 4 | 停止, 暂停, Stop | 10 | 0.762 | 0 / 0 / 0 | 3 / 3 |
+| 5 | Spoken test phrase | 10 | 0.794 | 0 / 0 / 0 | 1 / 1 |
+
+Across four corrected signed runs there were zero triggers and the
+controls queued seven segments. The independent harness had one
+additional onset in run 5 at 5,610 ms, 60 ms after its fixed tail expired.
+It committed nothing. Its stricter full-capture check failed. The source
+of that sound is unknown. The signed daemon used the real player lifetime
+and showed zero onsets including that interval.
+
+A separate in-memory mix of run 5 with an independent synthetic 停止
+yielded one matching transcript and one scoped daemon confirmation at
+278 ms, with playback bleed removed 120 ms after interruption. This
+positive control used a direct RPC client. It did not involve a second
+physical playback or a simultaneous human utterance. All five authorized
+physical trials were consumed. The later short-word change in `2fc03ff`
+only schedules recognition after onset. The physical series tested
+`cc6dc41` and was not repeated on the later binary.
+
+### Final verification
+
+- The Rust workspace passed 64 tests including the icon fixture. The
+  isolated host passed 66 tests across nine files. The new regression
+  holds a screen read across a noise event, an unrelated filler and a
+  stale partial before confirming the matching interruption exactly once.
+- The final Rust playback gate had zero starts and commits in 384
+  synthetic echo cases. All 576 mixed cases detected and committed an
+  independent signal with no early onset. The latest start was at 360 ms.
+  A silent signed-daemon repeat confirmed the separate synthetic stop at
+  236 ms. These are software checks.
+- A concurrent stop during decode completed in 0.78 ms with zero late
+  commands. The separate watch probe returned 32 samples with p95
+  27.05 ms and maximum stop 27.05 ms.
+- The final arm64 package passed strict Developer ID verification for
+  team `UJ9QW86MZ3`. All staged file digests matched the manifest.
+  Signed executable SHA-256 was
+  `954a401b8d7326eaa76b8863a0adc016b3cd5c8f2a9c49ff1ebcd0b0bd6fc71b`.
+  The existing libLLVM stripping warning and Vite deprecations remain.
+  The host changed-file gate passed with two existing React hook warnings.
+
+---
+
 ## Follow-up on interrupt latency and speaker rejection
 
 The signed follow-up pairs host `e6151faf63` on `feat/builtin-superpilot` with
