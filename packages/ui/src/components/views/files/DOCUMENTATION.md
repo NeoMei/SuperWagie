@@ -188,7 +188,10 @@ carries, fed from `sync-context` and the revert actions:
   paths through `notifyFileTreeChanged(..., { byUser: true })`. `closeDeletedPath`
   drops unsaved text and unfinished comments under a deleted path before
   closing every matching context-panel tab so Auto-save cannot write the deleted
-  file back. On mobile, `MobileFilesSurface` follows path moves on its header
+  file back. Deletion also removes matching file tabs from the saved folder
+  layout while panels are shared, including tabs already closed in the live
+  panel. Closing a tab without deleting its file leaves that layout intact.
+  On mobile, `MobileFilesSurface` follows path moves on its header
   and returns to the browsed folder when the open file is deleted.
 
 `useFileTreeChanges` collects changes for two seconds after the first one and
