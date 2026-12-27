@@ -673,6 +673,8 @@ let connectionLost = false;
 let lastError: string | null = null;
 let autoRecognizedOnce = false;
 let lastRenderedFeedKey = '';
+let lastRenderedMonitorKey = '';
+let lastRenderedSettingsKey = '';
 let lastFeedCount = 0;
 let isImeComposing = false;
 let localVoiceStartMs: number | null = null;
@@ -786,6 +788,7 @@ const formatElapsed = (startIsoOrMs: string | number | null): string => {
 };
 
 const dotTone = (view: PilotStatusView | null): string => {
+  if (busyAction === 'restart') return 'ok';
   if (!view || connectionLost) return 'warn';
   if (view.readiness === 'ready') return 'ok';
   if (view.readiness === 'permissions_required') return 'warn';
@@ -882,6 +885,13 @@ const runAction = async (
       }
     } else {
       await loadStatus();
+    }
+    if (name === 'restart' && statusView?.running) {
+      void host.toast({ kind: 'success', message: t('toastRestarted') }).catch(() => {});
+    } else if (name === 'start' && statusView?.running) {
+      void host.toast({ kind: 'success', message: t('toastStarted') }).catch(() => {});
+    } else if (name === 'stop' && !statusView?.running) {
+      void host.toast({ kind: 'info', message: t('toastStopped') }).catch(() => {});
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -1050,30 +1060,42 @@ function render(forceScrollBottom = false): void {
   const focusText = front
     ? `${front.owner_name}${front.window_title ? ` · ${front.window_title}` : ''}`
     : t('noFrameYet');
-
-  monitorEl.innerHTML = `
-    <div class="mon-body">
-      <div class="thumb-box" data-act="recognize" title="${escapeHtml(t('btnScanShort'))}">
-        ${
-          p?.thumbnailDataUrl
-            ? `<img src="${p.thumbnailDataUrl}" alt="live screen" /><span class="thumb-badge">${p.width}×${p.height}</span>`
-            : `<span class="meta" style="font-size:10px">${SVG.refresh}</span>`
-        }
+  const monitorKey = JSON.stringify([
+    t('focusWindow'),
+    focusText,
+    p?.thumbnailDataUrl?.length ?? 0,
+    p?.thumbnailDataUrl?.slice(-32) ?? '',
+    p?.width ?? 0,
+    p?.height ?? 0,
+    p?.activeWindows ?? [],
+    p?.maskedWindows ?? view.maskedWindows,
+  ]);
+  if (monitorKey !== lastRenderedMonitorKey) {
+    lastRenderedMonitorKey = monitorKey;
+    monitorEl.innerHTML = `
+      <div class="mon-body">
+        <div class="thumb-box" data-act="recognize" title="${escapeHtml(t('btnScanShort'))}">
+          ${
+            p?.thumbnailDataUrl
+              ? `<img src="${p.thumbnailDataUrl}" alt="live screen" /><span class="thumb-badge">${p.width}×${p.height}</span>`
+              : `<span class="meta" style="font-size:10px">${SVG.refresh}</span>`
+          }
+        </div>
+        <div class="mon-info">
+          <div class="focus-line" title="${escapeHtml(focusText)}">${escapeHtml(t('focusWindow'))}：${escapeHtml(focusText)}</div>
+          ${
+            p?.activeWindows?.length
+              ? renderWindowChips(p.activeWindows)
+              : `<div class="meta" style="font-size:11px">${
+                  (p?.maskedWindows ?? view.maskedWindows) > 0
+                    ? `${escapeHtml(t('privacyMasked'))}: ${p?.maskedWindows ?? view.maskedWindows}`
+                    : escapeHtml(t('privacyClean'))
+                }</div>`
+          }
+        </div>
       </div>
-      <div class="mon-info">
-        <div class="focus-line" title="${escapeHtml(focusText)}">${escapeHtml(t('focusWindow'))}：${escapeHtml(focusText)}</div>
-        ${
-          p?.activeWindows?.length
-            ? renderWindowChips(p.activeWindows)
-            : `<div class="meta" style="font-size:11px">${
-                (p?.maskedWindows ?? view.maskedWindows) > 0
-                  ? `${escapeHtml(t('privacyMasked'))}: ${p?.maskedWindows ?? view.maskedWindows}`
-                  : escapeHtml(t('privacyClean'))
-              }</div>`
-        }
-      </div>
-    </div>
-  `;
+    `;
+  }
 
   // 4. Recognition & Voice Timeline (including real-time ~280ms streaming partial transcript bubble!)
   const partialSpeech = voiceLive ? view.voiceTelemetry.partialTranscript : null;
@@ -1248,136 +1270,173 @@ function render(forceScrollBottom = false): void {
   sendBtnEl.textContent = t('sendBtn');
   sendBtnEl.disabled = false;
 
-  // 6. Settings Drawer
-  const modesHtml = ALL_PILOT_MODES.map((m) => {
-    const active = view.mode === m ? 'active' : '';
-    return `<button type="button" class="mode-btn ${active}" data-mode="${m}" ${disabled ? 'disabled' : ''}>
-      <span>${escapeHtml(t(`mode_${m}`))}</span>
-      <span>${view.mode === m ? '●' : ''}</span>
-    </button>`;
-  }).join('');
+  // 6. Settings Drawer (key-diffed so background polls never tear down switches/buttons or trigger CSS transition flashes)
+  const settingsKey = JSON.stringify([
+    t('title'),
+    disabled,
+    busyAction,
+    view.running,
+    view.version,
+    view.fastModel,
+    view.verifyModel,
+    view.asrModel,
+    view.ttsModel,
+    view.mcpEnabled,
+    view.watchActive,
+    view.micActive,
+    view.ttsEnabled,
+    view.routingPolicy,
+    view.localEngines,
+    view.mode,
+    view.memoryTurns,
+    view.memoryTokens,
+    view.memoryBudget,
+    view.storedFrames,
+    view.maskedWindows,
+    view.probes,
+  ]);
+  if (settingsKey !== lastRenderedSettingsKey) {
+    lastRenderedSettingsKey = settingsKey;
+    const startBtnLabel =
+      busyAction === 'restart'
+        ? t('restartingDaemon')
+        : busyAction === 'start'
+          ? t('startingDaemon')
+          : view.running
+            ? t('restartDaemon')
+            : t('startDaemon');
+    const stopBtnLabel = busyAction === 'stop' ? t('stoppingDaemon') : t('stopDaemon');
 
-  const probesHtml = view.probes
-    .map(
-      (pr) => `<div class="probe">
-      <div class="row between">
-        <span class="sec-title">${escapeHtml(pr.label)}</span>
-        <span class="dot ${pr.status === 'ok' ? 'ok' : pr.status === 'err' ? 'err' : 'warn'}"></span>
-      </div>
-      <div class="meta">${escapeHtml(pr.message)}</div>
-    </div>`,
-    )
-    .join('');
+    const modesHtml = ALL_PILOT_MODES.map((m) => {
+      const active = view.mode === m ? 'active' : '';
+      return `<button type="button" class="mode-btn ${active}" data-mode="${m}" ${disabled ? 'disabled' : ''}>
+        <span>${escapeHtml(t(`mode_${m}`))}</span>
+        <span>${view.mode === m ? '●' : ''}</span>
+      </button>`;
+    }).join('');
 
-  settingsEl.innerHTML = `
-    <div class="card">
-      <div class="row between">
-        <span class="sec-title">${escapeHtml(t('title'))}${view.version ? ` · v${escapeHtml(view.version)}` : ''}</span>
-        <span class="meta">🎯 ${escapeHtml(view.fastModel)}${view.verifyModel && view.verifyModel !== view.fastModel ? ` · 🧠 ${escapeHtml(view.verifyModel)}` : ''}</span>
-      </div>
-      <div class="meta">${escapeHtml(t('subtitle'))}</div>
-      <div class="meta">${escapeHtml(t('unihubManaged'))}（GUI识图打点: ${escapeHtml(view.fastModel)} · CUA规划推理: ${escapeHtml(view.verifyModel || view.fastModel)} · ASR: ${escapeHtml(view.asrModel)} · TTS: ${escapeHtml(view.ttsModel)}）</div>
-      <div class="acts">
-        <button type="button" class="btn pri" data-act="start" ${disabled ? 'disabled' : ''}>${escapeHtml(view.running ? t('restartDaemon') : t('startDaemon'))}</button>
-        ${view.running ? `<button type="button" class="btn" data-act="stop" ${disabled ? 'disabled' : ''}>${escapeHtml(t('stopDaemon'))}</button>` : ''}
-        <button type="button" class="btn" data-act="hud" ${disabled ? 'disabled' : ''}>${escapeHtml(t('testHud'))}</button>
-        <button type="button" class="btn danger" data-act="estop">${escapeHtml(t('emergencyStop'))}</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="row between">
-        <span class="sec-title">${escapeHtml(t('mcpMount'))}</span>
-        <input type="checkbox" class="sw" data-toggle="mcp" ${view.mcpEnabled ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
-      </div>
-      <div class="row between">
-        <span class="sec-title">${escapeHtml(t('watchScreen'))}</span>
-        <input type="checkbox" class="sw" data-toggle="watch" ${view.watchActive ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
-      </div>
-      <div class="row between">
-        <span class="sec-title">${escapeHtml(t('liveMic'))}</span>
-        <input type="checkbox" class="sw" data-toggle="mic" ${view.micActive ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
-      </div>
-      <div class="row between">
-        <span class="sec-title">${escapeHtml(t('ttsToggleLabel'))}</span>
-        <input type="checkbox" class="sw" data-toggle="tts" ${view.ttsEnabled ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
-      </div>
-      <div class="meta">${escapeHtml(t('hotkeyHint'))}</div>
-    </div>
-
-    <div class="card">
-      <div class="sec-title">${escapeHtml(t('routingTitle'))}</div>
-      <div class="mode-list">
-        <button type="button" class="mode-btn ${view.routingPolicy === 'local_first' ? 'active' : ''}" data-routing="local_first" ${disabled ? 'disabled' : ''}>
-          <span>${escapeHtml(t('routing_local_first'))}</span>
-          <span>${view.routingPolicy === 'local_first' ? '●' : ''}</span>
-        </button>
-        <button type="button" class="mode-btn ${view.routingPolicy === 'cloud_only' ? 'active' : ''}" data-routing="cloud_only" ${disabled ? 'disabled' : ''}>
-          <span>${escapeHtml(t('routing_cloud_only'))}</span>
-          <span>${view.routingPolicy === 'cloud_only' ? '●' : ''}</span>
-        </button>
-      </div>
-      <div class="probe">
+    const probesHtml = view.probes
+      .map(
+        (pr) => `<div class="probe">
         <div class="row between">
-          <span class="meta">${escapeHtml(t('localVisionBadge'))}</span>
-          <span class="bubble-sub">${escapeHtml(view.localEngines.visionAneReady ? t('localReadyTag') : t('localCloudFallbackTag'))}</span>
+          <span class="sec-title">${escapeHtml(pr.label)}</span>
+          <span class="dot ${pr.status === 'ok' ? 'ok' : pr.status === 'err' ? 'err' : 'warn'}"></span>
         </div>
+        <div class="meta">${escapeHtml(pr.message)}</div>
+      </div>`,
+      )
+      .join('');
+
+    settingsEl.innerHTML = `
+      <div class="card">
         <div class="row between">
-          <span class="meta">${escapeHtml(t('localAsrBadge'))}</span>
-          <span class="bubble-sub">${escapeHtml(
-            view.localEngines.senseVoiceDownloading
-              ? `${view.localEngines.senseVoiceProgress ?? 0}%`
-              : view.localEngines.senseVoiceReady
-                ? t('localReadyTag')
-                : t('localCloudFallbackTag'),
-          )}</span>
+          <span class="sec-title">${escapeHtml(t('title'))}${view.version ? ` · v${escapeHtml(view.version)}` : ''}</span>
+          <span class="meta">🎯 ${escapeHtml(view.fastModel)}${view.verifyModel && view.verifyModel !== view.fastModel ? ` · 🧠 ${escapeHtml(view.verifyModel)}` : ''}</span>
         </div>
-        <div class="row between">
-          <span class="meta">${escapeHtml(t('localTtsBadge'))}</span>
-          <span class="bubble-sub">${escapeHtml(
-            view.localEngines.kokoroTtsDownloading
-              ? `${view.localEngines.kokoroTtsProgress ?? 0}%`
-              : view.localEngines.kokoroTtsReady
-                ? t('localReadyTag')
-                : t('localCloudFallbackTag'),
-          )}</span>
+        <div class="meta">${escapeHtml(t('subtitle'))}</div>
+        <div class="meta">${escapeHtml(t('unihubManaged'))}（GUI识图打点: ${escapeHtml(view.fastModel)} · CUA规划推理: ${escapeHtml(view.verifyModel || view.fastModel)} · ASR: ${escapeHtml(view.asrModel)} · TTS: ${escapeHtml(view.ttsModel)}）</div>
+        <div class="acts">
+          <button type="button" class="btn pri" data-act="start" ${disabled ? 'disabled' : ''}>${escapeHtml(startBtnLabel)}</button>
+          ${view.running || busyAction === 'restart' ? `<button type="button" class="btn" data-act="stop" ${disabled ? 'disabled' : ''}>${escapeHtml(stopBtnLabel)}</button>` : ''}
+          <button type="button" class="btn" data-act="hud" ${disabled ? 'disabled' : ''}>${escapeHtml(t('testHud'))}</button>
+          <button type="button" class="btn danger" data-act="estop">${escapeHtml(t('emergencyStop'))}</button>
         </div>
       </div>
-      ${
-        !view.localEngines.senseVoiceReady || !view.localEngines.kokoroTtsReady
-          ? `<div class="acts">
-              <button type="button" class="btn" data-act="prepare-local" ${
-                disabled || view.localEngines.senseVoiceDownloading || view.localEngines.kokoroTtsDownloading
-                  ? 'disabled'
-                  : ''
-              }>${escapeHtml(
-                view.localEngines.senseVoiceDownloading || view.localEngines.kokoroTtsDownloading
-                  ? t('preparingLocalBtn')
-                  : t('prepareLocalBtn'),
-              )}</button>
-            </div>`
-          : ''
-      }
-    </div>
 
-    <div class="card">
-      <div class="sec-title">${escapeHtml(t('modeTitle'))}</div>
-      <div class="mode-list">${modesHtml}</div>
-    </div>
-
-    <div class="card">
-      <div class="sec-title">${escapeHtml(t('memoryTitle'))}</div>
-      <div class="meta">
-        Turns: ${view.memoryTurns} · Tokens: ${view.memoryTokens} / ${view.memoryBudget}
-        · Ring Frames: ${view.storedFrames} · Masked Windows: ${view.maskedWindows}
+      <div class="card">
+        <div class="row between">
+          <span class="sec-title">${escapeHtml(t('mcpMount'))}</span>
+          <input type="checkbox" class="sw" data-toggle="mcp" ${view.mcpEnabled ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
+        </div>
+        <div class="row between">
+          <span class="sec-title">${escapeHtml(t('watchScreen'))}</span>
+          <input type="checkbox" class="sw" data-toggle="watch" ${view.watchActive ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
+        </div>
+        <div class="row between">
+          <span class="sec-title">${escapeHtml(t('liveMic'))}</span>
+          <input type="checkbox" class="sw" data-toggle="mic" ${view.micActive ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
+        </div>
+        <div class="row between">
+          <span class="sec-title">${escapeHtml(t('ttsToggleLabel'))}</span>
+          <input type="checkbox" class="sw" data-toggle="tts" ${view.ttsEnabled ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
+        </div>
+        <div class="meta">${escapeHtml(t('hotkeyHint'))}</div>
       </div>
-    </div>
 
-    <div class="card">
-      <div class="sec-title">${escapeHtml(t('driversTitle'))}</div>
-      ${probesHtml}
-    </div>
-  `;
+      <div class="card">
+        <div class="sec-title">${escapeHtml(t('routingTitle'))}</div>
+        <div class="mode-list">
+          <button type="button" class="mode-btn ${view.routingPolicy === 'local_first' ? 'active' : ''}" data-routing="local_first" ${disabled ? 'disabled' : ''}>
+            <span>${escapeHtml(t('routing_local_first'))}</span>
+            <span>${view.routingPolicy === 'local_first' ? '●' : ''}</span>
+          </button>
+          <button type="button" class="mode-btn ${view.routingPolicy === 'cloud_only' ? 'active' : ''}" data-routing="cloud_only" ${disabled ? 'disabled' : ''}>
+            <span>${escapeHtml(t('routing_cloud_only'))}</span>
+            <span>${view.routingPolicy === 'cloud_only' ? '●' : ''}</span>
+          </button>
+        </div>
+        <div class="probe">
+          <div class="row between">
+            <span class="meta">${escapeHtml(t('localVisionBadge'))}</span>
+            <span class="bubble-sub">${escapeHtml(view.localEngines.visionAneReady ? t('localReadyTag') : t('localCloudFallbackTag'))}</span>
+          </div>
+          <div class="row between">
+            <span class="meta">${escapeHtml(t('localAsrBadge'))}</span>
+            <span class="bubble-sub">${escapeHtml(
+              view.localEngines.senseVoiceDownloading
+                ? `${view.localEngines.senseVoiceProgress ?? 0}%`
+                : view.localEngines.senseVoiceReady
+                  ? t('localReadyTag')
+                  : t('localCloudFallbackTag'),
+            )}</span>
+          </div>
+          <div class="row between">
+            <span class="meta">${escapeHtml(t('localTtsBadge'))}</span>
+            <span class="bubble-sub">${escapeHtml(
+              view.localEngines.kokoroTtsDownloading
+                ? `${view.localEngines.kokoroTtsProgress ?? 0}%`
+                : view.localEngines.kokoroTtsReady
+                  ? t('localReadyTag')
+                  : t('localCloudFallbackTag'),
+            )}</span>
+          </div>
+        </div>
+        ${
+          !view.localEngines.senseVoiceReady || !view.localEngines.kokoroTtsReady
+            ? `<div class="acts">
+                <button type="button" class="btn" data-act="prepare-local" ${
+                  disabled || view.localEngines.senseVoiceDownloading || view.localEngines.kokoroTtsDownloading
+                    ? 'disabled'
+                    : ''
+                }>${escapeHtml(
+                  view.localEngines.senseVoiceDownloading || view.localEngines.kokoroTtsDownloading
+                    ? t('preparingLocalBtn')
+                    : t('prepareLocalBtn'),
+                )}</button>
+              </div>`
+            : ''
+        }
+      </div>
+
+      <div class="card">
+        <div class="sec-title">${escapeHtml(t('modeTitle'))}</div>
+        <div class="mode-list">${modesHtml}</div>
+      </div>
+
+      <div class="card">
+        <div class="sec-title">${escapeHtml(t('memoryTitle'))}</div>
+        <div class="meta">
+          Turns: ${view.memoryTurns} · Tokens: ${view.memoryTokens} / ${view.memoryBudget}
+          · Ring Frames: ${view.storedFrames} · Masked Windows: ${view.maskedWindows}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="sec-title">${escapeHtml(t('driversTitle'))}</div>
+        ${probesHtml}
+      </div>
+    `;
+  }
 }
 
 const submitFallbackNote = async (): Promise<void> => {
@@ -1530,7 +1589,11 @@ root.addEventListener('click', (event) => {
   } else if (act === 'refresh') {
     void loadStatus();
   } else if (act === 'start') {
-    void runAction('start', statusView?.running ? '/api/superpilot/daemon/restart' : '/api/superpilot/daemon/start');
+    const isRestart = Boolean(statusView?.running);
+    void runAction(
+      isRestart ? 'restart' : 'start',
+      isRestart ? '/api/superpilot/daemon/restart' : '/api/superpilot/daemon/start',
+    );
   } else if (act === 'stop') {
     void runAction('stop', '/api/superpilot/daemon/stop');
   } else if (act === 'estop') {

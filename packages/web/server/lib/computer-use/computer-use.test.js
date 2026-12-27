@@ -1572,4 +1572,104 @@ describe('computer-use config ownership', () => {
       await runtime.stop();
     }
   });
+
+  it('restarts SuperPilot daemon atomically across rapid sequential and concurrent restarts without socket unlinking, transient stopped flashes, or losing mode/TTS prefs', async () => {
+    const bundledSuperPilotDir = fileURLToPath(
+      new URL('../../../../electron/resources/superpilot', import.meta.url),
+    );
+    const bundledBin = path.join(bundledSuperPilotDir, process.platform === 'win32' ? 'superpilot.exe' : 'superpilot');
+    if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(bundledBin)) {
+      return;
+    }
+
+    const root = makeTempRoot();
+    const dataDir = path.join(root, 'data');
+    const mcp = makeMcpStore();
+
+    const runtime = createComputerUseRuntime({
+      openchamberDataDir: dataDir,
+      opencodeConfigDir: path.join(root, 'opencode-config'),
+      platform: 'darwin',
+      arch: 'arm64',
+      env: {
+        ...process.env,
+        HOME: root,
+        OPENCHAMBER_RUNTIME: 'desktop',
+        OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: bundledSuperPilotDir,
+        SUPERPILOT_HUD_DISABLED: '1',
+        SUPERPILOT_TTS_DISABLED: '1',
+      },
+      ...mcp,
+      superPilotOverrides: {
+        resolveUniHubBinding: async () => ({
+          baseUrl: 'https://llmrouter.quukk.com/v1',
+          apiKey: 'uh-test-restart-race',
+          fastModel: 'gui-plus',
+          verifyModel: 'qwen3.8-max',
+          asrModel: 'qwen3-asr-flash',
+          ttsModel: 'qwen3-tts-flash',
+        }),
+      },
+    });
+
+    try {
+      await runtime.initializeAtStartup();
+      await runtime.superpilot.setMode('dry_run');
+      await runtime.superpilot.setTts({ enable: false });
+
+      const initial = await runtime.superpilot.getStatus();
+      expect(initial.running).toBe(true);
+      expect(initial.pid).toBeGreaterThan(0);
+      expect(initial.mode).toBe('dry_run');
+      expect(initial.ttsEnabled).toBe(false);
+
+      let prevPid = initial.pid;
+
+      // 1. Rapid sequential back-to-back restarts (`POST /api/superpilot/daemon/restart` x3)
+      for (let i = 0; i < 3; i += 1) {
+        const restartPromise = runtime.handleGuestRequest({
+          guest: { id: SUPERPILOT_GUEST_ID },
+          method: 'POST',
+          path: '/api/superpilot/daemon/restart',
+        });
+        // Concurrent status poll arriving mid-restart must NEVER see `running: false`!
+        const concurrentPollPromise = (async () => {
+          await new Promise((r) => setTimeout(r, 15));
+          return runtime.handleGuestRequest({
+            guest: { id: SUPERPILOT_GUEST_ID },
+            method: 'GET',
+            path: '/api/superpilot/status',
+          });
+        })();
+
+        const [restartRes, pollRes] = await Promise.all([restartPromise, concurrentPollPromise]);
+        expect(restartRes.status).toBe(200);
+        expect(pollRes.status).toBe(200);
+
+        const restartBody = JSON.parse(restartRes.body);
+        const pollBody = JSON.parse(pollRes.body);
+        expect(restartBody.running).toBe(true);
+        expect(pollBody.running).toBe(true);
+        expect(restartBody.pid).toBeGreaterThan(0);
+        expect(restartBody.pid).not.toBe(prevPid);
+        expect(restartBody.mode).toBe('dry_run');
+        expect(restartBody.ttsEnabled).toBe(false);
+        expect(restartBody.unihubConfigured).toBe(true);
+        prevPid = restartBody.pid;
+      }
+
+      // 2. Concurrent double-click restart storm (2 restarts fired simultaneously)
+      const [r1, r2] = await Promise.all([
+        runtime.superpilot.restartDaemon(),
+        runtime.superpilot.restartDaemon(),
+      ]);
+      expect(r1.running).toBe(true);
+      expect(r2.running).toBe(true);
+      expect(r2.pid).toBeGreaterThan(0);
+      expect(r2.mode).toBe('dry_run');
+      expect(r2.ttsEnabled).toBe(false);
+    } finally {
+      await runtime.stop();
+    }
+  });
 });

@@ -955,7 +955,13 @@ export const createSuperPilotRuntime = ({
   let lastError = null;
   let reqCounter = 1;
   let feedCounter = 1;
-  let startPromise = null;
+  let lifecycleQueue = Promise.resolve();
+  let activeRestartPromise = null;
+  const enqueueLifecycle = (fn) => {
+    const p = lifecycleQueue.then(fn, fn);
+    lifecycleQueue = p.catch(() => {});
+    return p;
+  };
   let latestPlatformIdentity = null;
   let lastResolvedUniHubMeta = null;
   let lastUniHubBillingError = null;
@@ -1271,66 +1277,91 @@ export const createSuperPilotRuntime = ({
     }
   };
 
-  const startDaemon = async () => {
+  const waitForChildExit = (child, timeoutMs = 1_500) => new Promise((resolve) => {
+    if (!child || child.exitCode !== null || child.signalCode !== null) {
+      resolve(true);
+      return;
+    }
+    let settled = false;
+    const finish = (exited) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.removeListener('exit', onExit);
+      child.removeListener('error', onExit);
+      resolve(exited);
+    };
+    const onExit = () => finish(true);
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    child.once('exit', onExit);
+    child.once('error', onExit);
+  });
+
+  const startDaemonInternal = async ({ isRestart = false, preserveState = null } = {}) => {
     if (isEnterpriseMode({ env })) {
       const error = new Error('ENTERPRISE_MODE_SUPERPILOT_DISABLED');
       error.statusCode = 403;
       throw error;
     }
-    if (startPromise) return startPromise;
 
-    startPromise = (async () => {
-      const bin = discoverBinary();
-      if (!bin.found || !bin.binaryPath) {
-        throw new Error('SuperPilot binary not installed');
-      }
-      const { socketPath, directory } = resolveEndpoint();
-      if (await canConnectEndpoint(socketPath)) {
+    const bin = discoverBinary();
+    if (!bin.found || !bin.binaryPath) {
+      throw new Error('SuperPilot binary not installed');
+    }
+    const { socketPath, directory } = resolveEndpoint();
+    if (!isRestart && (await canConnectEndpoint(socketPath, 150))) {
+      const existing = await rpcCall('pilot.status', {}, 600).catch(() => null);
+      if (existing?.ok) {
+        if (existing.pid && !daemonPid) {
+          daemonPid = existing.pid;
+        }
         await pushActiveUniHubBinding();
-        return getStatus();
+        ensureMascotBackgroundLoop();
+        return collectStatus();
       }
+    }
 
-      const framesDir = path.join(openchamberDataDir, 'computer-use', 'superpilot-frames');
-      fs.mkdirSync(framesDir, { recursive: true, mode: 0o700 });
+    const framesDir = path.join(openchamberDataDir, 'computer-use', 'superpilot-frames');
+    fs.mkdirSync(framesDir, { recursive: true, mode: 0o700 });
 
-      const args = [
-        'serve',
-        ...(isEmbeddedMode() ? ['--embedded'] : []),
-        '--host-bundle-id',
-        SUPERWAGIE_MACOS_BUNDLE_ID,
-        '--socket',
-        socketPath,
-        '--frames-dir',
-        framesDir,
-      ];
-      if (bin.configPath) {
-        args.push('--config', bin.configPath);
+    const args = [
+      'serve',
+      ...(isEmbeddedMode() ? ['--embedded'] : []),
+      '--host-bundle-id',
+      SUPERWAGIE_MACOS_BUNDLE_ID,
+      '--socket',
+      socketPath,
+      '--frames-dir',
+      framesDir,
+    ];
+    if (bin.configPath) {
+      args.push('--config', bin.configPath);
+    }
+
+    const child = spawnImpl(bin.binaryPath, args, {
+      env: buildRuntimeEnv(socketPath),
+      stdio: ['ignore', 'ignore', 'pipe'],
+      windowsHide: true,
+    });
+
+    daemonChild = child;
+    daemonPid = child.pid || null;
+    daemonStartedAt = new Date().toISOString();
+    daemonOwned = true;
+    lastSeenInterruptEpoch = 0;
+
+    child.stderr?.on?.('data', (chunk) => {
+      const text = String(chunk || '').trim();
+      if (text) {
+        lastError = text.slice(-500);
       }
+    });
 
-      const child = spawnImpl(bin.binaryPath, args, {
-        env: buildRuntimeEnv(socketPath),
-        stdio: ['ignore', 'ignore', 'pipe'],
-        windowsHide: true,
-      });
-
-      daemonChild = child;
-      daemonPid = child.pid || null;
-      daemonStartedAt = new Date().toISOString();
-      daemonOwned = true;
-
-      child.stderr?.on?.('data', (chunk) => {
-        const text = String(chunk || '').trim();
-        if (text) {
-          lastError = text.slice(-500);
-        }
-      });
-
-      child.on('exit', () => {
-        if (daemonChild === child) {
-          daemonChild = null;
-          daemonPid = null;
-          daemonOwned = false;
-        }
+    child.on('exit', () => {
+      if (daemonChild === child) {
+        daemonChild = null;
+        daemonPid = null;
+        daemonOwned = false;
         if (mascotLoopTimer) {
           clearInterval(mascotLoopTimer);
           mascotLoopTimer = null;
@@ -1339,50 +1370,70 @@ export const createSuperPilotRuntime = ({
           clearInterval(voiceDrainTimer);
           voiceDrainTimer = null;
         }
-      });
+      }
+    });
 
-      const deadline = Date.now() + 6_000;
-      let ready = false;
-      while (Date.now() < deadline) {
-        if (await canConnectEndpoint(socketPath, 150)) {
-          ready = true;
+    const deadline = Date.now() + 8_000;
+    let readyStatus = null;
+    while (Date.now() < deadline) {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        break;
+      }
+      if (await canConnectEndpoint(socketPath, 150)) {
+        const st = await rpcCall('pilot.status', {}, 500).catch(() => null);
+        if (st?.ok && (!child.pid || !st.pid || st.pid === child.pid)) {
+          readyStatus = st;
           break;
         }
-        await sleep(60);
       }
-      if (!ready) {
-        throw new Error(`SuperPilot daemon did not answer on ${directory}`);
+      await sleep(45);
+    }
+    if (!readyStatus) {
+      try {
+        child.kill('SIGKILL');
+      } catch {}
+      if (daemonChild === child) {
+        daemonChild = null;
+        daemonPid = null;
+        daemonOwned = false;
       }
+      throw new Error(`SuperPilot daemon did not answer on ${directory}`);
+    }
 
-      cachedDoctorReport = null;
-      cachedDoctorAt = 0;
-      await pushActiveUniHubBinding();
-      if (
-        !isSenseVoiceInstalledSync()
-        && fs.existsSync(path.join(speechModelsDir, '.downloads', `${SENSEVOICE_DIR_NAME}.tar.bz2`))
-      ) {
-        void ensureSenseVoiceInstalled().catch(() => null);
-      }
-      ensureMascotBackgroundLoop();
-      if (!env.VITEST && env.NODE_ENV !== 'test' && env.SUPERPILOT_HUD_DISABLED !== '1') {
+    cachedDoctorReport = null;
+    cachedDoctorAt = 0;
+    await pushActiveUniHubBinding();
+    if (preserveState?.mode && preserveState.mode !== readyStatus.mode) {
+      await rpcCall('pilot.set_mode', { mode: preserveState.mode }, 1_500).catch(() => null);
+    }
+    if (typeof ttsEnabledPref === 'boolean') {
+      await rpcCall('pilot.tts_control', { enable: ttsEnabledPref }, 1_500).catch(() => null);
+    }
+    if (preserveState?.watchActive) {
+      await rpcCall('pilot.watch_control', { enable: true }, 1_500).catch(() => null);
+    }
+    if (
+      !isSenseVoiceInstalledSync()
+      && fs.existsSync(path.join(speechModelsDir, '.downloads', `${SENSEVOICE_DIR_NAME}.tar.bz2`))
+    ) {
+      void ensureSenseVoiceInstalled().catch(() => null);
+    }
+    ensureMascotBackgroundLoop();
+    if (!env.VITEST && env.NODE_ENV !== 'test' && env.SUPERPILOT_HUD_DISABLED !== '1') {
+      const shouldShowMascot = isRestart ? Boolean(preserveState?.mascotVisible) : true;
+      if (shouldShowMascot) {
         await syncMascotHudState({
           visibleOverride: true,
-          bubble: '咴~ 小傻犇领航员已就位！点我可展开快捷操作',
+          ...(isRestart ? {} : { bubble: '咴~ 小傻犇领航员已就位！点我可展开快捷操作' }),
         }).catch(() => null);
       }
-      lastError = null;
-      onConfigChanged();
-      return getStatus();
-    })();
-
-    try {
-      return await startPromise;
-    } finally {
-      startPromise = null;
     }
+    lastError = null;
+    onConfigChanged();
+    return collectStatus();
   };
 
-  const stopDaemon = async ({ onlyIfOwned = false } = {}) => {
+  const stopDaemonInternal = async ({ onlyIfOwned = false, silentConfigChange = false } = {}) => {
     if (onlyIfOwned && !daemonOwned) return;
     abortAllInFlightActivity();
     voiceSessionEpoch += 1;
@@ -1397,30 +1448,97 @@ export const createSuperPilotRuntime = ({
       clearInterval(voiceDrainTimer);
       voiceDrainTimer = null;
     }
+    const childToStop = daemonChild;
+    daemonChild = null;
+    daemonPid = null;
+    daemonOwned = false;
+
     const { socketPath } = resolveEndpoint();
-    if (await canConnectEndpoint(socketPath, 150)) {
-      await rpcCall('pilot.shutdown', {}, 2_000).catch(() => null);
+    if (await canConnectEndpoint(socketPath, 120)) {
+      await rpcCall('pilot.shutdown', {}, 900).catch(() => null);
     }
-    if (daemonChild) {
+    if (childToStop) {
+      let exited = await waitForChildExit(childToStop, 350);
+      if (!exited) {
+        try {
+          childToStop.kill('SIGTERM');
+        } catch {}
+        exited = await waitForChildExit(childToStop, 1_200);
+      }
+      if (!exited) {
+        try {
+          childToStop.kill('SIGKILL');
+        } catch {}
+        await waitForChildExit(childToStop, 400);
+      }
+    }
+
+    const closeDeadline = Date.now() + 700;
+    while (Date.now() < closeDeadline) {
+      if (!(await canConnectEndpoint(socketPath, 80))) {
+        break;
+      }
+      await sleep(35);
+    }
+    if (!(await canConnectEndpoint(socketPath, 80)) && fs.existsSync(socketPath)) {
       try {
-        daemonChild.kill('SIGTERM');
+        fs.rmSync(socketPath, { force: true });
       } catch {}
-      daemonChild = null;
-      daemonPid = null;
-      daemonOwned = false;
     }
+
     if (localTtsWorker) {
       try {
         localTtsWorker.shutdown();
       } catch {}
       localTtsWorker = null;
     }
-    onConfigChanged();
+    if (!silentConfigChange) {
+      onConfigChanged();
+    }
   };
 
+  const startDaemon = async () => {
+    if (isEnterpriseMode({ env })) {
+      const error = new Error('ENTERPRISE_MODE_SUPERPILOT_DISABLED');
+      error.statusCode = 403;
+      throw error;
+    }
+    return enqueueLifecycle(() => startDaemonInternal({ isRestart: false }));
+  };
+
+  const stopDaemon = async ({ onlyIfOwned = false } = {}) =>
+    enqueueLifecycle(() => stopDaemonInternal({ onlyIfOwned, silentConfigChange: false }));
+
   const restartDaemon = async () => {
-    await stopDaemon({ onlyIfOwned: false });
-    return startDaemon();
+    if (isEnterpriseMode({ env })) {
+      const error = new Error('ENTERPRISE_MODE_SUPERPILOT_DISABLED');
+      error.statusCode = 403;
+      throw error;
+    }
+    const p = enqueueLifecycle(async () => {
+      const { socketPath } = resolveEndpoint();
+      let prevLive = null;
+      if (await canConnectEndpoint(socketPath, 120)) {
+        prevLive = await rpcCall('pilot.status', {}, 500).catch(() => null);
+      }
+      const preserveState = {
+        mode: prevLive?.mode || null,
+        mascotVisible: Boolean(prevLive?.live_streams?.mascot_visible),
+        watchActive: Boolean(prevLive?.live_streams?.screen_watch_active),
+      };
+      cachedAuthorizedPlanner = null;
+      cachedDoctorReport = null;
+      cachedDoctorAt = 0;
+      await stopDaemonInternal({ onlyIfOwned: false, silentConfigChange: true });
+      return startDaemonInternal({ isRestart: true, preserveState });
+    });
+    activeRestartPromise = p;
+    p.finally(() => {
+      if (activeRestartPromise === p) {
+        activeRestartPromise = null;
+      }
+    }).catch(() => {});
+    return p;
   };
 
   const runDoctor = async () => {
@@ -4557,7 +4675,7 @@ export const createSuperPilotRuntime = ({
     void rpcCall('pilot.clear_memory').catch(() => null);
   };
 
-  const getStatus = async () => {
+  const collectStatus = async () => {
     if (isEnterpriseMode({ env })) {
       return {
         readiness: 'enterprise_blocked',
@@ -4610,7 +4728,7 @@ export const createSuperPilotRuntime = ({
       binarySource: bin.source,
       binaryPath: bin.binaryPath,
       version: liveStatus?.version || doctorReport?.build?.version || bin.manifestVersion || null,
-      pid: daemonPid,
+      pid: liveStatus?.pid || daemonPid,
       startedAt: daemonStartedAt,
       socketPath,
       mode: liveStatus?.mode || doctorReport?.default_mode || 'smart_hybrid',
@@ -4655,6 +4773,13 @@ export const createSuperPilotRuntime = ({
       feed: feedItems,
       lastError,
     };
+  };
+
+  const getStatus = async () => {
+    if (activeRestartPromise) {
+      await activeRestartPromise.catch(() => null);
+    }
+    return collectStatus();
   };
 
   const syncMcp = async ({ disabled = false, refresh = true, respectExistingDisabled = false } = {}) => {
