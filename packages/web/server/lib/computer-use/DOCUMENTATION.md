@@ -66,3 +66,11 @@ Chromium title to one agent tab or uses the tab returned by the current goal's
 open action. Each DOM action binds the current snapshot ref and tab to a bsk
 expectation. A guard rejection needs a new observation. An unknown write result
 ends the run to prevent replay. Guide and dry run skip live browser probes.
+
+The signed daemon reads structured window elements over the managed Cua socket.
+A unique AX frame and role bind each SoM target to a session token. The planner
+sees the SoM number only. Native text entry and an optional Return share one
+observed batch. Only a stale first step can be retried once, after a fresh read
+of the same window identifies a unique matching control. A partial or uncertain
+result stops the run. A missing token permits the existing visual path for
+ordinary clicks and typing. Setting a value or choosing an option requires AX.
