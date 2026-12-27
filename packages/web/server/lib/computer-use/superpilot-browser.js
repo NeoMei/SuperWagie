@@ -7,26 +7,38 @@ const keys = ['Enter', 'Tab', 'Escape', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowL
 export const readBrowserPage = async (window, agentTab, run) => {
   if (window?.masked || (!agentTab && !chromium.test(window?.owner_name || ''))) return null;
   try {
-    let tab = agentTab;
-    if (!tab) {
-      const title = String(window.window_title || '').replace(/ (?:-|—) (?:Google Chrome|Microsoft Edge|Arc|Brave|Chromium).*$/i, '').trim();
-      if (!title) return null;
+    // bsk 0.6 snapshots identify the tab but omit the URL. A navigation
+    // may reuse both a tab id and every ref, even with an identical title.
+    const title = String(window?.window_title || '').replace(/ (?:-|—) (?:Google Chrome|Microsoft Edge|Arc|Brave|Chromium).*$/i, '').trim();
+    if (agentTab == null && !title) return null;
+    const locate = async () => {
       const { tabs } = await run(['tab', 'list', '--scope', 'agent', '--json']);
-      const matching = tabs.filter((t) => t.scope === 'agent' && t.active && t.title === title);
-      if (matching.length !== 1) return null;
-      tab = matching[0].tab_id;
-    }
-    if (!Number.isSafeInteger(tab) || tab <= 0) return null;
+      const matching = tabs.filter((t) => t.scope === 'agent' && (agentTab == null
+        ? t.active && t.title === title : t.tab_id === agentTab));
+      return matching.length === 1 ? matching[0] : null;
+    };
+    const before = await locate();
+    const tab = before?.tab_id;
+    if (!Number.isSafeInteger(tab) || tab <= 0 || !before.url) return null;
+    const address = new URL(before.url);
+    if (!['https:', 'http:'].includes(address.protocol) || address.username || address.password) return null;
     const snap = await run(['snapshot', '--scope', 'superpilot', '--tab-id', String(tab), '--max-tokens', '3500', '--json']);
     if (snap.tab_id !== tab || snap.dialogs?.length || !snap.text || (snap.scope && !['superpilot', 'agent'].includes(snap.scope))) return null;
+    const after = await locate();
+    if (after?.tab_id !== tab || after.url !== before.url || (snap.url != null && snap.url !== before.url)) return null;
     const refs = new Map();
+    const seen = new Set();
     for (const line of snap.text.split('\n')) {
       const row = line.trim().match(/^(@e\d{1,10})\s+([\w-]+)(?:\s+"([^"]*)")?/);
-      if (!row || /\[(?:disabled|hidden)\]|password|密码|•••/i.test(line)) continue;
-      if (refs.has(row[1])) return null;
+      if (!row) continue;
+      if (seen.has(row[1])) return null;
+      seen.add(row[1]);
+      if (/\[(?:disabled|hidden)\]|password|密码|•••/i.test(line)) continue;
       if (refs.size < 100) refs.set(row[1], { role: row[2], label: row[3], text: line.trim() });
     }
-    return refs.size ? { tab, url: snap.url, refs, table: Array.from(refs.values(), (r) => r.text.slice(0, 180)).join('\n') } : null;
+    const rows = Array.from(refs.values(), (r) => r.text.slice(0, 180));
+    const table = [address.origin + address.pathname, ...rows].join('\n');
+    return refs.size ? { tab, url: before.url, refs, table } : null;
   } catch {
     return null;
   }

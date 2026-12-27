@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readBrowserPage, browserCommand, checkedBrowserCommand, requiresBrowserRef } from './superpilot-browser.js';
 
 const window = { owner_name: 'Google Chrome', window_title: 'Fixture - Google Chrome' };
-const agent = { tab_id: 21, scope: 'agent', title: 'Fixture', active: true };
+const agent = { tab_id: 21, scope: 'agent', url: 'https://example.test/search?q=private', title: 'Fixture', active: true };
 const snapshot = { tab_id: 21, text: '@vom 1\nL1 page\n @e1 searchbox "Search"\n @e2 link "First"\n @e3 link "Second"\n @e4 combobox "City"\n @e5 textbox "Password"' };
 const read = async (args) => args[0] === 'tab' ? { tabs: [agent] } : snapshot;
 
@@ -29,7 +29,7 @@ describe('scoped BrowserSkill page', () => {
   it('rejects reused input refs and a changed page between planning and execution', async () => {
     const page = await readBrowserPage(window, 21, read);
     const fill = { type: 'web_fill', ref: '@e1', text: 'query' };
-    const fresh = (snap) => () => readBrowserPage(window, 21, async () => snap);
+    const fresh = (snap) => () => readBrowserPage(window, 21, async (args) => args[0] === 'tab' ? { tabs: [agent] } : snap);
     expect(await checkedBrowserCommand(fill, page, fresh(snapshot))).toBe(browserCommand(fill, page));
     for (const change of [
       { tab_id: 22 }, { url: 'https://example.test/new' }, { scope: 'user' }, { dialogs: [{}] },
@@ -40,6 +40,22 @@ describe('scoped BrowserSkill page', () => {
     }
     expect(browserCommand({ type: 'web_select', ref: '@e3', value: 'x' }, page)).toBeNull();
     expect(await readBrowserPage({ ...window, masked: true }, 21, read)).toBeNull();
+  });
+
+  it('binds URL-less 0.6 snapshots to a stable agent tab without exposing query parameters', async () => {
+    const page = await readBrowserPage(null, 21, read);
+    expect(page.url).toBe(agent.url);
+    expect(page.table).toContain('https://example.test/search');
+    expect(page.table).not.toContain('private');
+    for (const change of [{ scope: 'user' }, { url: 'https://example.test/other' },
+      { url: 'https://example.test/search?q=new' }, { url: '' }, { tab_id: 22 }]) {
+      let reads = 0;
+      const readChanged = (args) => args[0] === 'tab'
+        ? { tabs: [++reads === 1 ? agent : { ...agent, ...change }] } : snapshot;
+      expect(await readBrowserPage(null, 21, readChanged)).toBeNull();
+      expect(await checkedBrowserCommand({ type: 'web_click', ref: '@e2' }, page,
+        () => readBrowserPage(null, 21, readChanged))).toBeNull();
+    }
   });
 
   it('keeps desktop mutations away from a background DOM task', () => {

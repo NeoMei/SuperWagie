@@ -70,7 +70,11 @@ ends the run to prevent replay. Guide and dry run skip live browser probes.
 ### Why recheck browser refs
 
 An agent tab can navigate or reuse a field number during planning. Before a
-write, the host compares the tab, available URL and full row to a fresh read.
+write, the host compares the tab, URL and full row to a fresh read.
+BrowserSkill 0.6 omits the URL from snapshots. The host brackets each
+snapshot with agent tab listings and rejects a change of owner or URL.
+The planner sees only the origin and path. The local comparison includes
+the query and fragment.
 While planning against a DOM table it blocks desktop gestures and keystrokes
 because the visible desktop may belong to a different window.
 
