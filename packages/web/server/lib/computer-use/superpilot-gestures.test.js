@@ -77,3 +77,11 @@ it('checks the requested window and focused field after settling without taking 
   }
   expect(await confirmInputTarget(async () => { throw new Error('timeout'); }, win, false)).toBe(false);
 });
+
+it('refuses a blocked or ambiguous drag destination instead of using suggested pixels', () => {
+  const action = { type: 'drag', point: [550, 300], to_target_id: 9, to_point: [50, 50] };
+  const target = ctx.targets[0];
+  for (const targets of [[target, target], [{ ...target, enabled: false }], [{ ...target, masked: true }]]) {
+    expect(desktopCommand(action, { ...ctx, targets })).toBeNull();
+  }
+});

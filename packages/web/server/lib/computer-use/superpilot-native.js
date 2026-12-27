@@ -13,13 +13,14 @@ export const resolveTargetRef = (act, targets) => {
   if (!parsed.success) return null;
   const matches = targets.filter((t) => t.id === Number(parsed.data));
   const [target] = matches;
-  if (matches.length !== 1 || !Number.isFinite(target.cx) || !Number.isFinite(target.cy)) return null;
+  if (matches.length !== 1 || target.enabled === false || target.masked
+      || !Number.isFinite(target.cx) || !Number.isFinite(target.cy)) return null;
   return { visual: false, target };
 };
 
 export const nativeCommand = (act, target, win, goal) => {
   if (!clicks.has(act.type) && !writes.has(act.type)) return null;
-  if (!target?.element_token) return null;
+  if (!target?.element_token || target.enabled === false || target.masked) return null;
   if (!win?.pid || !win.window_id || win.masked) return null;
   const identity = { element_token: target.element_token, role: target.driver_role, label: target.driver_label };
   const steps = [];

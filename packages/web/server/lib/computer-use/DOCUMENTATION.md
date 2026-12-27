@@ -84,7 +84,10 @@ sees the SoM number only. Native text entry and an optional Return share one
 observed batch. Only a stale first step can be retried once, after a fresh read
 of the same window identifies a unique matching control. A partial or uncertain
 result stops the run. A missing token permits the existing visual path for
-ordinary clicks and typing. Setting a value or choosing an option requires AX.
+ordinary clicks and typing. A disabled, secure or ambiguous driver match
+blocks numbered input, including both ends of a drag. When an old handle
+expires, a replacement write requires a fresh, explicitly empty field.
+Setting a value or choosing an option requires AX.
 
 ### Why reject stale numbers
 

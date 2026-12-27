@@ -103,3 +103,12 @@ it('does not transfer a verdict to a different window, an extra turn or a hidden
     expect(calls).toEqual(condition === 'data' ? [] : ['pilot.system2_verdict']);
   }
 });
+
+it('blocks a disabled or masked reference even when the action supplies fallback pixels', () => {
+  for (const block of [{ enabled: false }, { masked: true }]) {
+    const field = { ...target, ...block, id: 4, cx: 15, cy: 30 };
+    const action = { type: 'click', target_id: 4, point: [500, 500] };
+    expect(resolveTargetRef(action, [field])).toBeNull();
+    expect(nativeCommand(action, field, window, 'click')).toBeNull();
+  }
+});

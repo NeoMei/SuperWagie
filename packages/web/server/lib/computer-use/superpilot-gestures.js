@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { resolveTargetRef } from './superpilot-native.js';
 
 const coordinate = z.tuple([z.number().finite().nonnegative(), z.number().finite().nonnegative()]);
 const modifiers = z.array(z.enum(['cmd', 'shift'])).min(1).max(2);
@@ -29,7 +30,7 @@ export const desktopCommand = (act, { win, wins, targets, bounds, imageSize, goa
     let x;
     let y;
     if (id) {
-      const target = targets.find((t) => t.id === id);
+      const target = resolveTargetRef({ target_id: id }, targets)?.target;
       if (!target) return null;
       ({ cx: x, cy: y } = target);
     } else {
