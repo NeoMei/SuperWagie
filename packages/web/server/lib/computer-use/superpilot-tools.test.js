@@ -73,3 +73,46 @@ it('verifies an approved browser open on the actual 0.6 tab URL and stops on red
     expect(checked).toBe(url === browser.url ? 1 : 0);
   }
 });
+
+it('waits for a delayed focus transfer before idle checks and never replays the script', async () => {
+  for (const kind of ['jxa_focus', 'applescript_focus']) {
+    let executions = 0;
+    let postReads = 0;
+    const result = await runApprovedTool({
+      tool: { ...focus, kind }, ticketId: 'one', active: () => true,
+      execFile: async () => { executions += 1; },
+      rpc: async (method, params) => {
+        if (method === 'pilot.consume_tool') return { approved: true };
+        if (method === 'pilot.wait_for_ui_idle') return { idle: postReads >= 2 };
+        if (!executions) return { active_windows: [win] };
+        postReads += 1;
+        return {
+          frontmost_window: postReads === 1 ? { ...win, pid: 120 } : win,
+          jpeg_b64: params.include_jpeg_b64 ? 'confirmed' : null,
+        };
+      },
+      verify: async (snapshot) => snapshot.jpeg_b64 === 'confirmed',
+    });
+    expect(result).toBe(true);
+    expect(executions).toBe(1);
+  }
+});
+
+it('stops observing a pending focus change on cancellation', async () => {
+  let active = true;
+  let scriptRan = false;
+  const result = await runApprovedTool({
+    tool: focus, ticketId: 'one', active: () => active,
+    execFile: async () => { scriptRan = true; },
+    rpc: async (method) => {
+      if (method === 'pilot.consume_tool') return { approved: true };
+      if (!scriptRan) return { active_windows: [win] };
+      expect(method).toBe('pilot.inspect_screen');
+      active = false;
+      return { frontmost_window: null };
+    },
+    verify: async () => { throw new Error('obsolete verification'); },
+  });
+  expect(result).toBe(false);
+  expect(active).toBe(false);
+});

@@ -178,7 +178,8 @@ it('runs a local tool only after approval, then requires a new GUI assertion', a
   for (const [approve, lan, count] of [[false, false, 0], [true, false, 1], [true, true, 0]]) {
     const { localCalls, feed, requests } = await simulate({ approve, lan,
       plans: [{ actions: [{ type: 'local_tool', tool }] }],
-      frames: [frame(1), frame(2), { ...frame(3), frontmost_window: win }],
+      // Owner polling returns metadata only. The verifier still needs frame 3.
+      frames: [frame(1), frame(2), { frontmost_window: win }, { ...frame(3), frontmost_window: win }],
       verdict: { satisfied: true, source: 'ax', evidence: 'Editor' },
     });
     expect(localCalls).toHaveLength(count);

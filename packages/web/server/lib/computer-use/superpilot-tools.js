@@ -39,6 +39,21 @@ const scripts = {
   ].join('\n')],
 };
 
+// System Events can return before WindowServer changes the frontmost PID.
+// Wait only for the approved owner. Never repeat the focus command.
+const waitForOwner = async (tool, rpc, active) => {
+  const deadline = performance.now() + 1200;
+  while (active() && performance.now() < deadline) {
+    const state = await rpc('pilot.inspect_screen', {
+      force: false, include_jpeg_b64: false, include_ax: false, prefer_target_window: false,
+    }, Math.max(1, Math.ceil(deadline - performance.now()))).catch(() => null);
+    if (!active() || !state) return false;
+    if (state.frontmost_window && hasOwner([state.frontmost_window], tool)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  }
+  return false;
+};
+
 // The caller supplies the immutable proposal stored with the local approval card.
 // No script source, executable path or command-line flags come from a model.
 export const runApprovedTool = async ({ tool, ticketId, rpc, execFile, bsk, verify, active, signal }) => {
@@ -58,6 +73,7 @@ export const runApprovedTool = async ({ tool, ticketId, rpc, execFile, bsk, veri
     if (!active() || !hasOwner(state?.active_windows || [], tool)) return false;
     const [language, program] = scripts[tool.kind];
     await execFile('/usr/bin/osascript', ['-l', language, '-e', program, String(tool.pid)], options);
+    if (!(await waitForOwner(tool, rpc, active))) return false;
   }
   if (!active() || !(await waitForUiIdle(rpc, 1800)) || !active()) return false;
   if (tab) {

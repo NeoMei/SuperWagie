@@ -201,6 +201,12 @@ agent tab read. The host checks the fresh GUI or returned tab and fails
 closed without retry. No shell, script source or executable path comes from
 the planner. Web, VS Code and mobile hosts have no local runner.
 
+System Events can acknowledge a focus request while the previous app is
+still frontmost. After running an approved focus script once, the host
+polls window metadata for the intended unmasked process before testing
+stability. Completion still requires a new screen and the GUI verifier.
+Cancellation, an owner mismatch or a timeout cannot replay the script.
+
 ### Why icon hints have no target id
 
 Only the visual grounder receives optional normalized centers for aligned,
