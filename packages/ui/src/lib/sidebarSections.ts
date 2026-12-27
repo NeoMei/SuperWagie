@@ -4,7 +4,7 @@ import { matchesRankQuery, SIDEBAR_SEARCH } from '@/lib/search/fuzzySearch';
 const BUILTIN_SIDEBAR_SECTION_IDS = ['chats', 'pinned', 'work', 'projects'] as const;
 export type BuiltinSidebarSectionId = typeof BUILTIN_SIDEBAR_SECTION_IDS[number];
 
-export const SIDEBAR_SECTION_STATES = ['running', 'needs-answer', 'unread', 'failed', 'looks-done'] as const;
+export const SIDEBAR_SECTION_STATES = ['running', 'needs-answer', 'waiting-on-you', 'unread', 'failed', 'looks-done'] as const;
 type SidebarSectionState = typeof SIDEBAR_SECTION_STATES[number];
 export const SIDEBAR_SECTION_WORK_STATES = ['in-work', 'done'] as const;
 type SidebarSectionWorkState = typeof SIDEBAR_SECTION_WORK_STATES[number];
@@ -222,6 +222,7 @@ export type SidebarWorkFacts = {
   done: boolean;
   running: boolean;
   needsAnswer: boolean;
+  waitingOnYou: boolean;
   unread: boolean;
   failed: boolean;
   looksDone: boolean;
@@ -258,6 +259,7 @@ const matchesState = (state: SidebarSectionState, facts: SidebarWorkFacts): bool
   switch (state) {
     case 'running': return facts.running;
     case 'needs-answer': return facts.needsAnswer;
+    case 'waiting-on-you': return facts.waitingOnYou;
     case 'unread': return facts.unread;
     case 'failed': return facts.failed;
     case 'looks-done': return facts.looksDone;

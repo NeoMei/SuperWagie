@@ -461,6 +461,7 @@ describe('ui auth client credential seam', () => {
       password: 'secret',
       sessionTtlMs: 60_000,
       trustedSessionTtlMs: 3_600_000,
+      getServerId: async () => 'server-1',
       clientAuthController: {
         createClient: async (input) => {
           createClientInput = input;
@@ -469,9 +470,12 @@ describe('ui auth client credential seam', () => {
       },
     });
     const before = Date.now();
+    const res = createResponse();
     await auth.handleSessionCreate({ method: 'POST', headers: {}, body: {
       password: 'secret', trustDevice: true, issueClientToken: true, clientKind: 'desktop',
-    } }, createResponse());
+    } }, res);
+    expect(res.body.clientToken).toBe('desktop-token');
+    expect(res.body.serverId).toBe('server-1');
     const expiresAt = Date.parse(createClientInput.expiresAt);
     expect(expiresAt).toBeGreaterThanOrEqual(before + 30 * 24 * 60 * 60 * 1000 - 1_000);
     expect(expiresAt).toBeLessThanOrEqual(Date.now() + 30 * 24 * 60 * 60 * 1000 + 1_000);

@@ -3,9 +3,10 @@ import path from "node:path";
 import { z } from "zod";
 import { areRemoteMachineFilesBlocked, areRemoteMachinesBlocked, REMOTE_MACHINE_FILES_BLOCKED_ERROR } from "../enterprise-mode.js";
 import { createMachineFileSeal, machineFileKeyProof, machineFileKeySchema } from "../node-self/file-seal.js";
+import { NODE_SESSION_MOVE_WORKTREE_CAPABILITY } from "../node-self/status.js";
 import { nodeKeyOf } from "../nodes/paths.js";
 import { IntakeError } from "./intake.js";
-import { MOVE_PEER_ROUTE, movePlanSourceSchema, moveProjectsSchema, moveSnapshotSchema } from "./move-participant.js";
+import { MOVE_PEER_ROUTE, movePlanSourceSchema, moveProjectsSchema, moveSnapshotSchema, moveTargetProjectsSchema } from "./move-participant.js";
 import { newSessionId, rewriteExport } from "./move-session.js";
 import { MoveJournalWriteError } from "./moved-sessions.js";
 import { answerCode, answerError, callNodeJson } from "./node-call.js";
@@ -13,7 +14,21 @@ import { digestMoveData, MOVE_TRANSCRIPT_BYTES, MOVE_WIRE_BYTES, movePurpose, mo
 const okSchema = z.object({ ok: z.literal(true) });
 const directorySchema = z.object({ directory: z.string() });
 const timeoutMs = 10 * 60000;
-export function createMoveCoordinator({ journal, requestNode, local, prepareMachineFileSeal, getRelayIdentity, openMachineFilePayload, nodeServerId, logger = console }) {
+const assertExistingCheckoutUsable = (checkout, branch) => {
+  if (!branch || !("holder" in checkout))
+    return;
+  const { holder, branchDiverged, branchClash } = checkout;
+  if (holder?.dirty && !holder.headMatchesCommit) {
+    throw new IntakeError("checkout_dirty", `${branch} is checked out at ${holder.directory} with changes of its own; commit or stash them there first`);
+  }
+  if (holder?.diverged)
+    throw new IntakeError("branch_diverged", `${branch} at ${holder.directory} went another way than this commit; it is left as it is`);
+  if (branchDiverged)
+    throw new IntakeError("branch_diverged", `${branch} there went another way than this commit; it is left as it is`);
+  if (branchClash)
+    throw new IntakeError("branch_name_conflict", `${branch} conflicts with another branch name there`);
+};
+export function createMoveCoordinator({ journal, requestNode, local, prepareMachineFileSeal, getRelayIdentity, openMachineFilePayload, nodeServerId, targetCapabilities = async () => [], rereadNodeProjects, logger = console }) {
   const running = new Set;
   let recovery = null;
   let closed = false;
@@ -45,28 +60,42 @@ export function createMoveCoordinator({ journal, requestNode, local, prepareMach
       throw new IntakeError("machine_refused", "The machine did not confirm the move step", 502);
     return parsed.data;
   }
+  const supportsWorktree = async (target) => {
+    if (target.id === null)
+      return true;
+    const capabilities = await targetCapabilities(target.id);
+    if (capabilities === null)
+      throw new IntakeError("machine_unreachable", `Could not reach ${target.name}`, 502);
+    return capabilities.includes(NODE_SESSION_MOVE_WORKTREE_CAPABILITY);
+  };
   const plan = async (source, target, sessionId) => {
-    const details = await call(source.id, { action: "plan", sessionId }, movePlanSourceSchema);
-    const checkouts = await call(target.id, { action: "projects", identity: details.identity }, moveProjectsSchema);
+    const [details, worktreeSupported] = await Promise.all([
+      call(source.id, { action: "plan", sessionId }, movePlanSourceSchema),
+      supportsWorktree(target)
+    ]);
+    const checkouts = worktreeSupported
+      ? await call(target.id, { action: "plan-target", identity: details.identity, branch: details.branch, commit: details.commit }, moveTargetProjectsSchema)
+      : await call(target.id, { action: "projects", identity: details.identity }, moveProjectsSchema);
     return {
       ...details,
       needsPush: !details.onRemote,
       canPush: !details.onRemote && details.branch !== null,
+      worktreeSupported,
       checkouts
     };
   };
-  const prepare = async (target, snapshot, projectDirectory, operation, copyId, seal) => {
+  const prepare = async (target, snapshot, projectDirectory, destination, operation, copyId, seal) => {
     const { state, identity } = snapshot;
-    const payload = await seal({
-      identity,
-      checkout: {
-        directory: projectDirectory,
-        branch: state.branch,
-        commit: state.commit,
-        patch: state.patch || null,
-        untracked: state.untracked
-      }
-    }, movePurpose("prepare", operation));
+    const checkout = {
+      directory: projectDirectory,
+      branch: state.branch,
+      commit: state.commit,
+      patch: state.patch || null,
+      untracked: state.untracked
+    };
+    if (destination === "worktree")
+      checkout.destination = destination;
+    const payload = await seal({ identity, checkout }, movePurpose("prepare", operation));
     return call(target.id, { action: "prepare", operation, sessionId: copyId, ...payload }, directorySchema);
   };
   const settle = async (operation, job) => {
@@ -97,6 +126,8 @@ export function createMoveCoordinator({ journal, requestNode, local, prepareMach
       running.add(operation);
       try {
         await settle(operation, job);
+        if (job.phase === "commit" && job.target !== null)
+          rereadNodeProjects?.(job.target);
       } catch (error) {
         logger.warn(`[machine-work] Could not recover session move ${operation}: ${error instanceof IntakeError ? error.code : "unavailable"}`);
       } finally {
@@ -123,14 +154,20 @@ export function createMoveCoordinator({ journal, requestNode, local, prepareMach
       if (recovery)
         clearTimeout(recovery);
     },
-    async move(source, target, sessionId, projectDirectory, push) {
+    async move(source, target, sessionId, projectDirectory, push, destination = "existing") {
       const busy = () => journal.jobs().some(([, job]) => job.source === source.id && job.sessionId === sessionId);
       if (busy()) {
         throw new IntakeError("session_moving", "A move of this session is still being recovered");
       }
       const reviewed = await plan(source, target, sessionId);
-      if (!reviewed.checkouts.some((entry) => entry.directory === projectDirectory))
+      const selected = [...reviewed.checkouts].find((entry) => entry.directory === projectDirectory);
+      if (!selected)
         throw new IntakeError("not_a_project", "Choose a registered checkout of this repository", 404);
+      if (destination === "worktree" && !reviewed.worktreeSupported) {
+        throw new IntakeError("needs_update", `Update SuperWagie on ${target.name} to move a session into a new worktree`, 409);
+      }
+      if (destination === "existing")
+        assertExistingCheckoutUsable(selected, reviewed.branch);
       const hubIdentity = await getRelayIdentity();
       const seal = target.id ? await prepareMachineFileSeal(target.id, "session-move") : await createMachineFileSeal(hubIdentity.serverId, machineFileKeySchema.parse(hubIdentity.hostEncPubJwk));
       if (busy())
@@ -149,7 +186,7 @@ export function createMoveCoordinator({ journal, requestNode, local, prepareMach
         const staging = { ...base, phase: "staging" };
         journal.saveJob(operation, staging);
         job = staging;
-        const checkout = await prepare(target, snapshot, projectDirectory, operation, copyId, seal);
+        const checkout = await prepare(target, snapshot, projectDirectory, destination, operation, copyId, seal);
         const directory = path.posix.join(checkout.directory, snapshot.relative);
         const moves = [[snapshot.state.checkout, checkout.directory]];
         if (snapshot.state.projectRoot !== snapshot.state.checkout)
@@ -181,7 +218,11 @@ export function createMoveCoordinator({ journal, requestNode, local, prepareMach
         };
         journal.saveJob(operation, commit);
         job = commit;
-        return await settle(operation, commit);
+        const result = await settle(operation, commit);
+        if (target.id !== null && path.posix.normalize(checkout.directory) !== path.posix.normalize(projectDirectory.replace(/\\/g, "/"))) {
+          rereadNodeProjects?.(target.id);
+        }
+        return result;
       } catch (error) {
         if (error instanceof MoveJournalWriteError)
           throw new IntakeError("move_journal_unavailable", "Restart this computer to recover the session move", 503);

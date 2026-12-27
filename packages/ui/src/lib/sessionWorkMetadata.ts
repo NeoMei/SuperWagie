@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { parseMetadata } from '@/lib/metadataParse';
+import { getSessionGoal } from '@/lib/sessionGoalMetadata';
 import type { Metadata, Session } from '@/lib/opencode/model';
 
 /**
@@ -22,14 +24,14 @@ export type SessionWork = z.infer<typeof workSchema>;
 const namespaceSchema = z.object({ openchamber: z.object({ work: workSchema }) });
 
 export function getSessionWork(session: Session | null | undefined): SessionWork | null {
-  return namespaceSchema.safeParse(session?.metadata).data?.openchamber.work ?? null;
+  return parseMetadata(namespaceSchema, session?.metadata).data?.openchamber.work ?? null;
 }
 
 const inWorkSchema = z.object({ openchamber: z.object({ work: z.object({ state: z.literal('open') }) }) });
 
 /** Membership in the sidebar's "In work" block. */
 export function isSessionInWork(session: Session | null | undefined): boolean {
-  return inWorkSchema.safeParse(session?.metadata).success;
+  return parseMetadata(inWorkSchema, session?.metadata).success;
 }
 
 /**
@@ -50,8 +52,18 @@ const reviewOfferSchema = z.object({ openchamber: z.object({ reviewOffer: z.obje
  * freshness rule, and a current done hint takes the slot instead.
  */
 export function isReviewSuggested(session: Session | null | undefined): boolean {
-  const offeredAt = reviewOfferSchema.safeParse(session?.metadata).data?.openchamber.reviewOffer.at;
+  const offeredAt = parseMetadata(reviewOfferSchema, session?.metadata).data?.openchamber.reviewOffer.at;
   return isHintCurrent(session, offeredAt) && !isDoneSuggested(session);
+}
+
+const waitingSchema = z.object({ openchamber: z.object({ turnSigns: z.object({ at: z.number(), waits_reader: z.literal(true) }) }) });
+
+export function isWaitingOnYou(session: Session | null | undefined): boolean {
+  const at = parseMetadata(waitingSchema, session?.metadata).data?.openchamber.turnSigns.at;
+  if (!session || at === undefined || session.revert || getSessionGoal(session)?.status === 'active') return false;
+  const work = getSessionWork(session);
+  if (work?.state === 'done' && (work.doneAt ?? 0) >= at) return false;
+  return at >= Math.max(session.time?.idle ?? 0, session.time?.busy ?? 0);
 }
 
 function isHintCurrent(session: Session | null | undefined, writtenAt: number | undefined): boolean {
@@ -63,7 +75,8 @@ const openchamberSchema = z.object({ openchamber: z.record(z.string(), z.json())
 
 /**
  * The metadata after the user tracked the session (`open`) or marked it done.
- * Done keeps when and by whom the work was opened and drops Jev's hints.
+ * Done keeps when and by whom the work was opened and drops Jev's hints and
+ * waiting sign.
  */
 export function withSessionWorkState(metadata: Metadata, state: SessionWork['state'], now: number): Metadata {
   const namespace = openchamberSchema.safeParse(metadata).data?.openchamber ?? {};
@@ -75,5 +88,6 @@ export function withSessionWorkState(metadata: Metadata, state: SessionWork['sta
   const work: Metadata = { state: 'done', doneAt: now };
   if (current?.openedAt !== undefined) work.openedAt = current.openedAt;
   if (current?.openedBy !== undefined) work.openedBy = current.openedBy;
-  return { ...metadata, openchamber: { ...namespace, work } };
+  const { turnSigns: _dismissed, ...rest } = namespace;
+  return { ...metadata, openchamber: { ...rest, work } };
 }

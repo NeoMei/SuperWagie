@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, jest, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Session } from '@/lib/opencode/model';
@@ -140,6 +140,61 @@ describe('explicit session row behavior', () => {
     } finally {
       await act(async () => root.unmount());
       useSessionUIStore.setState({ archiveSessions: original.archiveSessions });
+      dom.restore();
+    }
+  });
+
+  test('holds a hard delete behind the 5-second Undo window before calling deleteSessions', async () => {
+    const dom = installHookTestDom();
+    const root = createRoot(dom.container);
+    const original = useSessionUIStore.getState();
+    const deletedCalls: string[][] = [];
+    useSessionUIStore.setState({
+      deleteSessions: async (ids) => {
+        deletedCalls.push(ids);
+        return { deletedIds: ids, failedIds: [] };
+      },
+    });
+    type Capture = { actions?: ReturnType<typeof useSessionActions> };
+    const capture: Capture = {};
+    const Harness = () => {
+      const [editingId, setEditingId] = React.useState<string | null>(null);
+      const [, setEditingRowKey] = React.useState<string | null>(null);
+      const [editTitle, setEditTitle] = React.useState('');
+      const [confirmation, setConfirmation] = React.useState<DeleteSessionConfirmState>(null);
+      capture.actions = useSessionActions({
+        mobileVariant: false,
+        allowReselect: false,
+        resetSessionSearch: () => undefined,
+        descendantIds: ['child-a'],
+        showDeletionDialog: false,
+        setDeleteSessionConfirm: setConfirmation,
+        deleteSessionConfirm: confirmation,
+        editingId,
+        setEditingId,
+        setEditingRowKey,
+        editingSessionId: 'root',
+        editingOccurrenceKey: 'project:session:root',
+        editTitle,
+        setEditTitle,
+      });
+      return null;
+    };
+    jest.useFakeTimers();
+    const frame = Object.getOwnPropertyDescriptor(globalThis, 'requestAnimationFrame');
+    Object.assign(globalThis, { requestAnimationFrame: (next: FrameRequestCallback) => { next(0); return 0; } });
+    try {
+      await act(async () => root.render(React.createElement(I18nProvider, null, React.createElement(Harness))));
+      await act(async () => capture.actions!.handleDeleteSession(session('root'), { hardDelete: true }));
+      expect(deletedCalls).toEqual([]);
+      await act(async () => { jest.advanceTimersByTime(5000); });
+      expect(deletedCalls).toEqual([['root', 'child-a']]);
+    } finally {
+      await act(async () => root.unmount());
+      useSessionUIStore.setState({ deleteSessions: original.deleteSessions });
+      jest.useRealTimers();
+      if (frame) Object.defineProperty(globalThis, 'requestAnimationFrame', frame);
+      else Reflect.deleteProperty(globalThis, 'requestAnimationFrame');
       dom.restore();
     }
   });

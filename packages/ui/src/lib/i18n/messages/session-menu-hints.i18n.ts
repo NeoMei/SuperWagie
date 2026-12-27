@@ -17,6 +17,7 @@ export const sessionMenuHintsI18n = {
     'sessions.sidebar.session.menuHint.restore': 'Bring the session back to its project.',
     'sessions.sidebar.session.menuHint.delete': 'Delete the session and its subsessions for good. This can’t be undone.',
     'sessions.sidebar.session.menuHint.closeOtherTabs': 'Close every session tab except this one.',
+    'sessions.sidebar.session.delete.undo': 'Undo',
   },
   'zh-CN': {
     'sessions.sidebar.session.menuHint.rename': '修改侧边栏和标签页中显示的标题。',
@@ -35,5 +36,6 @@ export const sessionMenuHintsI18n = {
     'sessions.sidebar.session.menuHint.restore': '把会话放回它的项目。',
     'sessions.sidebar.session.menuHint.delete': '永久删除此会话及其子会话，无法撤销。',
     'sessions.sidebar.session.menuHint.closeOtherTabs': '关闭除此之外的所有会话标签页。',
+    'sessions.sidebar.session.delete.undo': '撤销',
   },
 } as const;

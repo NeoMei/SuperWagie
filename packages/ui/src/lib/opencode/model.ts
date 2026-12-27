@@ -153,6 +153,7 @@ export type Session = {
     created: number
     updated: number
     idle?: number
+    busy?: number
     viewed?: number
     archived?: number
   }
@@ -413,6 +414,7 @@ export type PermissionReply = "once" | "always" | "reject"
 
 /** OpenCode v2 replaced the question tool with typed forms. */
 export type FormRequest = FormInfo
+export type FormField = FormInfo["fields"][number]
 
 // ---------------------------------------------------------------------------
 // Part identity

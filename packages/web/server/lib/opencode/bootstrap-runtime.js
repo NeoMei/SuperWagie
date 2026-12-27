@@ -80,6 +80,7 @@ export const createBootstrapRuntime = (dependencies) => {
       password: uiPassword,
       readSettingsFromDiskMigrated,
       clientAuthController: remoteClientAuthRuntime,
+      getServerId,
     });
     if (uiAuthController.enabled) {
       console.log('UI password protection enabled for browser sessions');

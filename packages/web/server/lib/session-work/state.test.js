@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { clearSuggestionPatch, openPatch, readWork, offerReviewPatch, suggestDonePatch } from './state.js';
+import {
+  clearSuggestionPatch,
+  dropWaitingSignPatch,
+  offerReviewPatch,
+  openPatch,
+  readWaitingSign,
+  readWork,
+  renewWaitingSignPatch,
+  settleWorkClose,
+  suggestDonePatch,
+  userStatePatch,
+  waitingOnYouPatch,
+} from './state.js';
 
 const withWork = (work) => ({ openchamber: { goal: { id: 'g' }, work } });
 
@@ -54,5 +66,32 @@ describe('session work state', () => {
     expect(clearSuggestionPatch({ openchamber: { reviewOffer: { at: 3 } } })).toEqual({ openchamber: { reviewOffer: null } });
     expect(clearSuggestionPatch({ openchamber: { work: { state: 'open', suggestDoneAt: 3 }, reviewOffer: { at: 3 } } }))
       .toEqual({ openchamber: { work: { suggestDoneAt: null }, reviewOffer: null } });
+  });
+
+  it('drops the waiting sign when the work is closed, and keeps it when it is tracked again', () => {
+    const turnSigns = { forMessageID: 'msg_a', at: 3, waits_reader: true };
+    expect(userStatePatch({ openchamber: { work: { state: 'open' }, turnSigns } }, { state: 'done', now: 10 }))
+      .toEqual({ openchamber: { work: { state: 'done', doneAt: 10, suggestDoneAt: null }, turnSigns: null } });
+    expect(userStatePatch({ openchamber: { work: { state: 'done' }, turnSigns } }, { state: 'open', now: 10 }).openchamber)
+      .not.toHaveProperty('turnSigns');
+    expect(settleWorkClose({ openchamber: { work: { state: 'done', doneAt: 1 } } }, { now: 25 }))
+      .toEqual({ openchamber: { work: { state: 'done', doneAt: 25 }, turnSigns: null } });
+    expect(settleWorkClose({ openchamber: { pinned: { at: 1 } } }, { now: 25 }))
+      .toEqual({ openchamber: { pinned: { at: 1 } } });
+  });
+
+  it('reads, renews, and drops the waiting sign only while it matches', () => {
+    const sign = { forMessageID: 'msg_a', at: 10, waits_reader: true };
+    const metadata = { openchamber: { turnSigns: sign } };
+    expect(readWaitingSign(metadata)).toEqual(sign);
+    expect(renewWaitingSignPatch(metadata, sign, { now: 30 })).toEqual({
+      openchamber: { turnSigns: { forMessageID: 'msg_a', at: 30, waits_reader: true } },
+    });
+    expect(renewWaitingSignPatch(metadata, { forMessageID: 'msg_b', at: 10 }, { now: 30 })).toBeNull();
+    expect(dropWaitingSignPatch(metadata, { forMessageID: 'msg_a' })).toEqual({ openchamber: { turnSigns: null } });
+    expect(dropWaitingSignPatch(metadata, { forMessageID: 'msg_b' })).toBeNull();
+    expect(waitingOnYouPatch({}, { forMessageID: 'msg_a', answeredAt: 4, workBefore: null, now: 15 })).toEqual({
+      openchamber: { turnSigns: { forMessageID: 'msg_a', at: 15, waits_reader: true } },
+    });
   });
 });

@@ -26,6 +26,7 @@ import { groupSessionTreesByFolder } from '@/lib/worktrees/worktreeRemovalFlow';
 import { archiveSessionsThenRemoveWorktree } from '@/lib/worktrees/worktreeRemovalFlow';
 import { clearWorktreeRemoval, markWorktreeRemoving } from '@/lib/worktrees/worktreeRemovalState';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { deleteSessionsAfterUndo } from './sidebar/sessions/sessionSubtreeActions';
 import * as sessionActions from '@/sync/session-actions';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -75,7 +76,6 @@ export const SessionDialogs: React.FC = () => {
     const newSessionDraft = useSessionUIStore((s) => s.newSessionDraft);
     const setNewSessionDraftTarget = useSessionUIStore((s) => s.setNewSessionDraftTarget);
     const setDraftBootstrapPendingDirectory = useSessionUIStore((s) => s.setDraftBootstrapPendingDirectory);
-    const deleteSession = sessionActions.deleteSession;
     const archiveSession = sessionActions.archiveSession;
     const deleteSessions = useSessionUIStore((s) => s.deleteSessions);
     const archiveSessions = useSessionUIStore((s) => s.archiveSessions);
@@ -151,48 +151,35 @@ export const SessionDialogs: React.FC = () => {
         setDirtyWorktreePaths(new Set());
     }, []);
 
-    const deleteSessionsWithoutDialog = React.useCallback(async (payload: { sessions: Session[]; dateLabel?: string }) => {
-        if (payload.sessions.length === 0) {
-            return;
-        }
-
-        if (payload.sessions.length === 1) {
-            const target = payload.sessions[0];
-            const success = await deleteSession(target.id);
-            if (success) {
-                toast.success(t('sessions.sidebar.session.delete.success'));
-            } else {
-                toast.error(t('sessions.sidebar.session.delete.error'));
-            }
-            return;
-        }
-
+    const deleteSessionsWithUndo = React.useCallback(async (payload: { sessions: Session[]; dateLabel?: string }) => {
         const ids = payload.sessions.map((session) => session.id);
-        const { deletedIds, failedIds } = await deleteSessions(ids);
-
-        if (deletedIds.length > 0) {
-            const successDescription = failedIds.length > 0
-                ? (failedIds.length === 1
-                    ? t('sessions.sidebar.dialogs.deleteResult.singleFailedToDelete', { count: failedIds.length })
-                    : t('sessions.sidebar.dialogs.deleteResult.manyFailedToDelete', { count: failedIds.length }))
-                : payload.dateLabel
-                    ? t('sessions.sidebar.dialogs.deleteResult.removedFromDate', { dateLabel: payload.dateLabel })
-                    : undefined;
-            toast.success(deletedIds.length === 1
-                ? t('sessions.sidebar.bulkActions.deletedSingle', { count: deletedIds.length })
-                : t('sessions.sidebar.bulkActions.deletedPlural', { count: deletedIds.length }), {
-                description: renderToastDescription(successDescription),
-            });
+        if (ids.length === 0) {
+            return;
         }
-
-        if (failedIds.length > 0) {
-            toast.error(failedIds.length === 1
-                ? t('sessions.sidebar.bulkActions.failedDeleteSingle', { count: failedIds.length })
-                : t('sessions.sidebar.bulkActions.failedDeletePlural', { count: failedIds.length }), {
-                description: renderToastDescription(t('sessions.sidebar.dialogs.deleteResult.tryAgain')),
-            });
+        const result = await deleteSessionsAfterUndo({
+            ids,
+            message: ids.length === 1
+                ? t('sessions.sidebar.session.delete.success')
+                : t('sessions.sidebar.bulkActions.deletedPlural', { count: ids.length }),
+            description: renderToastDescription(payload.dateLabel
+                ? t('sessions.sidebar.dialogs.deleteResult.removedFromDate', { dateLabel: payload.dateLabel })
+                : undefined),
+            remove: deleteSessions,
+        }, t);
+        const failedIds = result?.failedIds ?? [];
+        if (failedIds.length === 0) {
+            return;
         }
-    }, [deleteSession, deleteSessions, t]);
+        if (ids.length === 1) {
+            toast.error(t('sessions.sidebar.session.delete.error'));
+            return;
+        }
+        toast.error(failedIds.length === 1
+            ? t('sessions.sidebar.bulkActions.failedDeleteSingle', { count: failedIds.length })
+            : t('sessions.sidebar.bulkActions.failedDeletePlural', { count: failedIds.length }), {
+            description: renderToastDescription(t('sessions.sidebar.dialogs.deleteResult.tryAgain')),
+        });
+    }, [deleteSessions, t]);
 
     React.useEffect(() => {
         return sessionEvents.onDirectoryRequest(() => {
@@ -499,7 +486,7 @@ export const SessionDialogs: React.FC = () => {
     React.useEffect(() => {
         return sessionEvents.onDeleteRequest((payload) => {
             if (!showDeletionDialog && (payload.mode ?? 'session') === 'session') {
-                void deleteSessionsWithoutDialog(payload);
+                void deleteSessionsWithUndo(payload);
                 return;
             }
             if (payload.mode === 'worktree' && payload.skipDialogIfSafe && payload.worktree) {
@@ -508,7 +495,7 @@ export const SessionDialogs: React.FC = () => {
             }
             openDeleteDialog(payload);
         });
-    }, [openDeleteDialog, showDeletionDialog, deleteSessionsWithoutDialog, deleteWorktreeWithoutDialogIfSafe]);
+    }, [openDeleteDialog, showDeletionDialog, deleteSessionsWithUndo, deleteWorktreeWithoutDialogIfSafe]);
 
     const handleConfirmDelete = React.useCallback(async () => {
         if (!deleteDialog) {
@@ -536,57 +523,7 @@ export const SessionDialogs: React.FC = () => {
                 return;
             }
 
-            if (deleteDialog.sessions.length === 1) {
-                const target = deleteDialog.sessions[0];
-                const success = await deleteSession(target.id);
-                if (!success) {
-                    toast.error(t('sessions.sidebar.session.delete.error'));
-                    setIsProcessingDelete(false);
-                    return;
-                }
-                toast.success(t('sessions.sidebar.session.delete.success'), {
-                    action: {
-                        label: t('sessions.sidebar.sessionDialogs.ok'),
-                        onClick: () => { },
-                    },
-                });
-            } else {
-                const ids = deleteDialog.sessions.map((session) => session.id);
-                const { deletedIds, failedIds } = await deleteSessions(ids);
-
-                if (deletedIds.length > 0) {
-                    const successDescription =
-                        failedIds.length > 0
-                            ? (failedIds.length === 1
-                                ? t('sessions.sidebar.dialogs.deleteResult.singleFailedToDelete', { count: failedIds.length })
-                                : t('sessions.sidebar.dialogs.deleteResult.manyFailedToDelete', { count: failedIds.length }))
-                            : deleteDialog.dateLabel
-                                ? t('sessions.sidebar.dialogs.deleteResult.removedFromDate', { dateLabel: deleteDialog.dateLabel })
-                                : undefined;
-                    toast.success(deletedIds.length === 1
-                        ? t('sessions.sidebar.bulkActions.deletedSingle', { count: deletedIds.length })
-                        : t('sessions.sidebar.bulkActions.deletedPlural', { count: deletedIds.length }), {
-                        description: renderToastDescription(successDescription),
-                        action: {
-                            label: t('sessions.sidebar.sessionDialogs.ok'),
-                            onClick: () => { },
-                        },
-                    });
-                }
-
-                if (failedIds.length > 0) {
-                    toast.error(failedIds.length === 1
-                        ? t('sessions.sidebar.bulkActions.failedDeleteSingle', { count: failedIds.length })
-                        : t('sessions.sidebar.bulkActions.failedDeletePlural', { count: failedIds.length }), {
-                        description: renderToastDescription(t('sessions.sidebar.dialogs.deleteResult.tryAgain')),
-                    });
-                    if (deletedIds.length === 0) {
-                        setIsProcessingDelete(false);
-                        return;
-                    }
-                }
-            }
-
+            void deleteSessionsWithUndo(deleteDialog);
             closeDeleteDialog();
         } finally {
             setIsProcessingDelete(false);
@@ -596,8 +533,7 @@ export const SessionDialogs: React.FC = () => {
         deleteDialogSummaries,
         deleteDialogShouldDeleteLocalBranch,
         deleteDialogKeepSessions,
-        deleteSession,
-        deleteSessions,
+        deleteSessionsWithUndo,
         closeDeleteDialog,
         isWorktreeDelete,
         removeSelectedWorktreeInBackground,

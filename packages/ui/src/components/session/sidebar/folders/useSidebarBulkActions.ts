@@ -7,7 +7,9 @@ import { describeSessionActionError } from '../sessions/sessionActionError';
 import { useSessionMultiSelectStore } from '@/stores/useSessionMultiSelectStore';
 import type { SessionFolder } from '@/stores/useSessionFoldersStore';
 import { deriveSessionRowBulkSelectAll, deriveSessionRowSelectionArchived, useSessionRowOrderRegistry } from '../sessions/sessionRowOrder';
+import { deleteSessionsAfterUndo } from '../sessions/sessionSubtreeActions';
 import type { BulkDeleteSessionsConfirmState } from '../shell/ConfirmDialogs';
+import type { SessionUIState } from '@/sync/session-ui-store';
 import { markSessionsWorkDone } from '@/sync/session-work-batch';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
@@ -31,7 +33,7 @@ type Args = {
   createFolderAndStartRename: (scopeKey: string, parentId?: string | null) => { id: string } | null;
   archiveSessions: (ids: string[]) => Promise<{ archivedIds: string[]; failedIds: string[] }>;
   unarchiveSessions: (ids: string[]) => Promise<{ restoredIds: string[]; failedIds: string[] }>;
-  deleteSessions: (ids: string[]) => Promise<{ deletedIds: string[]; failedIds: string[] }>;
+  deleteSessions: SessionUIState['deleteSessions'];
   bulkDeleteConfirm: BulkDeleteSessionsConfirmState;
   setBulkDeleteConfirm: React.Dispatch<React.SetStateAction<BulkDeleteSessionsConfirmState>>;
 };
@@ -207,18 +209,20 @@ export const useSidebarBulkActions = (args: Args) => {
   const executeBulkDelete = React.useCallback(async (ids: string[], archivedBucket: boolean) => {
     if (ids.length === 0) return;
     if (archivedBucket) {
-      const { deletedIds, failedIds } = await deleteSessions(ids);
-      if (deletedIds.length > 0) {
-        toast.success(deletedIds.length === 1
-          ? t('sessions.sidebar.bulkActions.deletedSingle', { count: deletedIds.length })
-          : t('sessions.sidebar.bulkActions.deletedPlural', { count: deletedIds.length }));
-      }
+      useSessionMultiSelectStore.getState().removeMany(ids);
+      const result = await deleteSessionsAfterUndo({
+        ids,
+        message: ids.length === 1
+          ? t('sessions.sidebar.bulkActions.deletedSingle', { count: ids.length })
+          : t('sessions.sidebar.bulkActions.deletedPlural', { count: ids.length }),
+        remove: deleteSessions,
+      }, t);
+      const failedIds = result?.failedIds ?? [];
       if (failedIds.length > 0) {
         toast.error(failedIds.length === 1
           ? t('sessions.sidebar.bulkActions.failedDeleteSingle', { count: failedIds.length })
           : t('sessions.sidebar.bulkActions.failedDeletePlural', { count: failedIds.length }), failureDescription(failedIds));
       }
-      useSessionMultiSelectStore.getState().removeMany(deletedIds);
     } else {
       const { archivedIds, failedIds } = await archiveSessions(ids);
       if (archivedIds.length > 0) {

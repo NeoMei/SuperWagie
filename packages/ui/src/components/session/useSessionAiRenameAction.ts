@@ -5,6 +5,7 @@ import { useI18n } from '@/lib/i18n';
 import { subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { useIsSessionAiRenamePending, useSessionAiRename } from '@/sync/use-session-ai-rename';
 import { useTitleModelAvailability } from '@/hooks/useSmallModelAvailability';
+import type { SessionModelRef } from '@/stores/useSmallModelStore';
 
 /** Menus and mobile swipe actions check history only while their controls are open. */
 export function useSessionAiRenameAction(sessionID: string, directory: string | null | undefined, open: boolean) {
@@ -13,9 +14,9 @@ export function useSessionAiRenameAction(sessionID: string, directory: string | 
   const pending = useIsSessionAiRenamePending(sessionID, directory);
   const [availability, setAvailability] = useState<'checking' | 'ready' | 'empty' | 'error'>('checking');
   const unsupported = isVSCodeRuntime();
-  // Renaming runs on the small model; without one the item is disabled with
-  // the reason rather than failing after the click.
-  const noSmallModel = useTitleModelAvailability(directory, open && !unsupported) === 'unavailable';
+  const [sessionModel, setSessionModel] = useState<SessionModelRef | null>(null);
+  // Renaming runs on the title/small model or falls back to the session's last model.
+  const noSmallModel = useTitleModelAvailability(directory, open && !unsupported ? sessionModel : null) === 'unavailable';
 
   useEffect(() => {
     if (!open || !directory || unsupported || pending) return;
@@ -23,7 +24,10 @@ export function useSessionAiRenameAction(sessionID: string, directory: string | 
     const unsubscribe = subscribeRuntimeEndpointWillChange(() => controller.abort());
     setAvailability('checking');
     void prepare(controller.signal).then(({ turns }) => {
-      if (!controller.signal.aborted) setAvailability(turns.length ? 'ready' : 'empty');
+      if (controller.signal.aborted) return;
+      const last = turns.at(-1)?.assistant.info;
+      setSessionModel(last ? { providerID: last.providerID, modelID: last.modelID } : null);
+      setAvailability(last ? 'ready' : 'empty');
     }).catch(() => {
       if (!controller.signal.aborted) setAvailability('error');
     });
