@@ -1180,14 +1180,24 @@ describe('computer-use config ownership', () => {
     expect(dupMatch.count).toBe(2);
   });
 
-  it.each([[false, false], [true, false], [true, true]])('stops the running plan at live speech and preserves the transcript (local ASR %s, streamed preview %s)', async (localReady, streamed) => {
+  it.each([
+    [false, false, '停止', ''],
+    [true, false, '停止', ''],
+    [true, true, '停止', ''],
+    [true, true, '停止屏幕。', '比以前亮'],
+    [true, true, '停止屏幕。', '小傻犇'],
+  ])('stops the running plan at live speech (local ASR %s, streamed %s, final %s, follow-up %s)', async (localReady, streamed, finalTranscript, followUp) => {
     const dir = fileURLToPath(new URL('../../../../electron/resources/superpilot', import.meta.url));
     if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(path.join(dir, 'superpilot'))) return;
     const root = makeTempRoot();
     const events = new EventEmitter();
     const stops = [];
     let committed = false;
-    const expectedEpoch = localReady ? 2 : 1;
+    let tailReceived = false;
+    const ambientPair = localReady && streamed && !followUp;
+    const expectedEpoch = ambientPair ? 3 : localReady ? 2 : 1;
+    let transcriptions = 0;
+    let ambientReceived = 0;
     let partial = '';
     let currentEpoch = 1;
     let previewFrame = false;
@@ -1251,10 +1261,24 @@ describe('computer-use config ownership', () => {
                 data += inputs[0].toString();
                 if (!data.includes('\n')) return true;
                 const reply = JSON.parse(data);
-                reply.result.utterances = reply.result.utterances.filter((item) => item.speech_epoch === expectedEpoch);
+                if (!ambientPair) {
+                  reply.result.utterances = reply.result.utterances.filter((item) => item.speech_epoch >= expectedEpoch);
+                }
                 for (const utterance of reply.result.utterances) {
-                  committed = true;
-                  utterance.local_transcript = '停止';
+                  if (utterance.speech_epoch < expectedEpoch) {
+                    ambientReceived += 1;
+                    const loud = utterance.speech_epoch === 1;
+                    utterance.peak_dbfs = loud ? -18 : -37;
+                    utterance.snr_db = loud ? 26 : 8;
+                    utterance.local_transcript = loud ? 'St.' : '下了一场雨';
+                  } else if (utterance.speech_epoch === expectedEpoch) {
+                    committed = true;
+                    utterance.peak_dbfs = -14;
+                    utterance.local_transcript = finalTranscript;
+                  } else {
+                    tailReceived = true;
+                    utterance.local_transcript = followUp;
+                  }
                 }
                 return emit(name, Buffer.from(JSON.stringify(reply) + '\n'));
               };
@@ -1264,7 +1288,10 @@ describe('computer-use config ownership', () => {
           return socket;
         },
         resolveUniHubBinding: async () => ({ apiKey: 'fixture', baseUrl: 'https://llmrouter.quukk.com/v1' }),
-        fetchImpl: async () => new Response('{}'),
+        fetchImpl: async (url) => {
+          if (String(url).includes('/audio/transcriptions')) transcriptions += 1;
+          return new Response('{}');
+        },
       },
     });
     const push = (amplitude) => runtime.superpilot.pushAudioChunk(
@@ -1292,6 +1319,15 @@ describe('computer-use config ownership', () => {
         expect(state.feed.some((row) => row.lane === '全双工即时打断')).toBe(false);
         expect(released).toBe(false);
         for (let i = 0; i < 22; i += 1) await push(50);
+        if (ambientPair) {
+          // The low-SNR remainder of a conversation must not start a cloud decode.
+          for (let i = 0; i < 8; i += 1) await push(750);
+          for (let i = 0; i < 22; i += 1) await push(50);
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          expect(ambientReceived).toBe(2);
+          expect(transcriptions).toBe(0);
+          expect(released).toBe(false);
+        }
         partial = '停止';
       }
       const signal = AbortSignal.timeout(1200);
@@ -1317,14 +1353,32 @@ describe('computer-use config ownership', () => {
       expect(performance.now() - started).toBeLessThan(1200);
       expect(receipt).toMatchObject({ stopped: true, speech_epoch: expectedEpoch });
       expect(committed).toBe(false);
-      expect((await runtime.superpilot.getStatus()).voiceTelemetry.speech_active).toBe(true);
+      const live = await runtime.superpilot.getStatus();
+      expect(live.voiceTelemetry.speech_active).toBe(true);
+      // The final decode can lag behind the onset of the next speaker.
+      if (localReady) expect(live.feed.some((row) => row.viaVoice && row.text === '停止')).toBe(true);
+      // A slow final decode can outlast the entire stop budget.
+      if (followUp === '比以前亮') await new Promise((resolve) => setTimeout(resolve, 1300));
       for (let i = 0; i < 22; i += 1) await push(50);
+      if (followUp) {
+        hold = false;
+        for (let i = 0; i < 8; i += 1) await push(750);
+      }
       await new Promise((resolve) => setTimeout(resolve, 300));
       const state = await runtime.superpilot.getStatus();
       expect(committed).toBe(true);
       expect(stops).toEqual([expectedEpoch]);
-      expect(state.feed.some((row) => row.role === 'user' && row.text === '停止')).toBe(true);
+      expect(state.feed.filter((row) => row.role === 'user' && row.viaVoice).map((row) => row.text)).toEqual(['停止']);
       expect(state.agentLoopStep).toBeNull();
+      if (followUp) {
+        for (let i = 0; i < 22; i += 1) await push(50);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const next = await runtime.superpilot.getStatus();
+        expect(tailReceived).toBe(true);
+        expect(stops).toEqual([expectedEpoch]);
+        expect(next.feed.filter((row) => row.role === 'user' && row.viaVoice).map((row) => row.text))
+          .toEqual(followUp === '小傻犇' ? ['停止', followUp] : ['停止']);
+      }
     } finally {
       await runtime.stop();
     }

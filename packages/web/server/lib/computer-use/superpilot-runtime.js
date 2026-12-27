@@ -36,6 +36,7 @@ import {
 const execFileAsync = promisify(execFile);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const VOICE_DRAIN_INTERVAL_MS = 95;
+const VOICE_TAIL_WINDOW_MS = 1_200;
 const MAX_FEED_ITEMS = 80;
 
 const probeEndpoint = (connect, socketPath, timeoutMs = 200) => new Promise((resolve) => {
@@ -1018,6 +1019,7 @@ export const createSuperPilotRuntime = ({
   let lastSpeechEpoch = 0;
   let speechOwner = null;
   let speechStop = null;
+  let speechTail = null;
   let transcribingEpoch = null;
   const queuedSpeech = [];
   let voiceTranscribingCount = 0;
@@ -4770,17 +4772,33 @@ export const createSuperPilotRuntime = ({
     drainingUtterances = true;
     let myEpoch = voiceSessionEpoch;
     const polledGeneration = chatGeneration;
-    let drained;
+    let batch;
     let onset;
     let qualified = false;
+    let previewStop = '';
     try {
-      drained = await rpcCall('pilot.drain_utterances');
+      const drained = await rpcCall('pilot.drain_utterances');
       if (myEpoch !== voiceSessionEpoch || !voiceSessionStartedAt) return;
       onset = drained?.speech_epoch;
+      batch = Array.isArray(drained?.utterances) ? drained.utterances : [];
+      // A slow decode can consume the entire preview window. Use the
+      // previous final before a simultaneous onset replaces its owner.
+      const prior = lastSpeechEpoch > 0 && batch.find((utt) => utt?.speech_epoch === lastSpeechEpoch);
+      const stopped = speechStop?.generation === polledGeneration && speechStop.previewStop;
+      const busy = activeLoopStepText || inFlightAborts.size > 0;
+      if (speechTail?.generation !== polledGeneration) speechTail = null;
+      if (prior && (stopped || (speechOwner === polledGeneration && busy
+          && prior.peak_dbfs >= -29 && speechTail?.next !== lastSpeechEpoch))) {
+        speechTail = {
+          next: lastSpeechEpoch + 1, generation: polledGeneration,
+          peak: prior.peak_dbfs, until: Date.now() + VOICE_TAIL_WINDOW_MS,
+        };
+      }
       if (Number.isSafeInteger(onset) && onset > lastSpeechEpoch) {
         lastSpeechEpoch = onset;
+        if (speechTail && (onset !== speechTail.next || Date.now() > speechTail.until)) speechTail = null;
         speechStop = null;
-        speechOwner = (activeLoopStepText || inFlightAborts.size > 0) ? polledGeneration : null;
+        speechOwner = busy ? polledGeneration : null;
       }
       if (drained?.speech_active && onset > 0 && onset === lastSpeechEpoch
           && speechOwner === polledGeneration && !speechStop) {
@@ -4790,8 +4808,10 @@ export const createSuperPilotRuntime = ({
         const voice = live?.voice_telemetry;
         if (voice?.barge_in_epoch === onset && voice.speech_active) {
           const { text, isNonSpeechEvent } = cleanSenseVoiceTranscript(voice.partial_transcript);
-          qualified = live.local_engines?.sensevoice_ready === false
-            || (!isNonSpeechEvent && hasComputerDirectedSignal(text, { interrupting: true }) && !isLikelyTtsSelfEcho(text, live));
+          const directed = !isNonSpeechEvent && hasComputerDirectedSignal(text, { interrupting: true })
+            && !isLikelyTtsSelfEcho(text, live);
+          qualified = live.local_engines?.sensevoice_ready === false || directed;
+          if (directed && INSTANT_STOP_RE.test(text)) previewStop = text;
         }
       }
     } finally {
@@ -4799,7 +4819,6 @@ export const createSuperPilotRuntime = ({
       drainingUtterances = false;
     }
     if (myEpoch !== voiceSessionEpoch || !voiceSessionStartedAt) return;
-    const batch = Array.isArray(drained?.utterances) ? drained.utterances : [];
     const rawList = batch.filter((utt) => !utt?.speech_epoch || !onset || utt.speech_epoch === onset);
     const localStop = rawList.find((utt) => {
       if (!utt?.local_transcript || !(Number(utt.duration_ms) >= 250 && Number(utt.snr_db) >= 5.8)) return false;
@@ -4811,8 +4830,20 @@ export const createSuperPilotRuntime = ({
         && (activeLoopStepText || inFlightAborts.size > 0)) {
       abortAllInFlightActivity();
       myEpoch = voiceSessionEpoch;
-      const pending = { onset, generation: chatGeneration };
+      const pending = { onset, generation: chatGeneration, previewStop };
       speechStop = pending;
+      // The final transcript can arrive in the same poll as the next onset.
+      // Remember a qualified stop before that onset retires this epoch.
+      if (previewStop) {
+        pushFeedItem({ kind: 'user', role: 'user', text: previewStop, viaVoice: true, attachedScreen: false });
+        recordConversationTurn('user', previewStop);
+      }
+      if (previewStop || localStop) {
+        speechTail = {
+          next: onset + 1, generation: chatGeneration,
+          peak: localStop?.peak_dbfs, until: Date.now() + VOICE_TAIL_WINDOW_MS,
+        };
+      }
       void requestStop({ speech_epoch: onset }).then((ack) => {
         if (speechStop !== pending || chatGeneration !== pending.generation) return;
         const ok = ack?.stopped === true && ack.speech_epoch === onset;
@@ -4822,13 +4853,12 @@ export const createSuperPilotRuntime = ({
         });
       });
     }
+    // A second voice can turn a recognized "停止" into "停止屏幕" in
+    // the full transcript. The same utterance cannot restart the planner.
+    if (speechStop?.previewStop && onset === speechStop.onset) return;
     if (localStop) {
       const { text } = cleanSenseVoiceTranscript(localStop.local_transcript);
-      // Handle the local stop alone. Joining adjacent speech would turn it
-      // into an ordinary planner prompt and could re-execute an old request.
       if (speechStop && speechStop.onset === localStop.speech_epoch) {
-        // The onset already issued the stop. A late transcript must never
-        // stop a replacement task or turn a missing receipt into success.
         if (speechStop.generation === chatGeneration) {
           pushFeedItem({ kind: 'user', role: 'user', text, viaVoice: true, attachedScreen: false });
           recordConversationTurn('user', text);
@@ -4839,7 +4869,18 @@ export const createSuperPilotRuntime = ({
       void sendChat({ text, attachScreen: false, viaVoice: true }).catch(() => null);
       return;
     }
-    queuedSpeech.push(...rawList);
+    // The VAD ends a word after a 13.5 dB drop. The quieter speaker may
+    // immediately start another segment. Still accept a direct follow-up.
+    for (const utt of rawList) {
+      if (speechTail && speechTail.generation === chatGeneration && utt.speech_epoch === speechTail.next
+          && (!Number.isFinite(speechTail.peak) || speechTail.peak - utt.peak_dbfs >= 13.5)
+          && Date.now() >= dictationArmedUntil) {
+        const { text } = cleanSenseVoiceTranscript(utt.local_transcript);
+        const hasFreshTarget = Boolean(lastGroundedTarget && Date.now() - lastGroundedTarget.at < 180_000);
+        if (!hasComputerDirectedSignal(text, { interrupting: true, hasFreshTarget })) continue;
+      }
+      queuedSpeech.push(utt);
+    }
     if (queuedSpeech.length > 4) queuedSpeech.splice(0, queuedSpeech.length - 4);
     if (transcribingEpoch === myEpoch || !queuedSpeech.length) return;
     transcribingEpoch = myEpoch;
@@ -5122,6 +5163,7 @@ export const createSuperPilotRuntime = ({
       lastSpeechEpoch = initial?.speech_epoch || 0;
       speechOwner = null;
       speechStop = null;
+      speechTail = null;
       await rpcCall('pilot.watch_control', { enable: true }).catch(() => null);
       await rpcCall('pilot.mic_control', { enable: true });
       voiceSessionStartedAt = voiceSessionStartedAt || new Date().toISOString();

@@ -1,6 +1,136 @@
-# SuperPilot live macOS acceptance, 2026-12-27
+# SuperPilot live macOS acceptance, 2026-12-28
 
-## Quiet-room device recheck with the current signed build
+## Overlapping speech under CPU load, 2026-12-28
+
+This run used local synthetic speech on the Mac. The microphone, playback,
+screen and watch controls were disabled. Standalone Node drove the host
+with a pending fixture request. A sandbox blocked outbound IP traffic,
+the installed desktop application and URL launches. The signed arm64
+engine from SuperPilot `b20d9c8` passed strict signature verification
+in the feature worktree for Developer ID team `UJ9QW86MZ3`. Its SHA-256 is
+`7e6ff0e0eb57644b609c2dc970438f7d94e04824fc2dbf8d198d63c6dff25fea`.
+All nine staged files matched the manifest. The release build reported
+a missing LLVM library when stripping the build script. The optimized
+engine built successfully. The 81 Rust tests and nine focused host tests
+passed. The physical trials below used an earlier engine. This build had no
+additional microphone or speaker trials.
+
+### What failed and what changed
+
+Speech already in progress could consume the only keyword preview. A
+foreground 停止 then became part of 今天停止. In another case the host
+acknowledged the stop in 522 ms but the mixed final transcript 停止屏幕
+and a quieter continuation caused six additional fixture requests.
+
+The detector now allows one short keyword check when a louder word
+follows sustained quieter audio. The decoder scores 挺直 and 亭子 as
+competing pronunciations and excludes them from the command vocabulary.
+When Stock overlapped with the weather sentence, a free-form preview
+read Stop even though the keyword detector rejected it. With the spotter
+ready, an early English Stop now needs a positive keyword match. Full
+transcription still receives the original audio. The host consumes a
+qualified stop once, including when the next onset and a late final result
+arrive together. A quiet continuation needs a directed instruction.
+
+An intermediate build still took 2,282.5 ms under sustained pressure.
+A separate trace showed three consecutive decodes blocking the next chunk for
+421, 981 and 847 ms. The daemon now coalesces ordinary previews, limits
+the inline wait to 120 ms and checks the owner again before publishing.
+The host can read a matching live result through the normal status poll.
+
+Under 96 workers an earlier host still sent three extra fixture requests
+after a 588 ms receipt. A slow final decode used up the tail check before
+the next poll. A second control triggered a simulated ASR request for the
+quiet part of 下了一场雨. The host now refreshes the tail check on the
+final result, including in a poll with a newer onset. The same check
+filters a quieter continuation after foreground speech during a running
+task. Tests delay the final by 1.3 seconds and check a separate wake word.
+
+### Host timing
+
+The foreground clips were 停止, 暂停 and Stop. Each was mixed separately
+with 今天外面下了一场雨, 他昨天打开了浏览器 and 客厅的屏幕比以前亮.
+The background gain was 18 dB below the foreground gain. The command
+started 0, 360 or 780 ms after the background. Both signals had a common
+gain of 0.6. The input used 30 ms frames and a 300 ms initial silence.
+
+Latency starts at the scheduled first foreground frame and ends at the
+matching host receipt. It includes any input backlog. Each positive
+control requires a matching active preview, an aborted request, one
+accepted stop, an utterance with the same epoch and an idle host.
+The harness also checks for retries and remote ASR after the quieter
+speaker finishes.
+
+| Workers | Voice input | Cases | Median receipt (ms) | Slowest receipt (ms) |
+| ---: | --- | ---: | ---: | ---: |
+| 10 | Three backgrounds and three offsets per word | 27 | 568.9 | 712.6 |
+| 96 | Six delayed mixtures and three clean words | 9 | 647.3 | 843.6 |
+
+All 36 stopped within 1,200 ms. No request restarted. The 10-worker
+run also transcribed three background-only controls without interrupting
+the held task. Pressure started 0.5 seconds before input with 10 workers
+and 3.2 seconds before input with 96 workers, and remained active through
+each receipt. The 96-worker delayed offsets were 360 and 780 ms.
+
+The three 96-worker negative controls mixed Stock, 挺直 or 亭子 with
+background speech. Across all 42 cases there were zero unwanted stops,
+additional planner requests or ASR fallback attempts. Tests used a mock
+transport throughout. Results apply to these voices, offsets and loads.
+
+### Individual receipts in milliseconds
+
+For ten workers the three columns use the sentences above in order.
+
+| Command | Offset (ms) | Rain | Browser | Screen |
+| --- | ---: | ---: | ---: | ---: |
+| 停止 | 0 | 527.1 | 564.5 | 564.8 |
+| 停止 | 360 | 580.9 | 559.3 | 596.4 |
+| 停止 | 780 | 563.4 | 559.3 | 608.3 |
+| 暂停 | 0 | 650.7 | 666.2 | 650.2 |
+| 暂停 | 360 | 678.4 | 699.6 | 705.3 |
+| 暂停 | 780 | 712.6 | 695.1 | 685.3 |
+| Stop | 0 | 535.3 | 528.3 | 527.3 |
+| Stop | 360 | 568.9 | 563.7 | 592.9 |
+| Stop | 780 | 563.4 | 555.0 | 567.0 |
+
+For 96 workers the delayed columns include the background used.
+
+| Command | Clean | 360 ms | 780 ms |
+| --- | ---: | ---: | ---: |
+| 停止 | 526.8 | 843.6 (rain) | 557.2 (screen) |
+| 暂停 | 649.5 | 651.0 (browser) | 674.2 (rain) |
+| Stop | 529.6 | 647.3 (screen) | 559.9 (browser) |
+
+In the slowest 96-worker case the inline preview had no text. The live
+poll picked up 停止 at 842 ms. The host aborted the request at 843.2 ms
+and received the matching receipt at 843.6 ms. The mixed final 今天停止
+and the subsequent 一场雨 did not start another request.
+
+### Engine controls
+
+Before signing, the release binary matched all 27 command previews and
+returned no stop preview in 349 negative cases. These checks cover the
+inline preview only. The signed engine also passed nine real-time mixtures
+and ten controls with live status polling. Three sustained noise samples
+and 52 short fragment cases produced no onsets. Six isolated commands
+received a stop receipt within 650.1 ms.
+
+### Local reproduction
+
+To reproduce the mixed engine checks from the SuperPilot directory, set
+`SUPERPILOT_SENSEVOICE_DIR`, `SUPERPILOT_SHERPA_LIB_PATH` and `SP_ENGINE`
+to the local model directory, inference library and signed executable.
+Use trimmed synthetic 16 kHz mono PCM16 WAVs. Supply a background
+sentence at least 1.5 seconds long followed by optional unrelated phrases
+or similar-sounding words.
+
+```sh
+python3 tools/watch_latency.py "$SP_ENGINE" --mixed-words \
+  norm-stop.wav norm-pause.wav norm-en.wav background.wav \
+  straight.wav pavilion.wav stock.wav
+```
+
+## Quiet-room device recheck with engine c139b0e, 2026-12-27
 
 **Five of five physical controls passed.** The earlier anomalies from
 clips 4 and 5 did not recur in the quiet room. The one manual stop and

@@ -265,6 +265,22 @@ existing live epoch, generation and echo checks still apply. Waiting
 for that check is bounded to one 95 ms poll interval, even if another
 utterance needs a slow transcription.
 
+The daemon waits up to 120 ms for an inline preview. A slow result may
+still reach the regular status poll while the same utterance is active.
+Record an exact stop preview once when it cancels a task. Keep its mixed
+final transcript out of the planner. Start checking for a quieter tail
+immediately, then refresh the 1.2 second window when the final arrives.
+This covers slow decodes and a new onset in the same poll. During a
+running task, a foreground final of at least −29 dBFS also starts a check
+for a quieter tail, even if that speaker gave no command.
+
+Only the next onset within that window qualifies. If its peak is at least
+13.5 dB lower, require a directed follow-up before sending the segment to
+remote ASR or the planner. Apply the same rule while a stopped utterance
+has no final peak. The two levels follow the native detector's foreground
+and pause thresholds. Preserve active dictation, explicit wake words and
+corrections to a recent target. A new goal or voice session clears the check.
+
 The daemon accepts a stop scoped to that speech epoch once. It releases
 held inputs, stops the player and clears the HUD while preserving that
 utterance. Ordinary stops still reset audio. A subsequent local stop
