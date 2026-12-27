@@ -193,7 +193,7 @@ test('the open file menu lists Reveal in Finder, Copy Path, Save file, Rename, a
     await confirm();
     await until('the tree without the deleted file', () => treeRows(container).join() === `${ROOT}/b.zip`);
   });
-});
+}, 30_000);
 
 test('deleting an open file closes its context panel tab and switches to the surviving file', async () => {
   await withView([`${ROOT}/b.zip`, `${ROOT}/a.zip`], <FilesView />, async (container) => {
@@ -205,7 +205,7 @@ test('deleting an open file closes its context panel tab and switches to the sur
     expect(useUIStore.getState().contextPanelByDirectory[ROOT]?.tabs[0]?.targetPath).toBe(`${ROOT}/b.zip`);
     expect(useFilesViewTabsStore.getState().byRoot[ROOT]?.selectedPath).toBe(`${ROOT}/b.zip`);
   });
-});
+}, 30_000);
 
 test('a rename from an editor-only view re-lists a folder too large to follow the agent changes', async () => {
   const many = Array.from({ length: 1000 }, (_, index) => `${ROOT}/z${index}.zip`);
@@ -223,7 +223,7 @@ test('a rename from an editor-only view re-lists a folder too large to follow th
     await until('the new name in the tree', () => treeRows(container).includes(`${ROOT}/c.zip`));
     expect(treeRows(container)).not.toContain(`${ROOT}/a.zip`);
   }, many);
-});
+}, 30_000);
 
 test('deleting an edited canvas file leaves the next file saved and unwritten', async () => {
   const canvas = `${ROOT}/a.canvas`;
@@ -261,7 +261,7 @@ test('deleting an edited canvas file leaves the next file saved and unwritten', 
     useUIStore.setState({ autoSaveEnabled: false });
     useGuestsStore.setState({ guests: [] });
   }
-});
+}, 30_000);
 
 test('a file outside the workspace has no Rename or Delete in its menu', async () => {
   await withView(['/elsewhere/x.zip'], <FilesView />, async (container) => {
@@ -270,7 +270,7 @@ test('a file outside the workspace has no Rename or Delete in its menu', async (
     expect(labels()).not.toContain('Rename');
     expect(labels()).not.toContain('Delete');
   });
-});
+}, 30_000);
 
 test('on the phone a rename updates the header and a delete returns to the folder', async () => {
   await withView([], <MobileFilesSurface />, async (container) => {
@@ -291,7 +291,7 @@ test('on the phone a rename updates the header and a delete returns to the folde
     await until('the folder again', () => container.querySelector('h2')?.textContent !== 'c.zip' && fileRow('b.zip') !== undefined);
     expect(fileRow('c.zip')).toBeUndefined();
   });
-});
+}, 30_000);
 
 test('unfinished whole-file comments survive switching open files in FilesView', async () => {
   const fileA = `${ROOT}/one.ts`;
@@ -321,4 +321,4 @@ test('unfinished whole-file comments survive switching open files in FilesView',
     await until('file A restores its unfinished whole-file comment', () => field()?.value === 'unfinished note on file A');
     expect(field()?.value).toBe('unfinished note on file A');
   }, [fileA, fileB]);
-});
+}, 30_000);

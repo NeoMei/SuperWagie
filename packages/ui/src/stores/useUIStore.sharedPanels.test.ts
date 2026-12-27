@@ -165,6 +165,15 @@ describe('remembering panels per folder', () => {
     expect(enter('/a').sort()).toEqual([hub, 'workflows']);
   });
 
+  test('renaming an open file while panels are shared updates the remembered tab too', () => {
+    store().openContextFile('/a', '/a/old.ts');
+    store().setPanelsRememberedPerFolder('/a', false);
+    store().moveContextFilePaths('/a', '/a/old.ts', '/a/new.ts');
+    store().setPanelsRememberedPerFolder('/a', true);
+    const tabs = store().contextPanelByDirectory['/a']?.tabs.map((tab) => tab.targetPath);
+    expect(tabs).toEqual(['/a/new.ts']);
+  });
+
   test('safe start closes the panels of this launch only', () => {
     store().openContextSurface('/a', hub);
     store().setPanelsRememberedPerFolder('/a', false);
