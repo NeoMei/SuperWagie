@@ -408,6 +408,7 @@ export const readNormalizedPoint = (obj, imageSize = null) => {
     const imgW = Number(imageSize?.width || 0);
     const imgH = Number(imageSize?.height || 0);
     const looksLikePixels = forcePixelSpace || rawX > 1000 || rawY > 1000;
+    if (rawX < 0 || rawY < 0 || (looksLikePixels && (!(imgW > 0 && imgH > 0) || rawX >= imgW || rawY >= imgH))) return null;
     const nx = looksLikePixels && imgW > 10 ? (rawX / imgW) * 1000 : rawX;
     const ny = looksLikePixels && imgH > 10 ? (rawY / imgH) * 1000 : rawY;
     return {
@@ -426,7 +427,7 @@ export const readNormalizedPoint = (obj, imageSize = null) => {
       const px = Number(arr[0]);
       const py = Number(arr[1]);
       if (Number.isFinite(px) && Number.isFinite(py)) {
-        return scaleIfPixels(px, py, isPixelKey && Number(imageSize?.width || 0) > 1000);
+        return scaleIfPixels(px, py, isPixelKey);
       }
     }
   }

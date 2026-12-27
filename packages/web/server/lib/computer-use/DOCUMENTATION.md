@@ -106,8 +106,16 @@ or duplicate AX labels receive badges. An empty badge set uses the clean JPEG.
 On a first visual pass with at least 32 AX results and no identified modal,
 the native worker waits up to 100 ms from capture start for OCR. It reports
 a missed deadline explicitly and discards late results. Sparse and modal
-windows have a longer wait. Text-only planning and corrective reads request
-full OCR.
+windows have a 700 ms budget. A busy OCR worker defers the visual pass
+without starting another synchronous read. Text-only planning and
+corrective reads request full OCR.
+
+### Why badge priority differs from numbering
+
+The daemon allocates badges in region priority order. The table keeps reading
+order so its numbers agree with the image. The host scales pixel coordinates
+using both dimensions of the actual capture, including narrow or portrait
+windows. A normalized point keeps its original scale.
 
 Window gestures derive both endpoints from the current capture. The driver
 must confirm the same window and size before converting to screenshot pixels.

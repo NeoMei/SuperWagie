@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { desktopCommand, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
-import { translateGuiPlusToolCall } from './superpilot-runtime.js';
+import { readNormalizedPoint, translateGuiPlusToolCall } from './superpilot-runtime.js';
 import { nativeCommand } from './superpilot-native.js';
 
 const win = { pid: 12, window_id: 39, x: 100, y: 50, width: 800, height: 500, masked: false };
@@ -8,6 +8,18 @@ const ctx = { win, wins: [win], targets: [{ id: 9, cx: 300, cy: 300 }], bounds: 
   imageSize: { width: 1600, height: 1000 }, protectedOwner: () => false, goal: '读取剪贴板' };
 const gesture = (act) => JSON.parse(desktopCommand(act, ctx).slice('window_gesture '.length));
 const gui = (args) => translateGuiPlusToolCall({ name: 'computer', arguments: args }).actions[0];
+
+it('scales pixel coordinates on narrow windows and portrait captures independently of the long edge', () => {
+  for (const [width, height] of [[800, 600], [900, 1600], [1600, 900], [1000, 400]]) {
+    const size = { width, height };
+    const click = gui({ action: 'click', coordinate: [width / 2, height / 2] });
+    expect(readNormalizedPoint(click, size)).toEqual({ nx: 500, ny: 500 });
+    expect(readNormalizedPoint({ point: [500, 500] }, size)).toEqual({ nx: 500, ny: 500 });
+    expect(readNormalizedPoint({ coordinate: [width, 10] }, size)).toBeNull();
+    expect(readNormalizedPoint({ coordinate: [-1, 10] }, size)).toBeNull();
+  }
+  expect(readNormalizedPoint({ coordinate: [100, 100] })).toBeNull();
+});
 
 it('scopes drags and menu hover to the captured window in both coordinate spaces', () => {
   expect(gesture({ type: 'drag', target_id: 9, to_point: [800, 700] })).toMatchObject({
