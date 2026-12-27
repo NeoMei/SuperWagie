@@ -402,18 +402,24 @@ saved order, so it comes back where the user put it.
 The default order is by durability:
 
 1. **Session** (goal, context, cost), **Project** (attention, branch,
-   changes, PR, checks), **Usage**, and **Turn stats** (session telemetry:
+   changes, PR, checks), **Recap**, **Usage**, and **Turn stats** (session telemetry:
    throughput, duration, TTFT, cache hit rate) — true for as long as the session
    is open. Usage sits here rather than lower down because a spent quota stops the
    work outright;
 2. **Subagents** and **Workflows** — what is happening right now;
 3. **MCP**, **Pinned messages**, **Context sources** — supporting material.
 
+Recap shows the session's last complete summary across turns, replacing the text
+in place when a newer summary arrives. It starts expanded, keeps the user's fold
+state across updates, and hides when recap generation is disabled, no summary
+exists, or the session is reverted.
+
 The sections dialog has drag handles for changing this order, including hidden
 sections. A drop updates the panel immediately. `workStatusSectionOrder` is a
 profile preference persisted through the settings registry and the local UI
 store. Missing or empty order uses the default; duplicate and obsolete ids are
-discarded, and newly introduced sections append in default order. Visibility
+discarded, and newly introduced sections append in default order. Saved orders
+missing Recap place it right after the later of Session and Project. Visibility
 changes never alter positions.
 
 `WorkStatusPrimaryGroup` supplies Session and Project through a composition

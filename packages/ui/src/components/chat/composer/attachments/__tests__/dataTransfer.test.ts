@@ -5,6 +5,7 @@ import {
     collectDroppedFiles,
     hasDraggedFiles,
     INTERNAL_FILE_PATH_TYPE,
+    separateDroppedFolders,
 } from '../dataTransfer';
 
 /** A minimal DataTransfer stand-in; only what the helpers read is modelled. */
@@ -12,7 +13,7 @@ function fakeTransfer(options: {
     types?: string[];
     data?: Record<string, string>;
     files?: File[];
-    items?: Array<{ kind: string; file?: File }>;
+    items?: Array<{ kind: string; file?: File; isDirectory?: boolean }>;
     throwOnGetData?: boolean;
 }): DataTransfer {
     const data = options.data ?? {};
@@ -22,6 +23,9 @@ function fakeTransfer(options: {
         items: (options.items ?? []).map((item) => ({
             kind: item.kind,
             getAsFile: () => item.file ?? null,
+            webkitGetAsEntry: item.isDirectory !== undefined
+                ? () => ({ isDirectory: item.isDirectory })
+                : undefined,
         })),
         getData: (type: string) => {
             if (options.throwOnGetData) throw new Error('unavailable during dragover');
@@ -133,5 +137,31 @@ describe('collectDroppedFileUris', () => {
     test('a transfer without getData yields nothing', () => {
         expect(collectDroppedFileUris({} as DataTransfer)).toEqual([]);
         expect(collectDroppedFileUris(null)).toEqual([]);
+    });
+});
+
+describe('separateDroppedFolders', () => {
+    test('separates folder entries from regular file entries during drop', () => {
+        const dir = file('docs');
+        const readme = file('README.md');
+        const transfer = fakeTransfer({
+            types: ['Files'],
+            files: [dir, readme],
+            items: [
+                { kind: 'file', file: dir, isDirectory: true },
+                { kind: 'file', file: readme, isDirectory: false },
+            ],
+        });
+
+        const result = separateDroppedFolders(transfer);
+        expect(result.folders.map((entry) => entry.name)).toEqual(['docs']);
+        expect(result.files.map((entry) => entry.name)).toEqual(['README.md']);
+    });
+
+    test('falls back to collectDroppedFiles when no folder entries are present', () => {
+        const readme = file('README.md');
+        const result = separateDroppedFolders(fakeTransfer({ files: [readme] }));
+        expect(result.folders).toEqual([]);
+        expect(result.files.map((entry) => entry.name)).toEqual(['README.md']);
     });
 });

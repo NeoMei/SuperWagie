@@ -43,6 +43,8 @@ import { dispatchNavigationRelease } from '../lib/scroll/timelineScrollIntent';
 
 const MARK_HIGHLIGHT = 'oc-chat-quote';
 const FOCUS_HIGHLIGHT = 'oc-chat-quote-focus';
+const QUESTION_HIGHLIGHT = 'oc-chat-question';
+const QUESTION_HIGHLIGHT_STYLE_ATTR = 'data-oc-chat-question-highlight';
 const FLASH_DURATION_MS = 1600;
 // Hover must rest on a mark before its popover opens, so reading across the
 // text does not flicker popovers; leaving gets a grace period to reach it.
@@ -54,8 +56,21 @@ const REVEAL_ATTEMPTS = 10;
 
 const supportsHighlights = (): boolean => 'Highlight' in window && 'highlights' in CSS;
 
+function ensureQuestionHighlightStyles(): void {
+    if (!('document' in globalThis) || !globalThis.document?.head) return;
+    const doc = globalThis.document;
+    if (doc.head.querySelector(`style[${QUESTION_HIGHLIGHT_STYLE_ATTR}]`)) return;
+    const style = doc.createElement('style');
+    style.setAttribute(QUESTION_HIGHLIGHT_STYLE_ATTR, '');
+    style.textContent = [
+        `::highlight(${QUESTION_HIGHLIGHT}) { background-color: color-mix(in srgb, var(--status-info) 22%, transparent); }`,
+        `.dark ::highlight(${QUESTION_HIGHLIGHT}) { background-color: color-mix(in srgb, var(--status-info) 34%, transparent); }`,
+    ].join('\n');
+    doc.head.appendChild(style);
+}
+
 /** Who painted a set of ranges; each owner replaces only its own. */
-type PaintOwner = { readonly layer: 'marks' | 'focus' | 'flash' };
+type PaintOwner = { readonly layer: 'marks' | 'focus' | 'flash' | 'questions' };
 
 // One registry entry per highlight name, merged across owners: several chat
 // columns can be on screen, and CSS.highlights holds one Highlight per name.
@@ -63,6 +78,9 @@ const paintedRanges = new Map<string, Map<PaintOwner, Range[]>>();
 
 function paint(name: string, owner: PaintOwner, ranges: Range[]): void {
     if (!supportsHighlights()) return;
+    if (name === QUESTION_HIGHLIGHT && ranges.length > 0) {
+        ensureQuestionHighlightStyles();
+    }
     const owners = paintedRanges.get(name) ?? new Map<PaintOwner, Range[]>();
     if (ranges.length > 0) {
         owners.set(owner, ranges);
@@ -164,6 +182,7 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
         marks: { layer: 'marks' } satisfies PaintOwner,
         focus: { layer: 'focus' } satisfies PaintOwner,
         flash: { layer: 'flash' } satisfies PaintOwner,
+        questions: { layer: 'questions' } satisfies PaintOwner,
     }));
     // Who publishes this column's marks to the pages' frames.
     const [pageOwner] = React.useState(() => Symbol('page marks owner'));
@@ -194,17 +213,23 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
             frame = null;
             const marked: Range[] = [];
             const focused: Range[] = [];
+            const questions: Range[] = [];
             ranges.clear();
             for (const mark of marks) {
                 if (mark.anchor.page) continue;
                 const parts = resolveChatQuoteRanges(findChatQuoteRoots(scrollNode, mark.messageId), mark.anchor);
                 if (!parts) continue;
+                if (mark.tone === 'question') {
+                    questions.push(...parts);
+                    continue;
+                }
                 ranges.set(mark.id, parts);
                 marked.push(...parts);
                 if (mark.id === focusedMarkId) focused.push(...parts);
             }
             paint(MARK_HIGHLIGHT, owners.marks, marked);
             paint(FOCUS_HIGHLIGHT, owners.focus, focused);
+            paint(QUESTION_HIGHLIGHT, owners.questions, questions);
         };
 
         // Streaming rewrites the live message many times a second; only
@@ -228,6 +253,7 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
             ranges.clear();
             paint(MARK_HIGHLIGHT, owners.marks, []);
             paint(FOCUS_HIGHLIGHT, owners.focus, []);
+            paint(QUESTION_HIGHLIGHT, owners.questions, []);
         };
     }, [focusedMarkId, marks, owners, scrollNode]);
 
@@ -435,11 +461,6 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
         }, POPOVER_CLOSE_DELAY_MS);
     }, []);
 
-    const cancelClose = React.useCallback(() => {
-        if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = null;
-    }, []);
-
     // A mark that was sent, removed or dropped from the list closes its popover.
     React.useEffect(() => {
         if (popover && !openMark) closePopover();
@@ -521,17 +542,19 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
         const handlePointerMove = (event: PointerEvent) => {
             // A page mark's popover opened by click stays until a click elsewhere.
             if (event.pointerType !== 'mouse' || editingRef.current || popoverRef.current?.measure) return;
-            if (isInPopoverCorridor(event.clientX, event.clientY)
+            if ((event.target instanceof Node && popoverElementRef.current?.contains(event.target))
+                || isInPopoverCorridor(event.clientX, event.clientY)
                 || markAtPoint(rangesRef.current, event.clientX, event.clientY) === openMarkId) {
-                cancelClose();
+                clearTimers();
             } else {
                 scheduleClose();
             }
         };
         const handlePressOutside = (event: PointerEvent) => {
-            // SAFETY: a pointer event target inside the document is always a
-            // Node; `contains` only needs that.
-            if (popoverElementRef.current?.contains(event.target as Node)) return;
+            if (event.target instanceof Node && popoverElementRef.current?.contains(event.target)) {
+                clearTimers();
+                return;
+            }
             if (markAtPoint(rangesRef.current, event.clientX, event.clientY) === openMarkId) return;
             closePopover();
         };
@@ -546,9 +569,9 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
             document.removeEventListener('pointerdown', handlePressOutside);
             document.removeEventListener('pointermove', handlePointerMove, { capture: true });
         };
-    }, [cancelClose, closePopover, isInPopoverCorridor, openMarkId, scheduleClose]);
+    }, [clearTimers, closePopover, isInPopoverCorridor, openMarkId, scheduleClose]);
 
-    return popover && openMark ? (
+    return popover && openMark && !openMark.readOnly && openMark.updateComment && openMark.remove ? (
         <ChatQuoteMarkPopover
             ref={popoverElementRef}
             anchorRect={popover.rect}
@@ -558,7 +581,7 @@ export const ChatQuoteHighlightLayer = React.memo(function ChatQuoteHighlightLay
             onEditingChange={setEditing}
             onSave={openMark.updateComment}
             onRemove={() => {
-                openMark.remove();
+                openMark.remove?.();
                 closePopover();
             }}
         />

@@ -15,6 +15,7 @@ import type { I18nKey } from '@/lib/i18n/messages/en';
 export const WORK_STATUS_SECTION_IDS = [
   'session',
   'repository',
+  'recap',
   'usage',
   'telemetry',
   'tasks',
@@ -30,6 +31,7 @@ export type WorkStatusSectionId = (typeof WORK_STATUS_SECTION_IDS)[number];
 export const WORK_STATUS_SECTION_LABEL_KEYS = {
   session: 'chat.workStatus.section.session',
   repository: 'chat.workStatus.section.project',
+  recap: 'chat.workStatus.section.recap',
   usage: 'chat.workStatus.section.usage',
   telemetry: 'chat.workStatus.section.telemetry',
   tasks: 'chat.workStatus.section.tasks',
@@ -68,7 +70,7 @@ const readStoredSectionId = (value: unknown): WorkStatusPanelSectionId | null =>
   return parsed.success ? parsed.data : null;
 };
 
-/** Preserve chosen positions, discard obsolete ids, and append newly added built-in sections. */
+/** Preserve chosen positions, discard obsolete ids, and insert newly added built-in sections. */
 export const sanitizeWorkStatusSectionOrder = (value: readonly string[] | null | undefined): WorkStatusPanelSectionId[] => {
   const ordered = new Set<WorkStatusPanelSectionId>();
   if (Array.isArray(value)) {
@@ -77,8 +79,17 @@ export const sanitizeWorkStatusSectionOrder = (value: readonly string[] | null |
       if (id) ordered.add(id);
     }
   }
-  for (const id of WORK_STATUS_SECTION_IDS) ordered.add(id);
-  return [...ordered];
+  const order = [...ordered];
+  for (const id of WORK_STATUS_SECTION_IDS) {
+    if (ordered.has(id)) continue;
+    const at = id === 'recap'
+      ? Math.max(order.indexOf('session'), order.indexOf('repository'))
+      : -1;
+    if (at === -1) order.push(id);
+    else order.splice(at + 1, 0, id);
+    ordered.add(id);
+  }
+  return order;
 };
 
 /**
