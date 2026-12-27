@@ -80,9 +80,10 @@ starts one). Each message id is handled once; a session
 already in work reads nothing from OpenCode. No Jev: until 2026-10, Jev judged
 whether a message started work, and every session now counts instead.
 
-A session carrying `metadata.openchamber.xuangene.taskId` never opens in work;
-the host writes that key when it creates a task session, and the task panel
-owns the session.
+A session carrying `metadata.openchamber.xuangene.taskId` or
+`metadata.openchamber.xuangene.projectGroup` never opens in work; the host
+writes that key when it creates a task or project-group session, and the task
+panel owns the session.
 
 ## When Jev is asked
 

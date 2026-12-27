@@ -1106,6 +1106,21 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     ...visibleSessionCountByGroup,
     ...visibleActivityCountByKey,
   ]), [visibleActivityCountByKey, visibleSessionCountByGroup]);
+  // Xuangene's directory folders list their local sessions from every active
+  // root session, whether or not the directory is an OpenChamber project.
+  const xuangeneLocalNodesByDirectory = React.useMemo(() => {
+    const byDirectory = new Map<string, SessionNode[]>();
+    for (const session of collection.rootSessions) {
+      if (session.time?.archived || isChatDirectoryPath(session.directory)) continue;
+      const directory = normalizePath(session.directory ?? null);
+      if (!directory) continue;
+      const node = buildActiveSessionNode(collection.childrenMap, session);
+      const list = byDirectory.get(directory);
+      if (list) list.push(node);
+      else byDirectory.set(directory, [node]);
+    }
+    return byDirectory;
+  }, [collection.childrenMap, collection.rootSessions]);
   const sidebarRowModel = React.useMemo(() => buildSessionSidebarRowModel({
     mode: view.hasSessionSearchQuery ? 'search' : 'normal',
     viewMode: timelineMode ? 'timeline' : 'projects',
@@ -1142,6 +1157,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     runIndex,
     xuangene,
     collapsedXuangene: projectView.collapsedXuangene,
+    xuangeneLocalNodesByDirectory,
     sidebarSections: customSectionsEnabled ? {
       visible: visibleSections,
       customItemsById,
@@ -1149,7 +1165,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       claimedSessionIds,
       claimedProjectIds: sectionMembership.claimedProjectIds,
     } : undefined,
-  }), [runIndex, chatGroup, showChatsSection, projectView.collapsedActivities, projectView.collapsedCategories, projectView.collapsedXuangene, xuangene, timelineItems, timelineMode, listSessionGrouping, pinnedItems, workItems, zoneSessionIds, detailedZoneRows, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupSearchDataByGroup, groupStatusByKey, orderedSectionsForRender, projectSections, projectView.collapsedGroups, projectView.collapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.normalizedSessionSearchQuery, view.showOnlyMainWorkspace, view.useGroupedSections, visibleCountByContainer, configuredSessionBatchSize, customSectionsEnabled, visibleSections, customItemsById, sectionMembership.projectGroups, claimedSessionIds, sectionMembership.claimedProjectIds]);
+  }), [runIndex, chatGroup, showChatsSection, projectView.collapsedActivities, projectView.collapsedCategories, projectView.collapsedXuangene, xuangene, xuangeneLocalNodesByDirectory, timelineItems, timelineMode, listSessionGrouping, pinnedItems, workItems, zoneSessionIds, detailedZoneRows, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupSearchDataByGroup, groupStatusByKey, orderedSectionsForRender, projectSections, projectView.collapsedGroups, projectView.collapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.normalizedSessionSearchQuery, view.showOnlyMainWorkspace, view.useGroupedSections, visibleCountByContainer, configuredSessionBatchSize, customSectionsEnabled, visibleSections, customItemsById, sectionMembership.projectGroups, claimedSessionIds, sectionMembership.claimedProjectIds]);
   React.useEffect(() => {
     onSearchMatchCountChange(sidebarRowModel.searchMatchCount);
   }, [onSearchMatchCountChange, sidebarRowModel.searchMatchCount]);
