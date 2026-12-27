@@ -24,6 +24,7 @@ import {
   readNormalizedPoint,
   resolvePointWithAxSnap,
   resolveSpokenUrlTarget,
+  translateGuiPlusToolCall,
 } from './superpilot-runtime.js';
 import {
   BROWSERSKILL_GUEST_ID,
@@ -1423,6 +1424,140 @@ describe('computer-use config ownership', () => {
       expect(userEntries[0]?.text).toBe(spokenGoal);
       expect(afterDel.feed.some((f) => f.text.includes('三击整行选中并退格删除'))).toBe(true);
       expect(afterDel.feed[afterDel.feed.length - 1]?.text).toBe('已帮你删除第二行文字。');
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it('supports gui-plus <tool_call> & pixel coordinates, negotiates gui-plus -> qwen3-vl-plus + qwen3.6-plus System-2 thinking, and executes native AXMenuBar click_menu', async () => {
+    // 1. Native Alibaba Bailian `gui-plus` <tool_call> & pixel/point_2d/box_2d coordinate parsing
+    const parsedGuiPlus = extractJsonFromText(
+      'Action: 点击新建按钮\n<tool_call>\n{"name":"computer_use","arguments":{"action":"left_click","coordinate":[1200,450]}}\n</tool_call>',
+    );
+    expect(parsedGuiPlus?.actions?.[0]?.type).toBe('click');
+    expect(readNormalizedPoint(parsedGuiPlus.actions[0], { width: 1600, height: 900 })).toEqual({
+      nx: 750,
+      ny: 500,
+    });
+    expect(readNormalizedPoint({ point_2d: [760, 770] })).toEqual({ nx: 760, ny: 770 });
+    expect(readNormalizedPoint({ box_2d: [200, 100, 400, 300] })).toEqual({ nx: 300, ny: 200 });
+    expect(
+      translateGuiPlusToolCall({ name: 'computer_use', arguments: { action: 'terminate', status: 'success' } })?.done,
+    ).toBe(true);
+
+    // 2. Destructive guardrail protects `click_menu` against unrequested Trash/Delete menu calls
+    expect(
+      isUnrequestedDestructiveAction({
+        goal: '新建一篇笔记',
+        actType: 'click_menu',
+        menu: '文件 > 移到废纸篓',
+      }).blocked,
+    ).toBe(true);
+    expect(
+      isUnrequestedDestructiveAction({
+        goal: '新建一篇笔记',
+        actType: 'click_menu',
+        menu: '文件 > 新建笔记',
+      }).blocked,
+    ).toBe(false);
+
+    const bundledSuperPilotDir = fileURLToPath(
+      new URL('../../../../electron/resources/superpilot', import.meta.url),
+    );
+    const bundledBin = path.join(bundledSuperPilotDir, process.platform === 'win32' ? 'superpilot.exe' : 'superpilot');
+    if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(bundledBin)) {
+      return;
+    }
+
+    const root = makeTempRoot();
+    const dataDir = path.join(root, 'data');
+    const mcp = makeMcpStore();
+    const requestedModels = [];
+    let chatCallIdx = 0;
+
+    const runtime = createComputerUseRuntime({
+      openchamberDataDir: dataDir,
+      opencodeConfigDir: path.join(root, 'opencode-config'),
+      platform: 'darwin',
+      arch: 'arm64',
+      env: {
+        ...process.env,
+        HOME: root,
+        OPENCHAMBER_RUNTIME: 'desktop',
+        SUPERPILOT_HUD_DISABLED: '1',
+        SUPERPILOT_TTS_DISABLED: '1',
+        OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: bundledSuperPilotDir,
+      },
+      ...mcp,
+      superPilotOverrides: {
+        fetchImpl: async (url, opts) => {
+          if (String(url).endsWith('/models')) {
+            return new Response(
+              JSON.stringify({
+                data: [
+                  { id: 'qwen-vl-ocr', category: 'vision', input_modalities: ['text', 'image'] },
+                  { id: 'qwen3-vl-plus', category: 'vision', input_modalities: ['text', 'image'] },
+                  { id: 'qwen3.6-plus', category: 'chat', operations: ['chat'] },
+                ],
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            );
+          }
+          if (String(url).includes('/chat/completions')) {
+            const body = JSON.parse(opts?.body || '{}');
+            requestedModels.push(body.model);
+            if (body.model === 'gui-plus') {
+              return new Response(JSON.stringify({ error: 'model_not_allowed' }), { status: 403 });
+            }
+            chatCallIdx += 1;
+            const plan =
+              chatCallIdx === 1
+                ? '{"intent":"execute","thought":"通过原生顶栏菜单直接新建","expected_change":"新建空白页","plan_steps":["1. 触发原生菜单新建","2. 核对完成"],"done":false,"step_label":"菜单直调新建","actions":[{"type":"click_menu","menu":"文件 > 新建"}],"reply":""}'
+                : '{"intent":"execute","thought":"已完成新建","done":true,"step_label":"完成校验","actions":[{"type":"none"}],"reply":"已通过原生顶栏菜单完成新建。"}';
+            return new Response(
+              JSON.stringify({ choices: [{ message: { content: plan } }] }),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            );
+          }
+          return new Response('{}', { status: 200 });
+        },
+        resolveUniHubBinding: async () => ({
+          baseUrl: 'https://llmrouter.quukk.com/v1',
+          apiKey: 'uh-test-gui-plus-negotiate',
+          fastModel: 'gui-plus',
+          verifyModel: 'qwen3.6-plus',
+          asrModel: 'qwen3-asr-flash',
+          ttsModel: 'qwen3-tts-flash',
+        }),
+      },
+    });
+
+    try {
+      await runtime.initializeAtStartup();
+      await runtime.superpilot.setMode('dry_run');
+
+      // Verify `pilot.inspect_screen` exposes 1600px `image_size` and `menu_items` array natively
+      const snap = await runtime.superpilot.inspectScreen({
+        force: true,
+        include_jpeg_b64: true,
+        include_ax: true,
+        include_som: true,
+      });
+      expect(Array.isArray(snap.menu_items)).toBe(true);
+      expect(Number(snap.image_size?.width)).toBeGreaterThan(100);
+
+      // Compound goal triggers System-2 Thinking on Step 1 (`qwen3.6-plus`) and System-1 (`qwen3-vl-plus`, negotiated from `gui-plus` 403) on Step 2!
+      const st = await runtime.superpilot.sendChat({
+        text: '在 Antigravity 犇马演练窗口新建文档，然后确认新建完成',
+        attachScreen: true,
+        viaVoice: false,
+      });
+      expect(requestedModels).toContain('qwen3.6-plus');
+      expect(requestedModels).toContain('qwen3-vl-plus');
+      expect(st.fastModel).toBe('qwen3-vl-plus');
+      expect(st.verifyModel).toBe('qwen3.6-plus');
+      expect(st.feed.some((f) => String(f.tierBadge || '').includes('原生 AXMenuBar 直调'))).toBe(true);
+      expect(st.feed[st.feed.length - 1]?.text).toBe('已通过原生顶栏菜单完成新建。');
     } finally {
       await runtime.stop();
     }

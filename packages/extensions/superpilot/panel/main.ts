@@ -1273,10 +1273,10 @@ function render(forceScrollBottom = false): void {
     <div class="card">
       <div class="row between">
         <span class="sec-title">${escapeHtml(t('title'))}${view.version ? ` · v${escapeHtml(view.version)}` : ''}</span>
-        <span class="meta">${escapeHtml(view.fastModel)}</span>
+        <span class="meta">${escapeHtml(view.fastModel)}${view.verifyModel && view.verifyModel !== view.fastModel ? ` + ${escapeHtml(view.verifyModel)}` : ''}</span>
       </div>
       <div class="meta">${escapeHtml(t('subtitle'))}</div>
-      <div class="meta">${escapeHtml(t('unihubManaged'))}（VLM: ${escapeHtml(view.fastModel)} · ASR: ${escapeHtml(view.asrModel)} · TTS: ${escapeHtml(view.ttsModel)}）</div>
+      <div class="meta">${escapeHtml(t('unihubManaged'))}（CUA: ${escapeHtml(view.fastModel)}${view.verifyModel && view.verifyModel !== view.fastModel ? ` / 纠错: ${escapeHtml(view.verifyModel)}` : ''} · ASR: ${escapeHtml(view.asrModel)} · TTS: ${escapeHtml(view.ttsModel)}）</div>
       <div class="acts">
         <button type="button" class="btn pri" data-act="start" ${disabled ? 'disabled' : ''}>${escapeHtml(view.running ? t('restartDaemon') : t('startDaemon'))}</button>
         ${view.running ? `<button type="button" class="btn" data-act="stop" ${disabled ? 'disabled' : ''}>${escapeHtml(t('stopDaemon'))}</button>` : ''}

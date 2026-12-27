@@ -281,40 +281,151 @@ export const extractContextualForegroundIntent = (rawText) => {
   return null;
 };
 
+export const translateGuiPlusToolCall = (toolObj, actionThought = '') => {
+  if (!toolObj || typeof toolObj !== 'object') return null;
+  const fnName = String(toolObj.name || toolObj.function?.name || '').toLowerCase();
+  let args = toolObj.arguments ?? toolObj.function?.arguments ?? toolObj;
+  if (typeof args === 'string') {
+    try {
+      args = JSON.parse(args);
+    } catch {
+      return null;
+    }
+  }
+  if (!args || typeof args !== 'object' || typeof args.intent === 'string') return null;
+  if (!fnName.includes('computer') && typeof args.action !== 'string') return null;
+
+  const rawAct = String(args.action || '').toLowerCase();
+  const coord = Array.isArray(args.coordinate) ? args.coordinate : (Array.isArray(args.point) ? args.point : []);
+  const thought = String(actionThought || args.thought || rawAct || 'GUI 动作').trim().slice(0, 80);
+
+  if (rawAct === 'terminate' || rawAct === 'finish' || rawAct === 'done') {
+    const statusOk = String(args.status || 'success').toLowerCase() !== 'failure';
+    return {
+      intent: 'execute',
+      thought,
+      plan_steps: [],
+      done: true,
+      step_label: '任务完成校验',
+      actions: [{ type: 'none' }],
+      reply: String(args.text || args.reply || (statusOk ? '已完成屏幕操作。' : '未能确认目标界面状态。')),
+    };
+  }
+
+  let mapped = { type: 'none' };
+  if (rawAct === 'left_click' || rawAct === 'click') {
+    mapped = { type: 'click', coordinate: coord };
+  } else if (rawAct === 'double_click') {
+    mapped = { type: 'double_click', coordinate: coord };
+  } else if (rawAct === 'triple_click') {
+    mapped = { type: 'triple_click', coordinate: coord };
+  } else if (rawAct === 'right_click') {
+    mapped = { type: 'right_click', coordinate: coord };
+  } else if (rawAct === 'type' || rawAct === 'input_text') {
+    mapped = coord.length >= 2
+      ? { type: 'type_into', coordinate: coord, text: String(args.text || ''), press_enter: Boolean(args.press_enter) }
+      : { type: 'type', text: String(args.text || ''), press_enter: Boolean(args.press_enter) };
+  } else if (rawAct === 'key' || rawAct === 'hotkey' || rawAct === 'press' || rawAct === 'key_press') {
+    const keys = Array.isArray(args.keys) ? args.keys.join('+') : String(args.keys || args.key || args.text || '');
+    mapped = { type: 'press', keys };
+  } else if (rawAct === 'scroll' || rawAct === 'hscroll') {
+    const px = Number(args.pixels ?? args.amount ?? -5);
+    mapped = {
+      type: 'scroll',
+      coordinate: coord,
+      direction: px > 0 ? 'up' : 'down',
+      amount: Math.max(1, Math.min(20, Math.round(Math.abs(px) >= 40 ? Math.abs(px) / 60 : Math.abs(px) || 5))),
+    };
+  } else if (rawAct === 'wait') {
+    mapped = { type: 'wait', ms: Math.max(200, Math.min(2000, Number(args.time ? Number(args.time) * 1000 : args.ms || 600))) };
+  } else if (rawAct === 'mouse_move' || rawAct === 'move') {
+    mapped = { type: 'point', coordinate: coord, text: thought };
+  }
+
+  return {
+    intent: 'execute',
+    thought,
+    plan_steps: [],
+    done: false,
+    step_label: thought.slice(0, 36),
+    actions: [mapped],
+    reply: '',
+  };
+};
+
 export const extractJsonFromText = (raw) => {
   if (typeof raw !== 'string' || !raw.trim()) return null;
   const repairVlmQuirks = (str) =>
     str
-      // Qwen3-VL frequently emits `"nx":450,250` (omitting `"ny":`) when outputting 2D coordinates
+      // Qwen3-VL / GUI-Plus occasionally emits `"nx":450,250` (omitting `"ny":`) when outputting 2D coordinates
       .replace(/"nx"\s*:\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?=\s*[,}])/g, '"nx":$1,"ny":$2')
       .replace(/"x"\s*:\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?=\s*[,}])/g, '"x":$1,"y":$2')
       .replace(/,\s*([}\]])/g, '$1');
 
+  // 1. Native Alibaba Bailian `gui-plus` `<tool_call>...</tool_call>` XML wrapper support
+  const toolCallMatch = raw.match(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/i);
+  if (toolCallMatch?.[1]) {
+    const actionHdr = raw.slice(0, toolCallMatch.index).replace(/^Action\s*:\s*/i, '').trim();
+    try {
+      const tcObj = JSON.parse(repairVlmQuirks(toolCallMatch[1].trim()));
+      const translated = translateGuiPlusToolCall(tcObj, actionHdr);
+      if (translated) return translated;
+    } catch {}
+  }
+
   const cleaned = repairVlmQuirks(raw.replace(/```json|```/gi, '').trim());
   try {
-    return JSON.parse(cleaned);
+    const direct = JSON.parse(cleaned);
+    if (direct && typeof direct === 'object' && !Array.isArray(direct)) {
+      return translateGuiPlusToolCall(direct) || direct;
+    }
   } catch {}
   const start = cleaned.indexOf('{');
   const end = cleaned.lastIndexOf('}');
   if (start !== -1 && end > start) {
     try {
-      return JSON.parse(repairVlmQuirks(cleaned.slice(start, end + 1)));
+      const sub = JSON.parse(repairVlmQuirks(cleaned.slice(start, end + 1)));
+      if (sub && typeof sub === 'object' && !Array.isArray(sub)) {
+        return translateGuiPlusToolCall(sub) || sub;
+      }
     } catch {}
   }
   return null;
 };
 
-export const readNormalizedPoint = (obj) => {
+export const readNormalizedPoint = (obj, imageSize = null) => {
   if (!obj || typeof obj !== 'object') return null;
-  if (Array.isArray(obj.point) && obj.point.length >= 2) {
-    const px = Number(obj.point[0]);
-    const py = Number(obj.point[1]);
-    if (Number.isFinite(px) && Number.isFinite(py)) {
-      return {
-        nx: Math.max(0, Math.min(1000, px)),
-        ny: Math.max(0, Math.min(1000, py)),
-      };
+  const scaleIfPixels = (rawX, rawY, forcePixelSpace = false) => {
+    const imgW = Number(imageSize?.width || 0);
+    const imgH = Number(imageSize?.height || 0);
+    const looksLikePixels = forcePixelSpace || rawX > 1000 || rawY > 1000;
+    const nx = looksLikePixels && imgW > 10 ? (rawX / imgW) * 1000 : rawX;
+    const ny = looksLikePixels && imgH > 10 ? (rawY / imgH) * 1000 : rawY;
+    return {
+      nx: Math.max(0, Math.min(1000, Math.round(nx))),
+      ny: Math.max(0, Math.min(1000, Math.round(ny))),
+    };
+  };
+
+  for (const [key, isPixelKey] of [
+    ['point', false],
+    ['point_2d', false],
+    ['coordinate', true],
+  ]) {
+    const arr = obj[key];
+    if (Array.isArray(arr) && arr.length >= 2) {
+      const px = Number(arr[0]);
+      const py = Number(arr[1]);
+      if (Number.isFinite(px) && Number.isFinite(py)) {
+        return scaleIfPixels(px, py, isPixelKey && Number(imageSize?.width || 0) > 1000);
+      }
     }
+  }
+  const box = Array.isArray(obj.box_2d) ? obj.box_2d : (Array.isArray(obj.bbox) ? obj.bbox : null);
+  if (box && box.length >= 4 && box.slice(0, 4).every((v) => Number.isFinite(Number(v)))) {
+    const cx = (Number(box[0]) + Number(box[2])) / 2;
+    const cy = (Number(box[1]) + Number(box[3])) / 2;
+    return scaleIfPixels(cx, cy, false);
   }
   if (typeof obj.nx === 'number' && typeof obj.ny === 'number') {
     return {
@@ -333,8 +444,9 @@ export const resolvePointWithAxSnap = (
   captureOriginX = 0,
   captureOriginY = 0,
   maxSnapDistancePx = 95,
+  imageSize = null,
 ) => {
-  const normPt = readNormalizedPoint(obj);
+  const normPt = readNormalizedPoint(obj, imageSize);
   const visPt = normPt
     ? {
         cx: Math.round(captureOriginX + (normPt.nx / 1000) * captureW),
@@ -386,6 +498,7 @@ export const isUnrequestedDestructiveAction = ({
   goal = '',
   actType = '',
   keys = '',
+  menu = '',
   stepLabel = '',
   thought = '',
 } = {}) => {
@@ -405,6 +518,13 @@ export const isUnrequestedDestructiveAction = ({
     return {
       blocked: true,
       reason: `已拦截未经授权的删除动作（${normAct}），严禁在未要求删除时抹除已有文档内容。`,
+    };
+  }
+
+  if (normAct === 'click_menu' && /(删除|移除|废纸篓|回收站|清空|清除|抹掉|剪切|move to trash|\bdelete\b|\bclear\b|\bcut\b)/i.test(String(menu || ''))) {
+    return {
+      blocked: true,
+      reason: `已拦截未经授权的高危菜单命令（${menu}），严禁抹除已有文档或文件。`,
     };
   }
 
@@ -1133,7 +1253,8 @@ export const createSuperPilotRuntime = ({
       if (resolved) {
         lastResolvedUniHubMeta = {
           unihubMode: resolved.unihubMode || (resolved.apiKey ? 'account_key' : 'unconfigured'),
-          fastModel: resolved.fastModel || 'qwen3-vl-plus',
+          fastModel: cachedAuthorizedPlanner?.model || resolved.fastModel || 'gui-plus',
+          verifyModel: cachedAuthorizedPlanner?.thinkingModel || resolved.verifyModel || 'qwen3.6-plus',
           asrModel: resolved.asrModel || 'qwen3-asr-flash',
           ttsModel: resolved.ttsModel || 'qwen3-tts-flash',
         };
@@ -1141,8 +1262,8 @@ export const createSuperPilotRuntime = ({
       await rpcCall('pilot.configure_unihub', {
         base_url: resolved?.baseUrl || 'https://llmrouter.quukk.com/v1',
         api_key: resolved?.apiKey || null,
-        fast_model: resolved?.fastModel || 'qwen3-vl-plus',
-        verify_model: resolved?.verifyModel || 'qwen3-vl-plus',
+        fast_model: cachedAuthorizedPlanner?.model || resolved?.fastModel || 'gui-plus',
+        verify_model: cachedAuthorizedPlanner?.thinkingModel || resolved?.verifyModel || 'qwen3.6-plus',
         asr_model: resolved?.asrModel || 'qwen3-asr-flash',
       });
     } catch (err) {
@@ -1658,17 +1779,51 @@ export const createSuperPilotRuntime = ({
     }
   };
 
+  const PREFERRED_FAST_CUA_MODELS = [
+    'gui-plus-2026-02-26',
+    'gui-plus',
+    'doubao-1.5-ui-tars',
+    'ui-tars-1.5',
+    'qwen3-vl-plus',
+    'qwen3.6-plus',
+    'qwen3.7-plus',
+    'qwen3.8-max',
+  ];
+  const PREFERRED_THINKING_CUA_MODELS = [
+    'gui-plus-2026-02-26',
+    'qwen3.6-plus',
+    'gui-plus',
+    'qwen3.8-max',
+    'qwen3.7-plus',
+    'qwen3-vl-plus',
+  ];
+
+  const isMultimodalCapableModelEntry = (m) => {
+    const id = String(m?.id || '');
+    if (!id) return false;
+    if (Array.isArray(m?.input_modalities) && m.input_modalities.includes('image')) {
+      return true;
+    }
+    // Qwen 3.5+ / Kimi K2.5+ / GUI-Plus / UI-TARS / VL / Omni models accept `image_url` natively
+    return /(?:^gui-plus|ui-tars|vl|vision|omni|gemini|gpt-4o|gpt-5|claude|^qwen3\.[5-9]|^kimi-k2\.5)/i.test(id);
+  };
+
+  let lastPlannerModelUsed = 'gui-plus';
+
   const completeUniHubMultimodal = async ({
     messages,
     maxTokens = 420,
     temperature = 0.15,
     timeoutMs = 22_000,
     jsonMode = false,
+    useThinkingPlanner = false,
   }) => {
     if (typeof resolveUniHubBinding !== 'function') return null;
     const binding = await resolveUniHubBinding().catch(() => null);
     if (!binding) return null;
-    const model = (!binding.fastModel || /ocr/i.test(binding.fastModel)) ? 'qwen3-vl-plus' : binding.fastModel;
+    const requestedFast = (!binding.fastModel || /ocr/i.test(binding.fastModel)) ? 'gui-plus' : binding.fastModel;
+    const requestedThink = (!binding.verifyModel || /ocr/i.test(binding.verifyModel)) ? 'qwen3.6-plus' : binding.verifyModel;
+    const model = useThinkingPlanner ? requestedThink : requestedFast;
     const controller = new AbortController();
     inFlightAborts.add(controller);
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -1700,6 +1855,7 @@ export const createSuperPilotRuntime = ({
             }),
           });
           if (upstream?.ok && upstream.body) {
+            lastPlannerModelUsed = model;
             const reader = upstream.body.getReader();
             const decoder = new TextDecoder();
             let sseBuf = '';
@@ -1760,7 +1916,17 @@ export const createSuperPilotRuntime = ({
           const mJson = await mRes.json().catch(() => null);
           const list = Array.isArray(mJson?.data) ? mJson.data : [];
           const chatModels = list.filter((m) => {
-            if (!m?.id || m.category === 'embedding' || m.category === 'rerank' || m.category === 'tts' || m.category === 'asr' || m.category === 'ocr' || m.category === 'image_generation') {
+            if (
+              !m?.id
+              || m.category === 'embedding'
+              || m.category === 'rerank'
+              || m.category === 'tts'
+              || m.category === 'asr'
+              || m.category === 'ocr'
+              || m.category === 'image_generation'
+              || m.category === 'video_generation'
+              || /ocr|embedding|rerank|seedream|seedance|wan\d|image/i.test(m.id)
+            ) {
               return false;
             }
             if (Array.isArray(m.operations) && m.operations.length > 0 && !m.operations.includes('chat')) {
@@ -1769,16 +1935,32 @@ export const createSuperPilotRuntime = ({
             return true;
           });
           if (chatModels.length === 0) return null;
-          const multimodal = chatModels.find(
-            (m) =>
-              (Array.isArray(m.input_modalities) && m.input_modalities.includes('image'))
-              || /(?:vl|vision|omni|gemini|gpt-4o|claude)/i.test(m.id),
-          );
-          const picked = multimodal || chatModels[0];
-          const supportsImage = Boolean(multimodal);
-          cachedAuthorizedPlanner = { keySig, model: picked.id, supportsImage, at: Date.now() };
+
+          const byLower = new Map(chatModels.map((m) => [String(m.id).toLowerCase(), m]));
+          const pickByRank = (prefList) => {
+            for (const pref of prefList) {
+              const hit = byLower.get(pref.toLowerCase());
+              if (hit) return hit;
+            }
+            return chatModels.find(isMultimodalCapableModelEntry) || chatModels[0];
+          };
+
+          const fastPicked = pickByRank(PREFERRED_FAST_CUA_MODELS);
+          const thinkingPicked = pickByRank(PREFERRED_THINKING_CUA_MODELS);
+          const supportsImage = isMultimodalCapableModelEntry(fastPicked);
+          const thinkingSupportsImage = isMultimodalCapableModelEntry(thinkingPicked);
+
+          cachedAuthorizedPlanner = {
+            keySig,
+            model: fastPicked.id,
+            thinkingModel: thinkingPicked.id,
+            supportsImage,
+            thinkingSupportsImage,
+            at: Date.now(),
+          };
           if (lastResolvedUniHubMeta) {
-            lastResolvedUniHubMeta.fastModel = picked.id;
+            lastResolvedUniHubMeta.fastModel = fastPicked.id;
+            lastResolvedUniHubMeta.verifyModel = thinkingPicked.id;
           }
           return cachedAuthorizedPlanner;
         } catch {
@@ -1787,13 +1969,22 @@ export const createSuperPilotRuntime = ({
       };
 
       const activeCached =
-        cachedAuthorizedPlanner && cachedAuthorizedPlanner.keySig === keySig && (Date.now() - cachedAuthorizedPlanner.at < 120_000)
+        cachedAuthorizedPlanner && cachedAuthorizedPlanner.keySig === keySig && (Date.now() - cachedAuthorizedPlanner.at < 300_000)
           ? cachedAuthorizedPlanner
           : null;
 
-      let activeModel = activeCached ? activeCached.model : model;
-      let activeSupportsImage = activeCached ? activeCached.supportsImage : true;
-      const effectiveMaxTokens = activeSupportsImage ? maxTokens : Math.max(maxTokens, 960);
+      let activeModel = activeCached
+        ? (useThinkingPlanner ? (activeCached.thinkingModel || activeCached.model) : activeCached.model)
+        : model;
+      let activeSupportsImage = activeCached
+        ? (useThinkingPlanner ? Boolean(activeCached.thinkingSupportsImage ?? activeCached.supportsImage) : activeCached.supportsImage)
+        : true;
+      const needsReasoningBudget = /qwen3\.[5-9]|thinking|gui-plus-2026/i.test(activeModel);
+      const effectiveMaxTokens = !activeSupportsImage
+        ? Math.max(maxTokens, 960)
+        : needsReasoningBudget
+          ? Math.max(maxTokens, 960)
+          : maxTokens;
 
       const reqBody = {
         model: activeModel,
@@ -1801,8 +1992,6 @@ export const createSuperPilotRuntime = ({
         temperature,
         messages: activeSupportsImage ? messages : stripImagesForTextPlanner(messages),
       };
-      // Constrained `json_object` decoding adds ~410ms overhead on multimodal `qwen3-vl-plus`;
-      // enable it only for text-only planners (`deepseek-flash`) so VLM steps stay ~1.5s!
       if (jsonMode && !activeSupportsImage) {
         reqBody.response_format = { type: 'json_object' };
       }
@@ -1816,15 +2005,22 @@ export const createSuperPilotRuntime = ({
         body: JSON.stringify(reqBody),
       });
 
-      // Self-heal if preferred VLM (`qwen3-vl-plus`) is not published on this UniHub key (HTTP 403/404):
-      // auto-discover the authorized multimodal or text-SoM planner (e.g. `deepseek-flash`) from `/v1/models`!
+      // Zero-downtime CUA model negotiation: if `gui-plus` is not yet published on this UniHub key (HTTP 403/404),
+      // auto-discover the highest-ranked authorized CUA/multimodal pair (`gui-plus` -> `qwen3-vl-plus` + `qwen3.6-plus`)!
       if ((res.status === 403 || res.status === 404) && !activeCached) {
         const discovered = await discoverAuthorizedChatPlanner();
         if (discovered && discovered.model) {
-          activeModel = discovered.model;
-          activeSupportsImage = discovered.supportsImage;
+          activeModel = useThinkingPlanner ? (discovered.thinkingModel || discovered.model) : discovered.model;
+          activeSupportsImage = useThinkingPlanner
+            ? Boolean(discovered.thinkingSupportsImage ?? discovered.supportsImage)
+            : discovered.supportsImage;
+          const retryNeedsReasoning = /qwen3\.[5-9]|thinking|gui-plus-2026/i.test(activeModel);
           reqBody.model = activeModel;
-          reqBody.max_tokens = activeSupportsImage ? maxTokens : Math.max(maxTokens, 960);
+          reqBody.max_tokens = !activeSupportsImage
+            ? Math.max(maxTokens, 960)
+            : retryNeedsReasoning
+              ? Math.max(maxTokens, 960)
+              : maxTokens;
           reqBody.messages = activeSupportsImage ? messages : stripImagesForTextPlanner(messages);
           res = await fetchImpl(url, {
             method: 'POST',
@@ -1838,10 +2034,8 @@ export const createSuperPilotRuntime = ({
         }
       }
 
-      // If UniHub pre-reservation (`hold`) rejected `max_tokens` due to low remaining wallet balance (HTTP 402),
-      // automatically step down `max_tokens` (`220` -> `140`) so compact JSON steps still execute!
       if (res.status === 402) {
-        for (const reducedTokens of [360, 220, 140]) {
+        for (const reducedTokens of [480, 360, 220, 140]) {
           if (reqBody.max_tokens <= reducedTokens) continue;
           reqBody.max_tokens = reducedTokens;
           res = await fetchImpl(url, {
@@ -1874,8 +2068,15 @@ export const createSuperPilotRuntime = ({
       }
       if (!res.ok) return null;
       lastUniHubBillingError = null;
+      lastPlannerModelUsed = activeModel;
       const data = await res.json().catch(() => null);
-      const content = data?.choices?.[0]?.message?.content;
+      const msgObj = data?.choices?.[0]?.message;
+      // Support OpenAI function `tool_calls` returned by native `computer_use` models (e.g. `gui-plus`)
+      if (Array.isArray(msgObj?.tool_calls) && msgObj.tool_calls.length > 0) {
+        const translated = translateGuiPlusToolCall(msgObj.tool_calls[0], msgObj?.content || '');
+        if (translated) return JSON.stringify(translated);
+      }
+      const content = msgObj?.content;
       return typeof content === 'string' && content.trim() ? content.trim() : null;
     } catch {
       return null;
@@ -1885,12 +2086,19 @@ export const createSuperPilotRuntime = ({
     }
   };
 
-  const callUniHubMultimodalJson = async ({ systemPrompt, userParts, maxTokens = 680, timeoutMs = 22_000 }) => {
+  const callUniHubMultimodalJson = async ({
+    systemPrompt,
+    userParts,
+    maxTokens = 680,
+    timeoutMs = 22_000,
+    useThinkingPlanner = false,
+  }) => {
     const first = await completeUniHubMultimodal({
       maxTokens,
       temperature: 0.12,
       timeoutMs,
       jsonMode: true,
+      useThinkingPlanner,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userParts },
@@ -1903,6 +2111,7 @@ export const createSuperPilotRuntime = ({
       temperature: 0.12,
       timeoutMs,
       jsonMode: true,
+      useThinkingPlanner,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userParts },
@@ -2050,7 +2259,7 @@ export const createSuperPilotRuntime = ({
     const parsed = extractJsonFromText(raw);
     if (!parsed || typeof parsed !== 'object') return null;
     const resolved = parsed.found
-      ? resolveSomTargetOrPoint(parsed, somTargets, axElements, capW, capH, capX, capY)
+      ? resolveSomTargetOrPoint(parsed, somTargets, axElements, capW, capH, capX, capY, snap?.image_size || null)
       : null;
     if (!parsed.found || !resolved) {
       return {
@@ -2181,16 +2390,13 @@ export const createSuperPilotRuntime = ({
       .join('\n');
   };
 
-  const resolveSomTargetOrPoint = (act, somTargets, axElements, capW, capH, capX = 0, capY = 0) => {
+  const resolveSomTargetOrPoint = (act, somTargets, axElements, capW, capH, capX = 0, capY = 0, imageSize = null) => {
     const rawId = Number(act?.target_id ?? act?.som_id ?? act?.ax_id ?? 0);
-    const normPt = readNormalizedPoint(act);
+    const normPt = readNormalizedPoint(act, imageSize);
     const actTypeLower = String(act?.type || '').toLowerCase();
     if (Number.isInteger(rawId) && rawId > 0 && Array.isArray(somTargets) && somTargets.length > 0) {
       const hit = somTargets.find((t) => Number(t.id) === rawId);
       if (hit && Number.isFinite(Number(hit.cx)) && Number.isFinite(Number(hit.cy))) {
-        // When targeting a specific line or word (`delete_line` / `delete_text`) inside a tall multi-line
-        // editor container (`!hit.single_line && hit.h >= 90`), honor the explicit visual `point` line Y/X
-        // if it falls inside the editor container instead of snapping to the container's vertical center!
         if (normPt && !hit.single_line && Number(hit.h || 0) >= 90 && (actTypeLower === 'delete_line' || actTypeLower === 'delete_text')) {
           const visCx = Math.round(capX + (normPt.nx / 1000) * capW);
           const visCy = Math.round(capY + (normPt.ny / 1000) * capH);
@@ -2221,7 +2427,7 @@ export const createSuperPilotRuntime = ({
         };
       }
     }
-    return resolvePointWithAxSnap(act, axElements, capW, capH, capX, capY) || {
+    return resolvePointWithAxSnap(act, axElements, capW, capH, capX, capY, 95, imageSize) || {
       cx: Math.round(capX + 0.5 * capW),
       cy: Math.round(capY + 0.5 * capH),
       nx: 500,
@@ -2241,6 +2447,7 @@ export const createSuperPilotRuntime = ({
     let prevStepWasClick = false;
     let prevClickStalled = false;
     let prevClickSummary = '';
+    let prevExpectedChange = '';
     let prevOwnerName = '';
     let prevTargetSigs = new Set();
     let prevFocusedSig = '';
@@ -2344,8 +2551,11 @@ export const createSuperPilotRuntime = ({
         const suppressBgHudCursor = usingBgTarget || currentMode === 'background';
         const wins = Array.isArray(snap?.active_windows) ? snap.active_windows : [];
         const axElements = Array.isArray(snap?.ax_elements) ? snap.ax_elements : [];
+        const menuItems = Array.isArray(snap?.menu_items) ? snap.menu_items : [];
+        const imageSize = snap?.image_size || null;
         const somTargets = Array.isArray(snap?.som_targets) ? snap.som_targets : [];
         const somTable = formatSomTargetsTable(somTargets, 78);
+        const menuSummary = menuItems.length > 0 ? menuItems.slice(0, 44).join(' | ') : '';
         const vlmImageB64 = snap?.som_jpeg_b64 || snap.jpeg_b64;
 
         const frontOwner = String(snap?.frontmost_window?.owner_name || wins[0]?.owner_name || '');
@@ -2396,6 +2606,9 @@ export const createSuperPilotRuntime = ({
         const diffNotes = [];
         if (step > 1) {
           const diffRatio = Number(snap?.outcome?.raw_changed_ratio ?? 1);
+          if (prevExpectedChange) {
+            diffNotes.push(`上一步预期界面变化: ${prevExpectedChange}`);
+          }
           if (prevOwnerName && activeTargetOwner !== prevOwnerName) {
             diffNotes.push(`焦点窗口已切换: ${prevOwnerName} -> ${activeTargetOwner}`);
           }
@@ -2407,11 +2620,11 @@ export const createSuperPilotRuntime = ({
             diffNotes.push(`界面新出现控件/菜单项: ${newlyAppeared.join(', ')}`);
           }
           if (curFocusedSig && curFocusedSig !== prevFocusedSig) {
-            diffNotes.push(`当前焦点控件: ${curFocusedSig}`);
+            diffNotes.push(`当前焦点控件已变更为: ${curFocusedSig}`);
           }
           if (prevStepWasClick && diffRatio < 0.002 && newlyAppeared.length === 0 && curFocusedSig === prevFocusedSig) {
             prevClickStalled = true;
-            diffNotes.push(`⚠️ 上一步点击 ${prevClickSummary} 未引起任何画面、菜单或焦点变化，请勿原地重复点击同一编号，改选正确 #target_id 或先解除遮挡/过滤状态！`);
+            diffNotes.push(`⚠️ 上一步点击 ${prevClickSummary} 未引起任何画面、菜单或焦点变化！已自动切入 System-2 深度纠错：请勿重复点击同一编号，优先改用【原生顶栏菜单 click_menu】、改点正确 #target_id、或先解除搜索过滤/弹窗遮挡！`);
           } else {
             prevClickStalled = false;
           }
@@ -2428,11 +2641,12 @@ export const createSuperPilotRuntime = ({
           '你是犇马领航伴侣（SuperPilot）的通用桌面与浏览器视觉规划智能体（Set-of-Mark Multimodal ReAct Agent）。\n'
           + '当前截图中已用彩色边框与数字标签 [1]..[N] 标出了所有可交互控件与输入区（绿色=可输入文本框/富文本编辑区，橙色=无障碍按钮/控件，青色=端侧OCR视觉文字/弹窗项），并与下方【Set-of-Mark 控件编号表】一一对应！\n'
           + '请结合用户意图自主推理、拆解动作并在正确位置执行正确操作，只输出严格合法单行或多行 JSON（不要 Markdown 代码块；JSON 字符串内部若需引用词语请一律用单引号 \'\' 或中文书名号/引号「」，严禁在 JSON 字符串值内部裸写未转义的英文双引号 "）：\n'
-          + '{"intent":"execute|answer|ignore_ambient","thought":"简明观察与推理（80字内）","plan_steps":["仅第1步输出完整拆解步骤，第2步起留空数组[]"],"memory_note":"需跨窗口记住的已读信息（无则留空）","done":false,"step_label":"本步简述","actions":[{"type":"click|double_click|right_click|type_into|type|delete_line|delete_text|press|scroll|open_app|activate_app|open_url|point|overlay_circle|overlay_clear|wait|none","target_id":0,"point":[],"name":"","url":"","text":"","mode":"chars","count":1,"replace":false,"press_enter":false,"keys":"","direction":"down","amount":5}],"reply":"完成后给用户的自然口语汇报"}\n'
-          + '通用操控基本原理（适用于所有软件，不依赖特定应用死规则）：\n'
-          + '1. 【精准定位机制（Set-of-Mark 优先）】：\n'
-          + '   - 点击控件或向指定区域输入文字时，直接查看截图中画在目标控件上的数字编号 `[编号]` 与【控件编号表】，填入 `"target_id": 编号`！系统会自动落点到该控件的安全内部坐标。\n'
-          + '   - 仅当目标是一片没有任何 `[编号]` 标记的空白编辑画布或大编辑框内的特定某一行文字时，设 `"target_id": 0` 并根据截图视觉位置填 0..1000 归一化坐标 `"point": [x, y]`。\n'
+          + '{"intent":"execute|answer|ignore_ambient","thought":"简明观察与推理（80字内）","expected_change":"本步执行后预期的界面/数值变化（30字内）","plan_steps":["仅第1步输出完整拆解步骤，第2步起留空数组[]"],"memory_note":"需跨窗口记住的已读信息（无则留空）","done":false,"step_label":"本步简述","actions":[{"type":"click_menu|click|double_click|right_click|type_into|type|delete_line|delete_text|press|scroll|open_app|activate_app|open_url|point|overlay_circle|overlay_clear|wait|none","menu":"","target_id":0,"point":[],"name":"","url":"","text":"","mode":"chars","count":1,"replace":false,"press_enter":false,"keys":"","direction":"down","amount":5}],"reply":"完成后给用户的自然口语汇报"}\n'
+          + '通用操控基本原理（对标 Codex 级系统语义+视觉融合精度，不依赖特定应用死规则）：\n'
+          + '1. 【三级零误差定位优先级（原生菜单 click_menu > Set-of-Mark #target_id > 视觉坐标 point）】：\n'
+          + '   - **优先级 1（原生顶栏菜单 `click_menu`）**：若目标动作（如新建笔记/新建窗口/新建标签页、保存、撤销、重做、查找、移到废纸篓等）直接出现在下方【当前应用可用原生顶栏菜单】中，优先执行 `{"type": "click_menu", "menu": "文件 > 新建..."}`！系统通过 macOS `AXMenuBar` IPC 直接触发，100% 零像素误差、零鼠标移动、不受弹窗或侧边栏过滤遮挡！\n'
+          + '   - **优先级 2（Set-of-Mark `#target_id`）**：点击界面按钮或向指定输入框写字时，查看截图中画在控件上的彩色编号 `[编号]` 与【控件编号表】，填入 `"target_id": 编号`。\n'
+          + '   - **优先级 3（归一化视觉坐标 `point`）**：仅当目标是没有 `[编号]` 的空白画布或大编辑框内的特定某一行文字时，设 `"target_id": 0` 并填 0..1000 归一化坐标 `"point": [x, y]`。\n'
           + '2. 【在正确输入框做正确输入（type_into）】：\n'
           + '   - 向任意输入框/搜索框/标题栏/正文编辑区写字，统一使用 `"type": "type_into", "target_id": 编号(或"point":[x,y]), "text": "内容"`（注意控件表中的 `val` 字段用 `↵` 表示已存在的换行符；若 `val` 中已包含你刚输入的两行内容 `第一行↵第二行`，说明输入已完全成功，切勿再次点击同一 `RichEditor` 重复输入！）。\n'
           + '   - 切勿把正文输进侧边栏搜索框 `SearchInput`！打开新网址优先用 `"type": "open_url", "url": "https://..."`（自动保护现有标签页并在新标签页打开）；在网页内部搜索时，认准网页中央或顶部的网页搜索输入框 `#编号` 并设 `"press_enter": true`。\n'
@@ -2458,8 +2672,9 @@ export const createSuperPilotRuntime = ({
               `输入来源: ${viaVoice ? 'viaVoice=true' : 'viaVoice=false'} | 模式: ${currentMode}\n`
               + `最近对话: ${conversationTurns.slice(-4).map((t) => `${t.role}:${t.text}`).join(' | ') || '无'}\n`
               + `最近操作应用: ${lastTargetAppName || '无'} | 跨步记忆便签: ${workingMemoryNotes.join(' | ') || '无'}\n`
-              + `活跃窗口列表: ${winSummary || '无'}\n`
+              + `活跃窗口列表: ${winSummary || '无'}${imageSize ? ` | 截图分辨率: ${imageSize.width}x${imageSize.height}` : ''}\n`
               + (usingBgTarget && targetWin ? `【当前后台目标窗口】: ${targetWin.owner_name}${targetWin.window_title ? `("${targetWin.window_title}")` : ''} [${capX},${capY} ${capW}x${capH}]\n` : '')
+              + (menuSummary ? `【当前应用可用原生顶栏菜单（click_menu 100%零误差直达，优先于猜小图标）】:\n${menuSummary}\n` : '')
               + (diffNotes.length > 0 ? `【上一步执行后的界面客观变化反馈】:\n${diffNotes.join('\n')}\n` : '')
               + (somTable ? `【当前画面 Set-of-Mark 控件编号表（与截图中彩色 [编号] 一一对应）】:\n${somTable}\n` : '')
               + `已执行步骤: ${executedHistory.join(' -> ') || '无（第1步）'}\n`
@@ -2468,11 +2683,16 @@ export const createSuperPilotRuntime = ({
           { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${vlmImageB64}` } },
         ];
 
+        // Engage System-2 Interleaved Visual Thinking (`qwen3.6-plus` / `gui-plus-2026-02-26`) automatically
+        // whenever a previous click stalled (`prevClickStalled`) or on Step 1 of complex multi-app compound reasoning goals!
+        const useSystem2Thinking = Boolean(prevClickStalled || (step === 1 && isCompoundOrReasoningGoal(goal)));
+
         let rawPlan = await callUniHubMultimodalJson({
           systemPrompt: systemPromptText,
           userParts: userPromptParts,
           maxTokens: step === 1 ? 760 : 560,
           timeoutMs: 22_000,
+          useThinkingPlanner: useSystem2Thinking,
         });
 
         if (myRunToken !== activeLoopToken) break;
@@ -2484,11 +2704,17 @@ export const createSuperPilotRuntime = ({
             userParts: userPromptParts,
             maxTokens: 480,
             timeoutMs: 22_000,
+            useThinkingPlanner: useSystem2Thinking,
           });
           if (myRunToken !== activeLoopToken) break;
           plan = extractJsonFromText(rawPlan);
         }
         if (!plan || typeof plan !== 'object') break;
+
+        prevExpectedChange = typeof plan.expected_change === 'string' ? plan.expected_change.trim().slice(0, 60) : '';
+        const stepModelBadge = useSystem2Thinking
+          ? `🧠 System-2 深度思考 · ${lastPlannerModelUsed}`
+          : `☁️ CUA 视觉规划 · ${lastPlannerModelUsed}`;
 
         if (viaVoice && step === 1 && String(plan.intent || '').toLowerCase() === 'ignore_ambient') {
           return { handled: false, ignoredAmbient: true };
@@ -2514,7 +2740,7 @@ export const createSuperPilotRuntime = ({
             kind: 'action',
             role: 'assistant',
             lane: '🧠 模型意图理解与动作拆解',
-            tierBadge: `☁️ UniHub 规划 · ${lastResolvedUniHubMeta?.fastModel || 'qwen3-vl-plus'}`,
+            tierBadge: stepModelBadge,
             ok: true,
             text: [thoughtHdr, stepsList].filter(Boolean).join('\n'),
           });
@@ -2553,10 +2779,12 @@ export const createSuperPilotRuntime = ({
 
           if (actType === 'none') continue;
 
+          if (actType === 'menu' || actType === 'cua_menu') actType = 'click_menu';
           const destructiveCheck = isUnrequestedDestructiveAction({
             goal,
             actType,
             keys: act.keys,
+            menu: act.menu || act.name || act.text,
             stepLabel,
             thought: plan.thought,
           });
@@ -2573,7 +2801,7 @@ export const createSuperPilotRuntime = ({
             break;
           }
 
-          const resolvedPt = resolveSomTargetOrPoint(act, somTargets, axElements, capW, capH, capX, capY);
+          const resolvedPt = resolveSomTargetOrPoint(act, somTargets, axElements, capW, capH, capX, capY, imageSize);
           const { nx, ny, cx: px, cy: py, viaSom, somTarget } = resolvedPt;
           const targetRefTag = viaSom && somTarget ? `[SoM#${somTarget.id}]` : '';
 
@@ -2623,7 +2851,7 @@ export const createSuperPilotRuntime = ({
 
           // Hard guard: never autonomously click, type, or press keys inside Antigravity / SuperWagie unless explicitly named!
           if (
-            ['click', 'double_click', 'triple_click', 'right_click', 'type', 'type_into', 'delete_line', 'delete_text', 'press'].includes(actType)
+            ['click_menu', 'click', 'double_click', 'triple_click', 'right_click', 'type', 'type_into', 'delete_line', 'delete_text', 'press'].includes(actType)
             && isSelfOrProtectedIDE(activeTargetOwner, goal)
           ) {
             finalSummary = `检测到当前目标窗口位于开发环境「${activeTargetOwner}」，为防止误注入消息已停止自动键入；如需在此窗口输入请明确点名。`;
@@ -2639,7 +2867,7 @@ export const createSuperPilotRuntime = ({
           }
 
           // In Guide mode (`画笔教学`), convert mutating GUI actions into visual step-by-step teaching overlays!
-          if (currentMode === 'guide' && ['click', 'type_into', 'delete_line', 'delete_text', 'double_click', 'right_click', 'type', 'press'].includes(actType)) {
+          if (currentMode === 'guide' && ['click_menu', 'click', 'type_into', 'delete_line', 'delete_text', 'double_click', 'right_click', 'type', 'press'].includes(actType)) {
             keepHudAnnotationVisible = true;
             await rpcCall('pilot.hud_draw', {
               op: 'cursor',
@@ -2670,7 +2898,26 @@ export const createSuperPilotRuntime = ({
             break;
           }
 
-          if (actType === 'type_into' && typeof act.text === 'string' && act.text.length > 0) {
+          if (actType === 'click_menu') {
+            const menuPath = String(act.menu || act.name || act.text || '').trim();
+            if (menuPath) {
+              mutatedUiThisTurn = true;
+              const menuRep = await rpcCall('pilot.click_menu', { menu: menuPath }).catch((e) => ({
+                ok: false,
+                detail: e?.message || String(e),
+              }));
+              const menuOk = Boolean(menuRep?.ok);
+              executedHistory.push(`${step}.click_menu(${menuPath}:${menuOk ? 'ok' : 'err'})`);
+              pushFeedItem({
+                kind: 'action',
+                role: 'assistant',
+                lane: `Skydive 闭环执行 · 第 ${step} 步`,
+                tierBadge: `⚡ 原生 AXMenuBar 直调 · ${lastPlannerModelUsed}`,
+                ok: menuOk,
+                text: `${stepLabel}（${menuRep?.detail || `原生顶栏菜单: ${menuPath}`}）`,
+              });
+            }
+          } else if (actType === 'type_into' && typeof act.text === 'string' && act.text.length > 0) {
             mutatedUiThisTurn = true;
             const curVal = String(somTarget?.value || somTarget?.label || '').trim();
             const isBrowserOwner = /Chrome|Safari|Arc|Edge|Firefox|Brave/i.test(activeTargetOwner);
@@ -2974,7 +3221,7 @@ export const createSuperPilotRuntime = ({
           && (
             isNewDocCreationGoal
             || rawActions.length > 1
-            || ['open_url', 'open_app', 'delete_line', 'delete_text', 'right_click'].includes(lastActTypeThisTurn)
+            || ['open_url', 'open_app', 'click_menu', 'delete_line', 'delete_text', 'right_click'].includes(lastActTypeThisTurn)
           );
 
         if (plan.done && !needsPostActionVisualVerify) {
@@ -2986,7 +3233,7 @@ export const createSuperPilotRuntime = ({
               role: 'assistant',
               title: String(plan.intent || '') === 'answer' ? 'UniHub 多模态视觉回答' : undefined,
               lane: 'Skydive 闭环校验完成',
-              tierBadge: `☁️ UniHub 升维 · ${lastResolvedUniHubMeta?.fastModel || 'qwen3-vl-plus'}`,
+              tierBadge: stepModelBadge,
               ok: true,
               text: finalSummary,
             });
@@ -4260,7 +4507,8 @@ export const createSuperPilotRuntime = ({
       routingPolicy,
       unihubConfigured: Boolean(liveStatus?.unihub_key_configured || isProductModelConfigured()),
       unihubMode: lastResolvedUniHubMeta?.unihubMode || (isProductModelConfigured() ? 'product_credits' : (liveStatus?.unihub_key_configured ? 'account_key' : 'unconfigured')),
-      fastModel: lastResolvedUniHubMeta?.fastModel || liveStatus?.fast_model || 'qwen3-vl-plus',
+      fastModel: cachedAuthorizedPlanner?.model || lastResolvedUniHubMeta?.fastModel || liveStatus?.fast_model || 'gui-plus',
+      verifyModel: cachedAuthorizedPlanner?.thinkingModel || lastResolvedUniHubMeta?.verifyModel || 'qwen3.6-plus',
       asrModel: lastResolvedUniHubMeta?.asrModel || 'qwen3-asr-flash',
       ttsModel: lastResolvedUniHubMeta?.ttsModel || 'qwen3-tts-flash',
       localEngines: {

@@ -3018,11 +3018,13 @@ async function main(options = {}) {
         const managedModels = managedPolicy?.managed_models || null;
 
         const base = [visionBinding, sttBinding, ttsBinding, ocrBinding].find((b) => b?.baseUrl && b?.apiKey) || null;
-        // `qwen-vl-ocr` is dedicated OCR text extraction; use `qwen3-vl-plus` for multimodal GUI planning & Q&A.
+        // Prefer dedicated GUI/Computer-Use model `gui-plus` by default (`qwen-vl-ocr` is OCR-only);
+        // SuperPilot auto-negotiates against `/v1/models` (`gui-plus` -> `qwen3-vl-plus`) + `qwen3.6-plus` System-2 verifier.
         const rawVisionModel = managedModels?.vision?.[0] || visionBinding?.model || '';
         const plannerModel = (!rawVisionModel || /ocr/i.test(rawVisionModel))
-          ? 'qwen3-vl-plus'
+          ? 'gui-plus'
           : rawVisionModel;
+        const verifyModel = managedModels?.agent?.[0] || 'qwen3.6-plus';
         const asrModel = managedModels?.transcription?.[0] || sttBinding?.model || 'qwen3-asr-flash';
         const ttsModel = managedModels?.speech?.[0] || ttsBinding?.model || 'qwen3-tts-flash';
 
@@ -3032,7 +3034,7 @@ async function main(options = {}) {
           apiKey: base?.apiKey || null,
           unihubMode: productModelProxy ? 'product_credits' : (base?.apiKey ? 'account_key' : 'unconfigured'),
           fastModel: plannerModel,
-          verifyModel: plannerModel,
+          verifyModel,
           asrModel,
           ttsModel,
           sttBinding,
