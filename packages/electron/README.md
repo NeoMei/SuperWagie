@@ -315,7 +315,15 @@ owned. Closing to the tray does not stop the backend.
 
 Update installation bounds the full background-service shutdown, including SSH,
 to 40 seconds. This outer deadline leaves the backend's 35-second wait intact;
-its timer is cleared when shutdown finishes.
+its timer is cleared when shutdown finishes. Quit preparation (`quit-lifecycle.mjs`)
+uses the same 40-second deadline for normal exits and in-app restarts, bounds SSH
+teardown under a shared 10-second remote budget (`ssh-command-runner.mjs`) with
+synchronous local child/askpass cleanup on forced exit, and escalates in place to
+a 3-second deadline when an OS shutdown (`query-session-end` / `session-end` on
+Windows, `powerMonitor` `shutdown` on macOS and Linux) or repeated quit signal
+arrives. Between `query-session-end` and `session-end`, `update-install.mjs`
+holds the installer handoff so an update never launches into a reboot while a
+canceled shutdown lets the install resume after the 60-second grace window.
 
 The ordinary platform installer handoff awaits the bounded renderer-storage
 flush after background shutdown and before setting quit/install flags. This
@@ -359,6 +367,18 @@ Inside its `prepend` hook,
 `defaultActions.copyLink()` returns the existing item, so replacing that item's
 handler preserves menu order, visibility and live translations. Copy failures are
 logged without clipboard data.
+
+Native Copy Image copies through `webContents.copyImageAt`, which hit-tests only
+the window's main frame. An image in a sandboxed agent page or a cross-origin
+extension pane sits in a frame that runs in another process, so for those frames
+`context-menu-clipboard.mjs` replaces the item's handler and copies from the
+image's URL. A base64 `data:` URL is decoded in main, and an `http(s)` URL is
+fetched through the window's session without cookies (`credentials: 'omit'`).
+PNG and JPEG copy up to 32 MiB, an area of 8192 by 8192 pixels and 15 seconds.
+GIF, WebP, SVG, `<canvas>`, `blob:` URLs and data URLs over 2 MiB cannot be
+copied from those frames; each is logged once as a warning without the URL, and
+the clipboard stays as it was. Images in frames that share the main frame's
+process keep the default copy.
 
 `scripts/smoke-context-menu.mjs`, run with Electron on an isolated display and
 clipboard, checks the real dependency's menu identity, translations, native

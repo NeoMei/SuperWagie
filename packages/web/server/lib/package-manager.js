@@ -4,6 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { SHARE_ENV, Worker } from 'node:worker_threads';
 import { fetchUpdateNotes } from './changelog/update-notes.js';
 import { isEnterpriseMode } from './enterprise-mode.js';
 
@@ -16,9 +17,12 @@ const PACKAGE_NAME = '@openchamber/web';
 const PACKAGE_PATH_SEGMENTS = PACKAGE_NAME.split('/');
 const GITHUB_RELEASES_URL = 'https://github.com/openchamber/openchamber/releases';
 const GITHUB_RELEASES_API_URL = 'https://api.github.com/repos/openchamber/openchamber/releases';
+const DETECTION_WORKER_TIMEOUT_MS = 120_000;
+const FIRST_BUN_WITH_SHARED_ENV = '1.4.0';
 // The reason is kept with the package manager: a later call must still tell
 // a copy no package manager installed from one it did.
 let cachedDetection = null;
+let pendingDetection = null;
 
 function getSpawnSyncBaseOptions() {
   return process.platform === 'win32' ? { windowsHide: true } : {};
@@ -396,11 +400,45 @@ function describeDetection(packageManager, reason) {
 }
 
 function rememberDetection(packageManager, reason) {
-  cachedDetection = { packageManager, reason };
-  return describeDetection(packageManager, reason);
+  cachedDetection = describeDetection(packageManager, reason);
+  return { ...cachedDetection };
 }
 
-export function detectPackageManagerDetails() {
+function runDetectionWorker() {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./package-manager-worker.js', import.meta.url), {
+      workerData: process.argv[1] ?? null,
+      env: SHARE_ENV,
+    });
+    const timeout = setTimeout(() => {
+      reject(new Error(`no answer within ${DETECTION_WORKER_TIMEOUT_MS / 1000} s`));
+      void worker.terminate();
+    }, DETECTION_WORKER_TIMEOUT_MS);
+    timeout.unref();
+    worker.once('message', resolve);
+    worker.once('error', reject);
+    worker.once('exit', (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`exited with code ${code}`));
+    });
+  });
+}
+
+function detectPackageManagerInWorker(detect) {
+  const bun = process.versions.bun;
+  if (process.env.OPENCHAMBER_RUNTIME === 'desktop' || (bun && compareVersions(bun, FIRST_BUN_WITH_SHARED_ENV) < 0)) {
+    return Promise.resolve(detect());
+  }
+  pendingDetection ??= runDetectionWorker().then(detect, (error) => {
+    console.warn('[package-manager] Detection worker failed, detecting on the main thread:', error);
+    return detect();
+  }).finally(() => {
+    pendingDetection = null;
+  });
+  return pendingDetection;
+}
+
+export function detectPackageManagerDetails(fromWorker) {
   // In desktop (Electron) runtime, package-manager detection is worthless —
   // the app ships as a .app bundle, not installed via npm/pnpm/yarn/bun, and
   // updates are handled by electron-updater. The detection path does up to a
@@ -417,8 +455,9 @@ export function detectPackageManagerDetails() {
     };
   }
 
+  cachedDetection ??= fromWorker ?? null;
   if (cachedDetection) {
-    return describeDetection(cachedDetection.packageManager, cachedDetection.reason);
+    return { ...cachedDetection };
   }
 
   const forcedPm = process.env.OPENCHAMBER_PACKAGE_MANAGER?.trim();
@@ -777,7 +816,8 @@ async function fetchChangelogNotes(fromVersion, toVersion) {
 
 export async function checkForUpdates(options = {}) {
   const currentVersion = options.currentVersion || getCurrentVersion();
-  const pm = detectPackageManager();
+  const detection = cachedDetection ?? await detectPackageManagerInWorker(detectPackageManagerDetails);
+  const pm = detection.packageManager;
   const appType = normalizeAppType(options.appType);
   const platform = normalizePlatform(options.platform);
 
