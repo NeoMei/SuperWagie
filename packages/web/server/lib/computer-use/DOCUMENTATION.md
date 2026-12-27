@@ -129,3 +129,11 @@ or two consecutive low tile differences in the same window release the wait. The
 its own gate, without advancing the planner's baseline. An unstable UI ends
 the batch before a dependent input. Requested delays and human takeover
 cooldowns remain separate.
+
+### Why input follows a second identity check
+
+Idle samples measure stability. After a focus click or selection, the host
+also checks that the process and window still match before sending dependent
+input. For known editable controls, one focused AX editor must match the
+observed bounds. An explicit window activation requires the requested
+foreground window. The metadata read captures no image.

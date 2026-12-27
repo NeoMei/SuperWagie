@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { desktopCommand, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
+import { confirmInputTarget, desktopCommand, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
 import { readNormalizedPoint, translateGuiPlusToolCall } from './superpilot-runtime.js';
 import { nativeCommand } from './superpilot-native.js';
 
@@ -55,4 +55,25 @@ it('keeps horizontal scroll signed and waits for a bounded idle response', async
   })).toBe(true);
   expect(await waitForUiIdle(async () => ({ idle: false }))).toBe(false);
   expect(await waitForUiIdle(async () => { throw new Error('timeout'); })).toBe(false);
+});
+
+it('checks the requested window and focused field after settling without taking another screenshot', async () => {
+  const field = { editable: true, x: 160, y: 190, w: 300, h: 32 };
+  const focused = { ...field, focused: true, x: 161 };
+  const state = { target_pid: win.pid, frontmost_window: win, using_background_target: false, ax_elements: [focused] };
+  const rpc = (changes) => async (method, params) => {
+    expect(method).toBe('pilot.inspect_screen');
+    expect(params.include_jpeg_b64).toBe(false);
+    return { ...state, ...changes };
+  };
+  expect(await confirmInputTarget(rpc({}), win, false, field)).toBe(true);
+  expect(await confirmInputTarget(rpc({ ax_elements: [] }), win, false)).toBe(true);
+  const background = { using_background_target: true, target_window: win, frontmost_window: { pid: 1 } };
+  expect(await confirmInputTarget(rpc(background), win, true, field)).toBe(true);
+  for (const change of [background, { target_pid: 1 }, { frontmost_window: { ...win, window_id: 7 } },
+    { frontmost_window: { ...win, masked: true } }, { ax_elements: [] }, { ax_elements: [focused, focused] },
+    { ax_elements: [{ ...focused, y: 250 }] }, { ax_elements: [{ ...focused, focused: false }] }]) {
+    expect(await confirmInputTarget(rpc(change), win, false, field)).toBe(false);
+  }
+  expect(await confirmInputTarget(async () => { throw new Error('timeout'); }, win, false)).toBe(false);
 });

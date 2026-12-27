@@ -72,3 +72,21 @@ export const waitForUiIdle = async (rpc, timeoutMs = 850) => {
   const result = await rpc('pilot.wait_for_ui_idle', { timeout_ms: timeoutMs }, timeoutMs + 350).catch(() => null);
   return result?.idle === true;
 };
+
+// A settled window can differ from the one that received the focus click.
+export const confirmInputTarget = async (rpc, win, background, field) => {
+  const expected = windowRef(win);
+  if (!expected) return false;
+  const checkField = field?.editable === true;
+  const state = await rpc('pilot.inspect_screen', {
+    include_jpeg_b64: false, include_ax: checkField, prefer_target_window: background,
+  }, 850).catch(() => null);
+  const actual = windowRef(background ? state?.target_window : state?.frontmost_window);
+  if (!actual || actual.pid !== expected.pid || actual.window_id !== expected.window_id
+      || state.target_pid !== expected.pid || state.using_background_target !== background) return false;
+  if (!checkField) return true;
+  if (!Array.isArray(state.ax_elements)) return false;
+  const focused = state.ax_elements.filter((el) => el?.focused && el.editable);
+  return focused.length === 1 && ['x', 'y', 'w', 'h'].every((k) =>
+    Number.isFinite(field[k]) && Number.isFinite(focused[0][k]) && Math.abs(field[k] - focused[0][k]) <= 2);
+};

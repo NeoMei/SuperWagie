@@ -1,4 +1,4 @@
-import { desktopActions, desktopCommand, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
+import { confirmInputTarget, desktopActions, desktopCommand, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
 import { createHybridRecovery, nativeCommand, resolveTargetRef } from './superpilot-native.js';
 import { checkedBrowserCommand, readBrowserPage, requiresBrowserRef } from './superpilot-browser.js';
 import { execFile, spawn } from 'node:child_process';
@@ -2968,14 +2968,23 @@ export const createSuperPilotRuntime = ({
         let lastActTypeThisTurn = 'none';
 
         // A timeout can trigger a fresh observation, never a blind write or deletion.
-        const readyForInput = async (rep) => {
-          if (rep?.outcomes?.[0]?.ok && await settle()) return true;
+        const sameDestination = async (field, focusWindow) => {
+          if (myRunToken !== activeLoopToken) return false;
+          if (currentMode === 'dry_run') return true;
+          const confirmed = await confirmInputTarget(
+            rpcCall, focusWindow || targetWin, focusWindow ? false : usingBgTarget, field,
+          );
+          return confirmed && myRunToken === activeLoopToken;
+        };
+        const readyForInput = async (rep, field, focusWindow) => {
+          const settled = rep?.outcomes?.[0]?.ok && await settle(focusWindow ? 1800 : 850);
+          if (settled && await sameDestination(field, focusWindow)) return true;
           stoppedLoopEarly = true;
           finalSummary = '上一步未确认成功或界面尚未稳定，已暂停后续输入。';
           return false;
         };
 
-        const typeTextPreservingNewlines = async (rawText, { trailingEnter = false } = {}) => {
+        const typeTextPreservingNewlines = async (rawText, { trailingEnter = false, field } = {}) => {
           const commands = [];
           for (const [index, line] of String(rawText).split(/\r?\n|↵/).entries()) {
             if (index) commands.push('press return');
@@ -2984,7 +2993,7 @@ export const createSuperPilotRuntime = ({
           if (trailingEnter) commands.push('press return');
           let rep = null;
           for (const cmd of commands) {
-            if (rep && !(await readyForInput(rep))) return null;
+            if (rep && !(await readyForInput(rep, field))) return null;
             rep = await executeNormalized({ commands: [cmd], deterministic_only: true });
           }
           return rep;
@@ -3004,6 +3013,9 @@ export const createSuperPilotRuntime = ({
             actType = 'type_into';
           }
           if (actType === 'click' && typeof act.text === 'string' && act.text.trim().length > 0) {
+            actType = 'type_into';
+          }
+          if (actType === 'type' && (Number(act.target_id) > 0 || readNormalizedPoint(act, imageSize))) {
             actType = 'type_into';
           }
           lastActTypeThisTurn = actType;
@@ -3130,7 +3142,7 @@ export const createSuperPilotRuntime = ({
             && somTarget?.role !== 'SearchInput'
           ) {
             const baseline = preExistingDocTitlesByApp.get(activeTargetOwner);
-            const curFieldVal = String(somTarget?.value || '').trim();
+            const curFieldVal = String((actType === 'type' ? focusedNow : somTarget)?.value || '').trim();
             const curWinTitle = String(targetWin?.window_title || '').trim();
             const stillOnOldDoc =
               baseline
@@ -3316,9 +3328,10 @@ export const createSuperPilotRuntime = ({
                 stoppedLoopEarly = true;
                 break;
               }
-              if (!(await readyForInput(focusRep))) break;
+              if (!(await readyForInput(focusRep, somTarget))) break;
               const payloadToType = isBrowserAddrBar ? (resolveSpokenUrlTarget(act.text) || act.text) : act.text;
               const typeRep = await typeTextPreservingNewlines(payloadToType, {
+                field: somTarget,
                 trailingEnter: Boolean(act.press_enter),
               });
               if (stoppedLoopEarly) break;
@@ -3346,7 +3359,7 @@ export const createSuperPilotRuntime = ({
               stoppedLoopEarly = true;
               break;
             }
-            if (!(await readyForInput(selRep))) break;
+            if (!(await readyForInput(selRep, somTarget))) break;
             const delRep = await executeNormalized({ commands: ['press backspace'], deterministic_only: true });
             const out = delRep?.outcomes?.[0];
             executedHistory.push(`${step}.${stepLabel}${targetRefTag}(delete_line:${out?.ok ? 'ok' : 'err'})`);
@@ -3361,23 +3374,26 @@ export const createSuperPilotRuntime = ({
           } else if (actType === 'delete_text') {
             mutatedUiThisTurn = true;
             const delMode = String(act.mode || 'chars').toLowerCase();
-            const hasExplicitFocusTarget = Boolean(viaSom || (Array.isArray(act.point) && act.point.length >= 2));
+            const hasExplicitFocusTarget = Boolean(viaSom || readNormalizedPoint(act, imageSize) || grounderRefinedBadge);
             if (hasExplicitFocusTarget && !suppressBgHudCursor) {
               await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3200 }).catch(() => null);
             }
             let delRep = null;
             if (delMode === 'line') {
               const selected = await executeWithPoliteMouseYield({ commands: [`triple_click ${px} ${py}`], deterministic_only: true });
-              if (!(await readyForInput(selected))) break;
+              if (!(await readyForInput(selected, somTarget))) break;
               delRep = await executeNormalized({ commands: ['press backspace'], deterministic_only: true });
             } else if (delMode === 'word') {
               const selected = await executeWithPoliteMouseYield({ commands: [`double_click ${px} ${py}`], deterministic_only: true });
-              if (!(await readyForInput(selected))) break;
+              if (!(await readyForInput(selected, somTarget))) break;
               delRep = await executeNormalized({ commands: ['press backspace'], deterministic_only: true });
             } else {
-              if (hasExplicitFocusTarget && (px > 8 || py > 8)) {
+              if (hasExplicitFocusTarget && (viaSom || nx > 8 || ny > 8)) {
                 const selected = await executeWithPoliteMouseYield({ commands: [`click ${px} ${py} left`], deterministic_only: true });
-                if (!(await readyForInput(selected))) break;
+                if (!(await readyForInput(selected, somTarget))) break;
+              } else if (hasExplicitFocusTarget || !(await sameDestination(focusedNow))) {
+                reobserve = true;
+                break;
               }
               const inferredLen = typeof act.text === 'string' && act.text.length > 0 ? [...act.text].length : 1;
               const delCount = Math.max(1, Math.min(60, Number(act.count || inferredLen) || 1));
@@ -3447,8 +3463,13 @@ export const createSuperPilotRuntime = ({
               }
               dslCmd = `click ${px} ${py} right`;
             } else if (actType === 'type' && typeof act.text === 'string' && act.text.length > 0) {
+              if (!(await sameDestination(focusedNow))) {
+                reobserve = true;
+                break;
+              }
               mutatedUiThisTurn = true;
               const typeRep = await typeTextPreservingNewlines(act.text, {
+                field: focusedNow,
                 trailingEnter: Boolean(act.press_enter),
               });
               if (stoppedLoopEarly) break;
@@ -3534,6 +3555,9 @@ export const createSuperPilotRuntime = ({
                   break;
                 }
                 if (actType === 'focus_window') {
+                  const requested = wins.find((w) => w.window_id === act.window_id);
+                  if (!(await readyForInput(rep, null, requested))) break;
+                  mutatedUiThisTurn = false;
                   agentTab = null;
                   visualFallback = false;
                 }
