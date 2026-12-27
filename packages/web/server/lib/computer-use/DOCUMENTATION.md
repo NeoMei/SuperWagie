@@ -58,3 +58,11 @@ main process and `cua-driver`.
 - **Enterprise Mode**: Startup auto-initialization, daemon control, online
   binary installation, and MCP sync refuse with `403 enterprise-mode` when
   `isEnterpriseMode()` is active.
+
+## SuperPilot planning
+
+The local runtime reads only the SuperPilot Agent Window. It resolves an active
+Chromium title to one agent tab or uses the tab returned by the current goal's
+open action. Each DOM action binds the current snapshot ref and tab to a bsk
+expectation. A guard rejection needs a new observation. An unknown write result
+ends the run to prevent replay. Guide and dry run skip live browser probes.
