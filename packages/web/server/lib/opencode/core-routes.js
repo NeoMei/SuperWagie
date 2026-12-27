@@ -2,6 +2,11 @@ import { registerHubExchangeRoute } from '../client-auth/hub-exchange-route.js';
 import { registerAgentsOffRoute } from '../client-auth/agents-off-route.js';
 import { resolveClientCreation } from '../client-auth/hub-clients.js';
 import { refusesClientKindByPolicy } from '../client-auth/client-policy.js';
+import {
+  REDEEM_RATE_LIMIT_MAX_ATTEMPTS,
+  createRedeemRateLimiter,
+  pairingRedeemRateLimitKey,
+} from '../client-auth/redeem-rate-limit.js';
 import { buildExternalManualRestartResponse } from './config-mutation-response.js';
 import { ThemeImportStorageError } from './theme-runtime.js';
 import { registerThemeCatalogRoutes } from './theme-catalog.js';
@@ -289,9 +294,7 @@ export const registerAuthAndAccessRoutes = (app, dependencies) => {
     // hostname), distinct from the per-device pairing label typed by the operator.
     getServerLabel = () => 'OpenChamber',
   } = dependencies;
-  const PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
-  const PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS = 10;
-  const pairingRedeemAttempts = new Map();
+  const pairingRedeemRateLimiter = createRedeemRateLimiter();
 
   const runWithUiAuth = async (req, res, next, handler, options = {}) => {
     try {
@@ -387,39 +390,12 @@ export const registerAuthAndAccessRoutes = (app, dependencies) => {
     return req.socket?.remoteAddress || req.connection?.remoteAddress || 'unknown';
   };
 
-  const pairingIdFromRequest = (req) => {
-    const raw = typeof req.body?.pairingId === 'string' ? req.body.pairingId.trim() : '';
-    return raw || 'missing';
-  };
+  const pairingRedeemKeyFromRequest = (req) => pairingRedeemRateLimitKey(requestIp(req), req.body?.pairingId);
 
-  const checkPairingRedeemRateLimit = (req) => {
-    const now = Date.now();
-    const key = `${requestIp(req)}:${pairingIdFromRequest(req)}`;
-    for (const [entryKey, entry] of pairingRedeemAttempts.entries()) {
-      if (!entry || now - entry.firstAttemptAt >= PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS) {
-        pairingRedeemAttempts.delete(entryKey);
-      }
-    }
-    const entry = pairingRedeemAttempts.get(key);
-    if (!entry) {
-      pairingRedeemAttempts.set(key, { count: 1, firstAttemptAt: now });
-      return { allowed: true, remaining: PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS - 1, reset: Math.ceil((now + PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS) / 1000) };
-    }
-    const reset = Math.ceil((entry.firstAttemptAt + PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS) / 1000);
-    if (entry.count >= PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS) {
-      return {
-        allowed: false,
-        remaining: 0,
-        reset,
-        retryAfter: Math.max(1, Math.ceil((entry.firstAttemptAt + PAIRING_REDEEM_RATE_LIMIT_WINDOW_MS - now) / 1000)),
-      };
-    }
-    entry.count += 1;
-    return { allowed: true, remaining: PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS - entry.count, reset };
-  };
+  const checkPairingRedeemRateLimit = (req) => pairingRedeemRateLimiter.check(pairingRedeemKeyFromRequest(req));
 
   const clearPairingRedeemRateLimit = (req) => {
-    pairingRedeemAttempts.delete(`${requestIp(req)}:${pairingIdFromRequest(req)}`);
+    pairingRedeemRateLimiter.clear(pairingRedeemKeyFromRequest(req));
   };
 
   const normalizeCandidateUrl = (value) => {
@@ -851,7 +827,7 @@ export const registerAuthAndAccessRoutes = (app, dependencies) => {
   app.post('/api/client-auth/pairing/redeem', express.json({ limit: '64kb' }), async (req, res, next) => {
     try {
       const rateLimit = checkPairingRedeemRateLimit(req);
-      res.setHeader('X-RateLimit-Limit', PAIRING_REDEEM_RATE_LIMIT_MAX_ATTEMPTS);
+      res.setHeader('X-RateLimit-Limit', REDEEM_RATE_LIMIT_MAX_ATTEMPTS);
       res.setHeader('X-RateLimit-Remaining', rateLimit.remaining);
       res.setHeader('X-RateLimit-Reset', rateLimit.reset);
       if (!rateLimit.allowed) {

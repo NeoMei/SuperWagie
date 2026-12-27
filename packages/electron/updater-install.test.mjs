@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import { keepSessionCookies } from './browser-panel-cookies.mjs';
+import { raceWithTimeout } from './quit-lifecycle.mjs';
+import { installDownloadedDesktopUpdate } from './update-install.mjs';
 
 const source = readFileSync(new URL('./main.mjs', import.meta.url), 'utf8');
 const extract = (start, end) => {
@@ -12,7 +14,6 @@ const extract = (start, end) => {
   assert.ok(from >= 0 && to > from, 'production function boundaries must exist');
   return source.slice(from, to);
 };
-const installSource = extract('const UPDATE_INSTALL_GRACE_MS =', '\nconst buildInstalledAppsCachePath');
 const flushSource = extract('const RENDERER_STORAGE_FLUSH_TIMEOUT_MS =', '\nconst prepareForQuit');
 const beforeQuitSource = extract("app.on('before-quit',", '\nconst handleSecondInstance');
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -35,7 +36,7 @@ function timers() {
 
 // Run the production function without importing Electron or starting its server.
 // Only native updater, shutdown and timer operations are controlled here.
-function installer({ shutdown = async () => {}, flush = async () => {}, linux = false, installLinux = async () => {}, handoff = () => {} } = {}) {
+function installer({ shutdown = async () => {}, flush = async () => {}, linux = false, installLinux = async () => {}, handoff = () => {}, systemShutdown = { isActive: () => false } } = {}) {
   const clock = timers();
   const state = { updateInstallPending: false, quitRequested: false, installingUpdate: false, quitConfirmationPending: true, pendingUpdate: { downloadedFile: '/fixture/update.deb' } };
   const events = [];
@@ -43,18 +44,21 @@ function installer({ shutdown = async () => {}, flush = async () => {}, linux = 
   const relaunches = [];
   let scheduled;
   updater.quitAndInstall = () => { events.push('install'); handoff(state); };
-  const install = vm.runInNewContext(`${installSource}\ninstallDownloadedUpdate;`, {
-    Promise, Error, state, autoUpdater: updater,
+  const result = installDownloadedDesktopUpdate({
+    state,
+    systemShutdown,
+    autoUpdater: updater,
     log: { info() {}, warn() {}, error() {} },
-    setImmediate(callback) { scheduled = callback; },
-    setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    setImmediateFn(callback) { scheduled = callback; },
+    setTimeoutFn: clock.setTimeout,
+    clearTimeoutFn: clock.clearTimeout,
     shutdownBackgroundServices: async () => { events.push('shutdown'); await shutdown(); },
     flushRendererStorage: async () => { events.push('flush'); await flush(); events.push('flushed'); },
-    isLinuxPackageInstall: () => linux, readLinuxPackageType: () => 'deb',
+    isLinuxPackageInstall: () => linux,
+    readLinuxPackageType: () => 'deb',
     installLinuxPackage: installLinux,
     performConfirmedQuit: options => { relaunches.push({ relaunch: options.relaunch, pending: state.updateInstallPending, installing: state.installingUpdate }); },
   });
-  const result = install();
   // Attach a rejection handler before an asynchronous updater error can fire.
   result.catch(() => {});
   return { state, events, updater, relaunches, clock, result, start: () => scheduled() };
@@ -177,13 +181,14 @@ function storageFlush({ stalledPage = false } = {}) {
     executeJavaScript: async () => { events.push('renderer'); if (stalledPage) await new Promise(() => {}); },
   } };
   const flush = vm.runInNewContext(`${flushSource}\nflushRendererStorage;`, {
-    Promise, keepSessionCookies, BROWSER_PANEL_PARTITION: 'persist:openchamber-browser',
+    Promise, keepSessionCookies, raceWithTimeout, BROWSER_PANEL_PARTITION: 'persist:openchamber-browser',
     BrowserWindow: { getAllWindows: () => [appWindow, portal] },
     accountWindows: { owns: (window) => window === portal },
     session: { fromPartition(partition) { assert.equal(partition, 'persist:openchamber-browser'); return panelSession; },
       defaultSession: { flushStorageData() { events.push('default-storage'); } } },
     log: { warn() { assert.fail('storage fixture must flush successfully'); } },
     setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
   });
   return { flush, clock, events, writes };
 }
@@ -212,11 +217,13 @@ test('production flush commits storage after its deadline when a renderer does n
   assert.deepEqual(h.events, ['renderer', 'cookie-persistent', 'cookie-store', 'default-storage', 'panel-storage']);
 });
 
-function beforeQuit(state, platform) {
+function beforeQuit(state, platform, { osShuttingDown = false } = {}) {
   const events = [];
   let handler;
   vm.runInNewContext(beforeQuitSource, {
     state, process: { platform },
+    systemShutdown: { isActive: () => osShuttingDown },
+    quitLifecycle: { escalateForSystemShutdown: () => events.push('escalate') },
     app: { on(name, callback) { assert.equal(name, 'before-quit'); handler = callback; } },
     closeAllDevTunnels: () => events.push('close-tunnels'),
     requestQuitWithConfirmation: () => events.push('confirm'),
@@ -295,5 +302,15 @@ test('ordinary quit still prepares an incomplete backend shutdown when no instal
     assert.equal(quit.quit(), true);
     assert.equal(state.quitRequested, true);
     assert.deepEqual(quit.events, ['close-tunnels', 'confirmed-quit']);
+  }
+});
+
+test('OS shutdown overrides pending update install and bypasses macOS quit confirmation', () => {
+  for (const platform of ['win32', 'linux', 'darwin']) {
+    const state = { updateInstallPending: true, installingUpdate: false, quitConfirmed: false, backgroundShutdownComplete: false };
+    const quit = beforeQuit(state, platform, { osShuttingDown: true });
+    assert.equal(quit.quit(), true);
+    assert.equal(state.quitRequested, true);
+    assert.deepEqual(quit.events, ['close-tunnels', 'escalate', 'confirmed-quit']);
   }
 });

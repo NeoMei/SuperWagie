@@ -16,6 +16,7 @@ const {
   getCurrentVersion,
   getUpdateCommand,
 } = await import('./package-manager.js');
+detectPackageManager();
 
 /** Helper: create a fetch mock that routes by URL pattern */
 function createFetchMock() {
