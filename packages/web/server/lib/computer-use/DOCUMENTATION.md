@@ -223,3 +223,9 @@ and status sockets open and checks that a spoken stop releases the read and
 reaches the daemon. The other waits for the first model request to start,
 then measures the 1.2 second cancellation deadline from the interruption.
 Only the replacement may issue another model request.
+
+The microphone poll runs independently of cloud transcription. The host
+keeps at most four pending utterances and transcribes one batch at a time.
+An exact local stop that passes the speech and echo filters cancels the
+prior batch even if its remote ASR is still pending. A late response from
+a previous speech session cannot restart the planner.

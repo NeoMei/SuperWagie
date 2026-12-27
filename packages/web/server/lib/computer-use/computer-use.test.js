@@ -1169,6 +1169,76 @@ describe('computer-use config ownership', () => {
     expect(dupMatch.count).toBe(2);
   });
 
+  it('prioritizes a locally recognized spoken stop over a pending cloud transcription and its batch', async () => {
+    const dir = fileURLToPath(new URL('../../../../electron/resources/superpilot', import.meta.url));
+    if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(path.join(dir, 'superpilot'))) return;
+    const root = makeTempRoot();
+    const events = new EventEmitter();
+    const queue = [];
+    let transcriptions = 0;
+    const runtime = createComputerUseRuntime({
+      openchamberDataDir: path.join(root, 'data'),
+      opencodeConfigDir: path.join(root, 'opencode-config'),
+      platform: 'darwin',
+      arch: 'arm64',
+      env: {
+        ...process.env, HOME: root, OPENCHAMBER_RUNTIME: 'desktop',
+        SUPERPILOT_HUD_DISABLED: '1', SUPERPILOT_TTS_DISABLED: '1',
+        OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir,
+      },
+      ...makeMcpStore(),
+      superPilotOverrides: {
+        // Supply fixture speech only. No microphone, watch stream or account is used.
+        connect: (...args) => {
+          const socket = net.createConnection(...args);
+          const write = socket.write.bind(socket);
+          socket.write = (line, ...rest) => {
+            const { id, method } = JSON.parse(line);
+            if (method === 'pilot.stop') events.emit('stop');
+            if (['pilot.mic_control', 'pilot.watch_control', 'pilot.inspect_screen', 'pilot.drain_utterances'].includes(method)) {
+              const result = method === 'pilot.drain_utterances' ? { utterances: queue.splice(0) } : {};
+              queueMicrotask(() => socket.emit('data', Buffer.from(JSON.stringify({ id, result }) + '\n')));
+              return true;
+            }
+            return write(line, ...rest);
+          };
+          return socket;
+        },
+        resolveUniHubBinding: async () => ({ apiKey: 'fixture', baseUrl: 'https://llmrouter.quukk.com/v1' }),
+        fetchImpl: async (url, opts) => {
+          if (!String(url).includes('/audio/transcriptions')) return new Response('{}');
+          transcriptions += 1;
+          events.emit('transcribing');
+          return new Promise((resolve) => {
+            opts.signal.addEventListener('abort', () => {
+              events.emit('aborted');
+              resolve(Response.json({ text: '过期转写' }));
+            }, { once: true });
+          });
+        },
+      },
+    });
+    try {
+      await runtime.initializeAtStartup();
+      await runtime.superpilot.setVoiceSession({ active: true, hideHost: false });
+      const sample = { duration_ms: 650, wav_b64: 'UklGRg==', snr_db: 9 };
+      const active = once(events, 'transcribing', { signal: AbortSignal.timeout(3000) });
+      queue.push(sample);
+      await active;
+      const signal = AbortSignal.timeout(1200);
+      const done = Promise.all([once(events, 'stop', { signal }), once(events, 'aborted', { signal })]);
+      queue.push(sample, { ...sample, local_transcript: '<|zh|>停止。' });
+      await done;
+      await new Promise((resolve) => setTimeout(resolve, 220));
+      const status = await runtime.superpilot.getStatus();
+      expect(transcriptions).toBe(1);
+      expect(status.feed.some((row) => row.text.includes('过期转写'))).toBe(false);
+      expect(status.feed.some((row) => row.lane === '全双工即时打断' && row.ok)).toBe(true);
+    } finally {
+      await runtime.stop();
+    }
+  });
+
   it('cancels a stalled inspection on spoken stop before daemon status and never submits its pixels', async () => {
     const dir = fileURLToPath(new URL('../../../../electron/resources/superpilot', import.meta.url));
     if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(path.join(dir, 'superpilot'))) return;

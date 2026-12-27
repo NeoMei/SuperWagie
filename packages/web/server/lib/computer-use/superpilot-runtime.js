@@ -998,6 +998,8 @@ export const createSuperPilotRuntime = ({
   let voiceSessionStartedAt = null;
   let voiceSessionEpoch = 0;
   let drainingUtterances = false;
+  let transcribingEpoch = null;
+  const queuedSpeech = [];
   let voiceTranscribingCount = 0;
   let mascotLoopTimer = null;
   let voiceDrainTimer = null;
@@ -1111,6 +1113,8 @@ export const createSuperPilotRuntime = ({
     expireToolProposals();
     activeLoopToken += 1;
     chatGeneration += 1;
+    voiceSessionEpoch += 1;
+    queuedSpeech.length = 0;
     ttsSpeechEpoch += 1;
     activeLoopStepText = '';
     dictationArmedUntil = 0;
@@ -4726,10 +4730,31 @@ export const createSuperPilotRuntime = ({
     if (drainingUtterances || !voiceSessionStartedAt) return;
     drainingUtterances = true;
     const myEpoch = voiceSessionEpoch;
+    let drained;
     try {
-      const drained = await rpcCall('pilot.drain_utterances').catch(() => null);
-      const rawList = Array.isArray(drained?.utterances) ? drained.utterances : [];
-      const list = rawList.length > 4 ? rawList.slice(-4) : rawList;
+      drained = await rpcCall('pilot.drain_utterances');
+    } finally {
+      // A pending cloud transcription must never block the next microphone poll.
+      drainingUtterances = false;
+    }
+    if (myEpoch !== voiceSessionEpoch || !voiceSessionStartedAt) return;
+    const rawList = Array.isArray(drained?.utterances) ? drained.utterances : [];
+    for (const utt of rawList) {
+      if (!utt?.local_transcript || !(Number(utt.duration_ms) >= 250 && Number(utt.snr_db) >= 5.8)) continue;
+      const { text, isNonSpeechEvent } = cleanSenseVoiceTranscript(utt.local_transcript);
+      if (!isNonSpeechEvent && INSTANT_STOP_RE.test(text) && !isLikelyTtsSelfEcho(text)) {
+        // Handle the local stop alone. Joining adjacent speech would turn it
+        // into an ordinary planner prompt and could re-execute an old request.
+        void sendChat({ text, attachScreen: false, viaVoice: true }).catch(() => null);
+        return;
+      }
+    }
+    queuedSpeech.push(...rawList);
+    if (queuedSpeech.length > 4) queuedSpeech.splice(0, queuedSpeech.length - 4);
+    if (transcribingEpoch === myEpoch || !queuedSpeech.length) return;
+    transcribingEpoch = myEpoch;
+    try {
+      const list = queuedSpeech.splice(0);
       const batchTranscripts = [];
       let hadUnrecognizedSpeech = false;
       let lastLongDurationMs = 0;
@@ -4788,8 +4813,6 @@ export const createSuperPilotRuntime = ({
       if (myEpoch === voiceSessionEpoch && voiceSessionStartedAt) {
         if (batchTranscripts.length > 0) {
           const combinedTranscript = batchTranscripts.join('，');
-          // Full-duplex decoupled dispatch: release `drainingUtterances = false` immediately in `finally`
-          // without awaiting `sendChat`, so the 100ms microphone drain loop stays live during VLM thinking & TTS!
           void sendChat({ text: combinedTranscript, attachScreen: true, viaVoice: true }).catch(() => null);
         } else if (hadUnrecognizedSpeech) {
           const secs = (lastLongDurationMs / 1000).toFixed(1);
@@ -4802,7 +4825,7 @@ export const createSuperPilotRuntime = ({
         }
       }
     } finally {
-      drainingUtterances = false;
+      if (transcribingEpoch === myEpoch) transcribingEpoch = null;
     }
   };
 
@@ -4981,6 +5004,7 @@ export const createSuperPilotRuntime = ({
     const enable = Boolean(active);
     if (enable) {
       voiceSessionEpoch += 1;
+      queuedSpeech.length = 0;
       await rpcCall('pilot.drain_utterances').catch(() => null);
       await rpcCall('pilot.watch_control', { enable: true }).catch(() => null);
       await rpcCall('pilot.mic_control', { enable: true });
