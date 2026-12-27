@@ -2,18 +2,25 @@ import { MODEL_PURPOSES, MODEL_PROBE_PROTOCOLS } from './catalog.js';
 import { accountChatModel, isAccountChatModel } from './account-key-models.js';
 
 const operations = {
+  'computer-use': ['computer-use', 'gui', 'cua'],
   vision: ['vision', 'image-input'], embedding: ['embedding', 'embeddings', 'text-embedding'],
   rerank: ['rerank', 'reranking', 'text-rerank'], tts: ['speech', 'tts', 'text-to-speech'],
   'image-generation': ['image-generation', 'image'], ocr: ['ocr', 'ocr-parse'],
   'stt-short': ['transcription', 'stt', 'speech-to-text', 'asr'],
   'stt-realtime': ['transcription', 'stt', 'speech-to-text', 'asr'],
 };
+const isDedicatedGuiModelId = (id = '') =>
+  /^(?:gui-plus|doubao-.*ui-tars|ui-tars)/i.test(String(id || ''));
 const supports = (model, purpose) => {
   const values = model.operations.map((operation) => operation.toLowerCase().replaceAll('_', '-'));
-  return values.some((operation) => operations[purpose]?.includes(operation))
-    || purpose === 'vision' && values.includes('chat') && model.input_modalities?.includes('image');
+  if (values.some((operation) => operations[purpose]?.includes(operation))) return true;
+  if (purpose === 'computer-use') {
+    return values.includes('chat') && !/ocr/i.test(model.id) && (Boolean(model.input_modalities?.includes('image')) || isDedicatedGuiModelId(model.id));
+  }
+  return purpose === 'vision' && values.includes('chat') && model.input_modalities?.includes('image');
 };
 const PREFERRED_PURPOSE_MODELS = {
+  'computer-use': [/^gui-plus-2026/i, /^gui-plus\b/i, /^doubao-.*ui-tars/i, /^ui-tars/i, /^qwen3-vl-plus\b/i, /^qwen3\.8-max\b/i],
   'image-generation': [/^doubao-seedream-5[._-]5\b/i, /^doubao-seedream\b/i],
   ocr: [/^PaddleOCR-VL-1[._-]8\b/i, /^PaddleOCR-VL\b/i],
 };
@@ -52,7 +59,11 @@ export const selectAccountKeyModels = (catalog, configuration, legacyModels, nat
       ? catalog.find((model) => model.id === modelId && supports(model, purpose))
       : null;
     const candidate = exact ?? preferred;
-    const supported = status === 'available' && MODEL_PROBE_PROTOCOLS[purpose]?.includes('openai-compatible');
+    const hasDedicatedGuiCatalog = purpose === 'computer-use'
+      && catalog.some((m) => isDedicatedGuiModelId(m.id) || m.operations.some((op) => ['computer-use', 'computer_use', 'gui', 'cua'].includes(op.toLowerCase())));
+    const supported = purpose === 'computer-use'
+      ? hasDedicatedGuiCatalog
+      : (status === 'available' && MODEL_PROBE_PROTOCOLS[purpose]?.includes('openai-compatible'));
     if (!current && !legacy && !supported) continue;
     const defaults = purpose === 'embedding' && candidate?.dimensions ? { dimensions: candidate.dimensions } : {};
     const parameters = safeParameters(exact ? current?.parameters ?? legacy?.parameters ?? defaults : defaults);

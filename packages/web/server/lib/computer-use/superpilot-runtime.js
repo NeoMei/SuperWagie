@@ -1254,7 +1254,7 @@ export const createSuperPilotRuntime = ({
         lastResolvedUniHubMeta = {
           unihubMode: resolved.unihubMode || (resolved.apiKey ? 'account_key' : 'unconfigured'),
           fastModel: cachedAuthorizedPlanner?.model || resolved.fastModel || 'gui-plus',
-          verifyModel: cachedAuthorizedPlanner?.thinkingModel || resolved.verifyModel || 'qwen3.6-plus',
+          verifyModel: cachedAuthorizedPlanner?.thinkingModel || resolved.verifyModel || 'qwen3.8-max',
           asrModel: resolved.asrModel || 'qwen3-asr-flash',
           ttsModel: resolved.ttsModel || 'qwen3-tts-flash',
         };
@@ -1263,7 +1263,7 @@ export const createSuperPilotRuntime = ({
         base_url: resolved?.baseUrl || 'https://llmrouter.quukk.com/v1',
         api_key: resolved?.apiKey || null,
         fast_model: cachedAuthorizedPlanner?.model || resolved?.fastModel || 'gui-plus',
-        verify_model: cachedAuthorizedPlanner?.thinkingModel || resolved?.verifyModel || 'qwen3.6-plus',
+        verify_model: cachedAuthorizedPlanner?.thinkingModel || resolved?.verifyModel || 'qwen3.8-max',
         asr_model: resolved?.asrModel || 'qwen3-asr-flash',
       });
     } catch (err) {
@@ -1779,22 +1779,25 @@ export const createSuperPilotRuntime = ({
     }
   };
 
+  // Stage 1 — Dedicated GUI Perception & Coordinate Grounder (`ScreenSpot-Pro` optimized, ~1.0-1.3s):
   const PREFERRED_FAST_CUA_MODELS = [
     'gui-plus-2026-02-26',
     'gui-plus',
     'doubao-1.5-ui-tars',
+    'ui-tars-2',
     'ui-tars-1.5',
     'qwen3-vl-plus',
     'qwen3.6-plus',
-    'qwen3.7-plus',
-    'qwen3.8-max',
   ];
+  // Stage 2 — Dedicated OSWorld-RL Trajectory Planner & State-Drift Recovery (`OSWorld` RLVR optimized):
   const PREFERRED_THINKING_CUA_MODELS = [
     'gui-plus-2026-02-26',
-    'qwen3.6-plus',
-    'gui-plus',
     'qwen3.8-max',
-    'qwen3.7-plus',
+    'doubao-1.5-ui-tars',
+    'ui-tars-2',
+    'ui-tars-1.5',
+    'gui-plus',
+    'qwen3.6-plus',
     'qwen3-vl-plus',
   ];
 
@@ -1822,7 +1825,7 @@ export const createSuperPilotRuntime = ({
     const binding = await resolveUniHubBinding().catch(() => null);
     if (!binding) return null;
     const requestedFast = (!binding.fastModel || /ocr/i.test(binding.fastModel)) ? 'gui-plus' : binding.fastModel;
-    const requestedThink = (!binding.verifyModel || /ocr/i.test(binding.verifyModel)) ? 'qwen3.6-plus' : binding.verifyModel;
+    const requestedThink = (!binding.verifyModel || /ocr/i.test(binding.verifyModel)) ? 'qwen3.8-max' : binding.verifyModel;
     const model = useThinkingPlanner ? requestedThink : requestedFast;
     const controller = new AbortController();
     inFlightAborts.add(controller);
@@ -1986,10 +1989,12 @@ export const createSuperPilotRuntime = ({
           ? Math.max(maxTokens, 960)
           : maxTokens;
 
+      const supportsReasoningEffort = /^qwen3\.[6-9]/i.test(activeModel);
       const reqBody = {
         model: activeModel,
         max_tokens: effectiveMaxTokens,
         temperature,
+        ...(supportsReasoningEffort ? { reasoning_effort: 'low' } : {}),
         messages: activeSupportsImage ? messages : stripImagesForTextPlanner(messages),
       };
       if (jsonMode && !activeSupportsImage) {
@@ -2016,6 +2021,11 @@ export const createSuperPilotRuntime = ({
             : discovered.supportsImage;
           const retryNeedsReasoning = /qwen3\.[5-9]|thinking|gui-plus-2026/i.test(activeModel);
           reqBody.model = activeModel;
+          if (/^qwen3\.[6-9]/i.test(activeModel)) {
+            reqBody.reasoning_effort = 'low';
+          } else {
+            delete reqBody.reasoning_effort;
+          }
           reqBody.max_tokens = !activeSupportsImage
             ? Math.max(maxTokens, 960)
             : retryNeedsReasoning
@@ -2275,7 +2285,7 @@ export const createSuperPilotRuntime = ({
       found: true,
       viaAx: Boolean(viaSom || viaAx),
       viaLocalOcr: false,
-      tierBadge: `☁️ UniHub 升维 · ${lastResolvedUniHubMeta?.fastModel || 'qwen3-vl-plus'}`,
+      tierBadge: `🎯 专职 GUI 定位 · ${lastPlannerModelUsed}`,
       usingBackgroundTarget: usingBg,
       nx,
       ny,
@@ -2286,6 +2296,52 @@ export const createSuperPilotRuntime = ({
       reply,
       screenW,
       screenH,
+    };
+  };
+
+  // Agent S2 Two-Stage Decoupled GUI Grounder:
+  // When the OSWorld Trajectory Planner (`qwen3.8-max`) decides *what* unnumbered visual control/line to operate
+  // (`target_id: 0`), delegate precise `[0..1000]` pixel coordinate grounding on the clean raw screenshot to the
+  // dedicated fast GUI Grounder (`gui-plus` / `qwen3-vl-plus`) so reasoning and pixel localization never interfere!
+  const groundUnnumberedTargetWithGuiGrounder = async ({
+    targetDesc,
+    cleanJpegB64,
+    capW,
+    capH,
+    capX = 0,
+    capY = 0,
+    imageSize = null,
+  } = {}) => {
+    const desc = String(targetDesc || '').trim();
+    if (!desc || !cleanJpegB64) return null;
+    const raw = await callUniHubMultimodalJson({
+      useThinkingPlanner: false,
+      maxTokens: 120,
+      timeoutMs: 10_000,
+      systemPrompt:
+        '你是专职 GUI 界面控件坐标打点定位器（ScreenSpot-Pro GUI Grounder）。'
+        + '请在截图中精确找到目标 UI 控件或目标文字行的中心点击点，只输出严格 JSON（不要任何解释）：'
+        + '{"found":true,"point":[x,y]}（0..1000 归一化坐标）；若不存在则输出 {"found":false}。',
+      userParts: [
+        {
+          type: 'text',
+          text:
+            `${imageSize ? `截图分辨率: ${imageSize.width}x${imageSize.height}\n` : ''}`
+            + `待精确定位 UI 目标: ${desc}`,
+        },
+        { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${cleanJpegB64}` } },
+      ],
+    });
+    const parsed = extractJsonFromText(raw);
+    if (!parsed?.found) return null;
+    const normPt = readNormalizedPoint(parsed, imageSize);
+    if (!normPt) return null;
+    return {
+      nx: normPt.nx,
+      ny: normPt.ny,
+      cx: Math.round(capX + (normPt.nx / 1000) * capW),
+      cy: Math.round(capY + (normPt.ny / 1000) * capH),
+      grounderModel: lastPlannerModelUsed,
     };
   };
 
@@ -2641,12 +2697,12 @@ export const createSuperPilotRuntime = ({
           '你是犇马领航伴侣（SuperPilot）的通用桌面与浏览器视觉规划智能体（Set-of-Mark Multimodal ReAct Agent）。\n'
           + '当前截图中已用彩色边框与数字标签 [1]..[N] 标出了所有可交互控件与输入区（绿色=可输入文本框/富文本编辑区，橙色=无障碍按钮/控件，青色=端侧OCR视觉文字/弹窗项），并与下方【Set-of-Mark 控件编号表】一一对应！\n'
           + '请结合用户意图自主推理、拆解动作并在正确位置执行正确操作，只输出严格合法单行或多行 JSON（不要 Markdown 代码块；JSON 字符串内部若需引用词语请一律用单引号 \'\' 或中文书名号/引号「」，严禁在 JSON 字符串值内部裸写未转义的英文双引号 "）：\n'
-          + '{"intent":"execute|answer|ignore_ambient","thought":"简明观察与推理（80字内）","expected_change":"本步执行后预期的界面/数值变化（30字内）","plan_steps":["仅第1步输出完整拆解步骤，第2步起留空数组[]"],"memory_note":"需跨窗口记住的已读信息（无则留空）","done":false,"step_label":"本步简述","actions":[{"type":"click_menu|click|double_click|right_click|type_into|type|delete_line|delete_text|press|scroll|open_app|activate_app|open_url|point|overlay_circle|overlay_clear|wait|none","menu":"","target_id":0,"point":[],"name":"","url":"","text":"","mode":"chars","count":1,"replace":false,"press_enter":false,"keys":"","direction":"down","amount":5}],"reply":"完成后给用户的自然口语汇报"}\n'
-          + '通用操控基本原理（对标 Codex 级系统语义+视觉融合精度，不依赖特定应用死规则）：\n'
-          + '1. 【三级零误差定位优先级（原生菜单 click_menu > Set-of-Mark #target_id > 视觉坐标 point）】：\n'
+          + '{"intent":"execute|answer|ignore_ambient","thought":"简明观察与推理（80字内）","expected_change":"本步执行后预期的界面/数值变化（30字内）","plan_steps":["仅第1步输出完整拆解步骤，第2步起留空数组[]"],"memory_note":"需跨窗口记住的已读信息（无则留空）","done":false,"step_label":"本步简述","actions":[{"type":"click_menu|click|double_click|right_click|type_into|type|delete_line|delete_text|press|scroll|open_app|activate_app|open_url|point|overlay_circle|overlay_clear|wait|none","menu":"","target_id":0,"target_desc":"","point":[],"name":"","url":"","text":"","mode":"chars","count":1,"replace":false,"press_enter":false,"keys":"","direction":"down","amount":5}],"reply":"完成后给用户的自然口语汇报"}\n'
+          + '通用操控基本原理（定位与规划解耦的双专职 GUI CUA 架构，不依赖特定应用死规则）：\n'
+          + '1. 【三级零误差定位优先级（原生菜单 click_menu > Set-of-Mark #target_id > 专职 Grounder target_desc+point）】：\n'
           + '   - **优先级 1（原生顶栏菜单 `click_menu`）**：若目标动作（如新建笔记/新建窗口/新建标签页、保存、撤销、重做、查找、移到废纸篓等）直接出现在下方【当前应用可用原生顶栏菜单】中，优先执行 `{"type": "click_menu", "menu": "文件 > 新建..."}`！系统通过 macOS `AXMenuBar` IPC 直接触发，100% 零像素误差、零鼠标移动、不受弹窗或侧边栏过滤遮挡！\n'
           + '   - **优先级 2（Set-of-Mark `#target_id`）**：点击界面按钮或向指定输入框写字时，查看截图中画在控件上的彩色编号 `[编号]` 与【控件编号表】，填入 `"target_id": 编号`。\n'
-          + '   - **优先级 3（归一化视觉坐标 `point`）**：仅当目标是没有 `[编号]` 的空白画布或大编辑框内的特定某一行文字时，设 `"target_id": 0` 并填 0..1000 归一化坐标 `"point": [x, y]`。\n'
+          + '   - **优先级 3（解耦视觉定位 `target_desc` + `point`）**：仅当目标是没有 `[编号]` 的自绘图标、空白画布或大编辑框内的特定某一行文字时，设 `"target_id": 0`，在 `"target_desc"` 写清目标控件/目标行的精确视觉特征（如 `"正文第二行‘待办二’文字"` 或 `"右上角漏斗筛选图标"`）并填 `"point": [x, y]`（系统会自动调用专职 GUI Grounder 二次校准亚像素中心！）。\n'
           + '2. 【在正确输入框做正确输入（type_into）】：\n'
           + '   - 向任意输入框/搜索框/标题栏/正文编辑区写字，统一使用 `"type": "type_into", "target_id": 编号(或"point":[x,y]), "text": "内容"`（注意控件表中的 `val` 字段用 `↵` 表示已存在的换行符；若 `val` 中已包含你刚输入的两行内容 `第一行↵第二行`，说明输入已完全成功，切勿再次点击同一 `RichEditor` 重复输入！）。\n'
           + '   - 切勿把正文输进侧边栏搜索框 `SearchInput`！打开新网址优先用 `"type": "open_url", "url": "https://..."`（自动保护现有标签页并在新标签页打开）；在网页内部搜索时，认准网页中央或顶部的网页搜索输入框 `#编号` 并设 `"press_enter": true`。\n'
@@ -2683,9 +2739,12 @@ export const createSuperPilotRuntime = ({
           { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${vlmImageB64}` } },
         ];
 
-        // Engage System-2 Interleaved Visual Thinking (`qwen3.6-plus` / `gui-plus-2026-02-26`) automatically
-        // whenever a previous click stalled (`prevClickStalled`) or on Step 1 of complex multi-app compound reasoning goals!
-        const useSystem2Thinking = Boolean(prevClickStalled || (step === 1 && isCompoundOrReasoningGoal(goal)));
+        // Engage OSWorld-RL CUA Trajectory Planner (`qwen3.8-max` with `reasoning_effort: "low"` / `gui-plus-2026-02-26`)
+        // on Step 1 of document-creation or multi-step compound workflows, AND whenever any previous click stalled (`prevClickStalled`);
+        // routine follow-up UI steps run on the ~1.2s dedicated GUI Grounder/Executor (`gui-plus` / `qwen3-vl-plus`)!
+        const useSystem2Thinking = Boolean(
+          prevClickStalled || (step === 1 && (isCompoundOrReasoningGoal(goal) || isNewDocCreationGoal)),
+        );
 
         let rawPlan = await callUniHubMultimodalJson({
           systemPrompt: systemPromptText,
@@ -2712,9 +2771,10 @@ export const createSuperPilotRuntime = ({
         if (!plan || typeof plan !== 'object') break;
 
         prevExpectedChange = typeof plan.expected_change === 'string' ? plan.expected_change.trim().slice(0, 60) : '';
+        const plannerModelThisTurn = lastPlannerModelUsed;
         const stepModelBadge = useSystem2Thinking
-          ? `🧠 System-2 深度思考 · ${lastPlannerModelUsed}`
-          : `☁️ CUA 视觉规划 · ${lastPlannerModelUsed}`;
+          ? `🧠 CUA 轨迹推理 · ${plannerModelThisTurn}`
+          : `🎯 GUI 极速执行 · ${plannerModelThisTurn}`;
 
         if (viaVoice && step === 1 && String(plan.intent || '').toLowerCase() === 'ignore_ambient') {
           return { handled: false, ignoredAmbient: true };
@@ -2802,8 +2862,46 @@ export const createSuperPilotRuntime = ({
           }
 
           const resolvedPt = resolveSomTargetOrPoint(act, somTargets, axElements, capW, capH, capX, capY, imageSize);
-          const { nx, ny, cx: px, cy: py, viaSom, somTarget } = resolvedPt;
-          const targetRefTag = viaSom && somTarget ? `[SoM#${somTarget.id}]` : '';
+          let { nx, ny, cx: px, cy: py, viaSom, somTarget } = resolvedPt;
+          let grounderRefinedBadge = '';
+
+          // Two-Stage Decoupled Grounding (Agent S2 MoG):
+          // When the heavy OSWorld CUA Planner (`qwen3.8-max`) emits an unnumbered visual action (`!viaSom`) with a
+          // semantic `target_desc` (or omitted coordinates), invoke the fast dedicated GUI Grounder (`gui-plus` / `qwen3-vl-plus`)
+          // on the clean un-annotated screenshot to lock onto the exact sub-element pixel center!
+          const activeFastGrounder = cachedAuthorizedPlanner?.model || lastResolvedUniHubMeta?.fastModel || 'gui-plus';
+          const hasMissingCoords = !viaSom && px <= 8 && py <= 8;
+          const shouldRefineWithGrounder =
+            !viaSom
+            && ['click', 'double_click', 'triple_click', 'right_click', 'type_into', 'delete_line', 'delete_text'].includes(actType)
+            && Boolean(snap?.jpeg_b64)
+            && (
+              (typeof act.target_desc === 'string' && act.target_desc.trim().length >= 2 && (useSystem2Thinking || hasMissingCoords))
+              || (hasMissingCoords && stepLabel.length >= 2)
+            )
+            && (hasMissingCoords || plannerModelThisTurn !== activeFastGrounder);
+
+          if (shouldRefineWithGrounder) {
+            const refined = await groundUnnumberedTargetWithGuiGrounder({
+              targetDesc: String(act.target_desc || stepLabel).trim(),
+              cleanJpegB64: snap.jpeg_b64,
+              capW,
+              capH,
+              capX,
+              capY,
+              imageSize,
+            });
+            if (refined) {
+              nx = refined.nx;
+              ny = refined.ny;
+              px = refined.cx;
+              py = refined.cy;
+              grounderRefinedBadge = ` + Grounder:${refined.grounderModel}`;
+            }
+          }
+          const targetRefTag = viaSom && somTarget
+            ? `[SoM#${somTarget.id}]`
+            : (grounderRefinedBadge ? `[Grounder@[${nx},${ny}]]` : '');
 
           // Never click screen origin `(0, 0)` when model omitted both `target_id` and meaningful `point`!
           if (['click', 'double_click', 'right_click', 'type_into', 'delete_line'].includes(actType) && !viaSom && px <= 8 && py <= 8) {
@@ -3275,19 +3373,28 @@ export const createSuperPilotRuntime = ({
     }
   };
 
-  const queryUniHubVision = async ({ jpegB64, prompt, activeWindows, somTable = '' }) => {
+  const queryUniHubVision = async ({ jpegB64, prompt, activeWindows, somTable = '', menuItems = [] }) => {
     const winSummary = (activeWindows || [])
       .slice(0, 6)
       .map((w) => `${w.owner_name}${w.window_title ? `: "${w.window_title}"` : ''} [${w.x},${w.y} ${w.width}x${w.height}]`)
       .join('; ');
+    const menuHint = Array.isArray(menuItems) && menuItems.length > 0
+      ? menuItems.slice(0, 28).join(' | ')
+      : '';
     return completeUniHubMultimodal({
       maxTokens: 480,
-      temperature: 0.2,
+      temperature: 0.15,
       timeoutMs: 14_000,
+      useThinkingPlanner: false,
       messages: [
         {
           role: 'system',
-          content: '你是犇马内置的领航伴侣（SuperPilot）实时视觉与桌面识别助手。请结合屏幕画面、控件结构与窗口元数据，简洁准确地告诉用户当前屏幕正在展示什么、核心关注点以及下一步可执行的操作建议（使用中文，控制在 3-5 句内）。',
+          content:
+            '你是犇马领航伴侣（SuperPilot）的专职 GUI 界面状态与可操作控件解析引擎（GUI Scene & Actionability Parser）。'
+            + '不要像描述风景照片一样泛泛而谈，请专门从【软件界面交互与自动化操作】视角简洁输出（3-5 句中文）：'
+            + '1) 当前焦点窗口及所处 UI 视图状态（如编辑态/列表浏览态/搜索过滤态/弹窗阻塞态）；'
+            + '2) 当前焦点输入框内容与核心可点击/可输入控件；'
+            + '3) 用户接下来可直接口述执行的界面操作建议。',
         },
         {
           role: 'user',
@@ -3296,8 +3403,9 @@ export const createSuperPilotRuntime = ({
               type: 'text',
               text:
                 `可见窗口层级: ${winSummary || '无'}\n`
-                + (somTable ? `画面提取控件与文字结构:\n${somTable}\n` : '')
-                + `用户请求: ${prompt || '请识别并概述当前屏幕的核心内容与活跃窗口状态。'}`,
+                + (menuHint ? `当前应用可用原生菜单: ${menuHint}\n` : '')
+                + (somTable ? `画面提取 Set-of-Mark 可交互控件结构:\n${somTable}\n` : '')
+                + `用户识屏请求: ${prompt || '请解析当前软件界面的交互状态、焦点控件与可执行操作。'}`,
             },
             {
               type: 'image_url',
@@ -3319,6 +3427,7 @@ export const createSuperPilotRuntime = ({
       include_som: true,
     });
     const somTable = formatSomTargetsTable(inspected?.som_targets || [], 45);
+    const menuItems = Array.isArray(inspected?.menu_items) ? inspected.menu_items : [];
     const stored = inspected?.outcome?.stored || {};
     const jpegB64 = inspected?.jpeg_b64 || null;
     const thumbnailDataUrl = jpegB64 ? `data:image/jpeg;base64,${jpegB64}` : null;
@@ -3330,7 +3439,7 @@ export const createSuperPilotRuntime = ({
 
     let vlmText = null;
     if (jpegB64) {
-      vlmText = await queryUniHubVision({ jpegB64, prompt, activeWindows, somTable });
+      vlmText = await queryUniHubVision({ jpegB64, prompt, activeWindows, somTable, menuItems });
     }
     const summary = vlmText || buildLocalScreenSummary({
       frontmost: frontmostWindow,
@@ -3340,7 +3449,7 @@ export const createSuperPilotRuntime = ({
       maskedWindows,
       prompt,
     });
-    const source = vlmText ? 'unihub_vlm' : 'native_sck_cg';
+    const source = vlmText ? 'unihub_gui_parser' : 'native_sck_cg';
 
     latestPerception = {
       capturedAt: new Date().toISOString(),
@@ -3358,7 +3467,8 @@ export const createSuperPilotRuntime = ({
       pushFeedItem({
         kind: 'recognition',
         role: 'assistant',
-        title: vlmText ? 'UniHub 多模态视觉识别' : '实时屏幕与窗口结构识别',
+        title: vlmText ? `专职 GUI 界面状态解析 · ${lastPlannerModelUsed}` : '端侧窗口与控件结构识别',
+        tierBadge: vlmText ? `🎯 GUI 识图 · ${lastPlannerModelUsed}` : '⚡ 端侧直达 · 0 积分',
         text: summary,
         thumbnailDataUrl,
         windows: activeWindows.slice(0, 6),
@@ -4508,7 +4618,7 @@ export const createSuperPilotRuntime = ({
       unihubConfigured: Boolean(liveStatus?.unihub_key_configured || isProductModelConfigured()),
       unihubMode: lastResolvedUniHubMeta?.unihubMode || (isProductModelConfigured() ? 'product_credits' : (liveStatus?.unihub_key_configured ? 'account_key' : 'unconfigured')),
       fastModel: cachedAuthorizedPlanner?.model || lastResolvedUniHubMeta?.fastModel || liveStatus?.fast_model || 'gui-plus',
-      verifyModel: cachedAuthorizedPlanner?.thinkingModel || lastResolvedUniHubMeta?.verifyModel || 'qwen3.6-plus',
+      verifyModel: cachedAuthorizedPlanner?.thinkingModel || lastResolvedUniHubMeta?.verifyModel || 'qwen3.8-max',
       asrModel: lastResolvedUniHubMeta?.asrModel || 'qwen3-asr-flash',
       ttsModel: lastResolvedUniHubMeta?.ttsModel || 'qwen3-tts-flash',
       localEngines: {

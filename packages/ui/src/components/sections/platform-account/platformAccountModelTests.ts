@@ -4,6 +4,7 @@ import type { ModelPurposeId } from '@/lib/platformApiKeys';
 export const MODEL_PURPOSE_LABELS = {
   agent: 'modelConfiguration.purpose.agent',
   auxiliary: 'modelConfiguration.purpose.auxiliary',
+  'computer-use': 'modelConfiguration.purpose.computer-use',
   ocr: 'modelConfiguration.purpose.ocr',
   vision: 'modelConfiguration.purpose.vision',
   embedding: 'modelConfiguration.purpose.embedding',

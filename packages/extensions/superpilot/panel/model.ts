@@ -253,7 +253,7 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
     unihubConfigured: Boolean(obj.unihubConfigured),
     unihubMode: typeof obj.unihubMode === 'string' ? obj.unihubMode : 'account_key',
     fastModel: typeof obj.fastModel === 'string' ? obj.fastModel : 'gui-plus',
-    verifyModel: typeof obj.verifyModel === 'string' ? obj.verifyModel : 'qwen3.6-plus',
+    verifyModel: typeof obj.verifyModel === 'string' ? obj.verifyModel : 'qwen3.8-max',
     asrModel: typeof obj.asrModel === 'string' ? obj.asrModel : 'qwen3-asr-flash',
     ttsModel: typeof obj.ttsModel === 'string' ? obj.ttsModel : 'qwen3-tts-flash',
     memoryTurns: Number(mem.turns ?? 0),

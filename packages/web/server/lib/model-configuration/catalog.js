@@ -1,6 +1,6 @@
 /** Recommendations are a capability inventory, never proof of account access. */
 export const PURPOSE_IDS = [
-  'agent', 'auxiliary', 'ocr', 'vision', 'embedding', 'rerank', 'stt-short',
+  'agent', 'auxiliary', 'computer-use', 'ocr', 'vision', 'embedding', 'rerank', 'stt-short',
   'stt-realtime', 'stt-file', 'tts', 'image-generation', 'image-editing',
   'routing', 'multimodal-embedding', 'video-generation',
 ];
@@ -10,6 +10,7 @@ export const PROTOCOLS = [
 ];
 const agentSkills = ['superppt', 'ai-image-to-ppt', 'image-to-editable-pptx', 'managed-image-edit', 'supervideo', 'superwriter', 'WPSComposer', 'superweb', 'obsidian-excalidraw', 'grilling', 'grill-me', 'grill-with-docs', 'to-spec', 'domain-modeling', 'cua-driver', 'browser-skill'];
 export const MODEL_PROBE_PROTOCOLS = {
+  'computer-use': ['openai-compatible', 'aliyun', 'volcengine'],
   ocr: ['openai-compatible'],
   embedding: ['openai-compatible', 'aliyun'], vision: ['openai-compatible', 'aliyun'],
   rerank: ['aliyun', 'cohere', 'voyage', 'openai-compatible'], tts: ['openai-compatible', 'minimax'],
@@ -20,8 +21,9 @@ const purpose = (id, consumerIds, status = 'available', required = false) => ({ 
 export const MODEL_PURPOSES = [
   purpose('agent', ['superwagie-chat', 'superwagie-tasks', ...agentSkills], 'native', true),
   purpose('auxiliary', ['superwagie-helpers'], 'native'),
+  purpose('computer-use', ['superpilot', 'cua-driver', 'browser-skill']),
   purpose('ocr', ['knowledge-library']),
-  purpose('vision', ['knowledge-library', 'ai-image-to-ppt', 'superpilot']),
+  purpose('vision', ['knowledge-library', 'ai-image-to-ppt']),
   purpose('embedding', ['knowledge-library']), purpose('rerank', ['knowledge-library']),
   purpose('stt-short', ['voice-input', 'superpilot']), purpose('stt-realtime', ['voice-transcription', 'superpilot']),
   purpose('stt-file', ['voice-transcription'], 'planned'), purpose('tts', ['read-aloud', 'supervideo', 'superpilot']),
@@ -57,6 +59,13 @@ const preset = (id, providerId, name, origin, purposes, model, docsUrl, options 
   parameters: {}, status: 'compatible', notes: [], noteCodes: [], reviewedAt: '2026-10-23', ...options,
 });
 export const MODEL_PRESETS = [
+  preset('aliyun-gui-plus-2026', 'aliyun', 'GUI-Plus (2026-02-26)', 'china', ['computer-use'], 'gui-plus-2026-02-26', 'https://help.aliyun.com/zh/model-studio/'),
+  preset('llmrouter-gui-plus', 'llmrouter', 'LLMRouter / gui-plus', 'china', ['computer-use'], 'gui-plus', 'https://llmrouter.quukk.com'),
+  preset('volcengine-ui-tars', 'volcengine', 'Doubao 1.5 UI-TARS', 'china', ['computer-use'], 'doubao-1.5-ui-tars', 'https://www.volcengine.com/docs/82379'),
+  preset('qwen-cua-max', 'aliyun', 'Qwen 3.8 Max (OSWorld CUA)', 'china', ['computer-use'], 'qwen3.8-max', 'https://help.aliyun.com/zh/model-studio/text-generation-model/'),
+  preset('llmrouter-qwen3-vl-plus-cua', 'llmrouter', 'LLMRouter / qwen3-vl-plus (GUI Grounding)', 'china', ['computer-use'], 'qwen3-vl-plus', 'https://llmrouter.quukk.com'),
+  preset('openai-computer-use', 'openai', 'GPT 6.1 Sol (Computer Use)', 'international', ['computer-use'], 'gpt-6.1-sol', 'https://developers.openai.com/api/docs/models'),
+  preset('claude-computer-use', 'anthropic', 'Claude Sonnet 5.5 (Computer Use)', 'international', ['computer-use'], 'claude-sonnet-5-5', 'https://platform.claude.com/docs/en/about-claude/models/overview', { status: 'requires-adapter' }),
   preset('qwen-agent', 'aliyun', 'Qwen 3.8 Max', 'china', ['agent'], 'qwen3.8-max', 'https://help.aliyun.com/zh/model-studio/text-generation-model/'),
   preset('deepseek-agent', 'deepseek', 'DeepSeek Flash', 'china', ['agent', 'auxiliary'], 'deepseek-flash', 'https://api-docs.deepseek.com/'),
   preset('glm-agent', 'glm', 'GLM 5.3', 'china', ['agent'], 'glm-5.3', 'https://docs.bigmodel.cn/cn/guide/models/text/glm-5.3'),

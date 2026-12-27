@@ -13,6 +13,7 @@ const modelEndpoint = (binding, operation) => {
   if (binding.protocol === 'aliyun') {
     const baseUrl = binding.baseUrl.replace(/\/(?:compatible-mode\/v1|api\/v1)(?:\/.*)?$/, '');
     const paths = {
+      'computer-use': 'compatible-mode/v1/chat/completions',
       embedding: 'compatible-mode/v1/embeddings', vision: 'compatible-mode/v1/chat/completions',
       rerank: 'api/v1/services/rerank/text-rerank/text-rerank',
       'image-generation': 'compatible-mode/v1/images/generations',
@@ -21,6 +22,7 @@ const modelEndpoint = (binding, operation) => {
     return append(baseUrl, paths[operation]);
   }
   const paths = {
+    'computer-use': 'chat/completions',
     embedding: 'embeddings', vision: 'chat/completions', rerank: 'rerank', tts: 'audio/speech',
     'image-generation': 'images/generations', 'stt-file': 'audio/transcriptions', 'stt-short': 'audio/transcriptions', 'stt-realtime': 'audio/transcriptions',
   };
@@ -176,6 +178,7 @@ export const testModelBinding = async (binding, { fetchImpl = fetch, idempotency
     if (parameters.dimensions) body.dimensions = parameters.dimensions;
   }
   if (purpose === 'vision') body = { model, messages: [{ role: 'user', content: [{ type: 'text', text: 'Describe this image in a few words.' }, { type: 'image_url', image_url: { url: sampleImage } }] }], max_tokens: 64 };
+  if (purpose === 'computer-use') body = { model, messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: sampleImage } }, { type: 'text', text: 'Locate the center of this UI screen in 0..1000 coordinates. Output JSON {"point":[500,500]}.' }] }], max_tokens: 128 };
   if (purpose === 'rerank') body = protocol === 'aliyun'
     ? { model, input: { query: 'model configuration', documents: ['Model configuration API.'] }, parameters: { top_n: 1, return_documents: false } }
     : { model, query: 'model configuration', documents: ['Model configuration API.'], top_n: 1 };
@@ -202,7 +205,7 @@ export const testModelBinding = async (binding, { fetchImpl = fetch, idempotency
     const result = parse(vectorResponse, json);
     if (parameters.dimensions && result.data[0].embedding.length !== parameters.dimensions) return fail('model_configuration_dimension_mismatch');
   }
-  if (purpose === 'vision') parse(chatResponse, json);
+  if (purpose === 'vision' || purpose === 'computer-use') parse(chatResponse, json);
   if (purpose === 'rerank') parse(protocol === 'aliyun' ? aliyunRankingResponse : rankingResponse, json);
   if (purpose === 'image-generation') parse(imageResponse, json);
 };

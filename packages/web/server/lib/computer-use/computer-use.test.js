@@ -1429,7 +1429,7 @@ describe('computer-use config ownership', () => {
     }
   });
 
-  it('supports gui-plus <tool_call> & pixel coordinates, negotiates gui-plus -> qwen3-vl-plus + qwen3.6-plus System-2 thinking, and executes native AXMenuBar click_menu', async () => {
+  it('supports gui-plus <tool_call> & pixel coordinates, negotiates decoupled Grounder (gui-plus -> qwen3-vl-plus) + OSWorld CUA Planner (qwen3.8-max low reasoning), and executes Two-Stage Grounding & AXMenuBar click_menu', async () => {
     // 1. Native Alibaba Bailian `gui-plus` <tool_call> & pixel/point_2d/box_2d coordinate parsing
     const parsedGuiPlus = extractJsonFromText(
       'Action: 点击新建按钮\n<tool_call>\n{"name":"computer_use","arguments":{"action":"left_click","coordinate":[1200,450]}}\n</tool_call>',
@@ -1472,8 +1472,8 @@ describe('computer-use config ownership', () => {
     const root = makeTempRoot();
     const dataDir = path.join(root, 'data');
     const mcp = makeMcpStore();
-    const requestedModels = [];
-    let chatCallIdx = 0;
+    const requestedCalls = [];
+    let plannerTurn = 0;
 
     const runtime = createComputerUseRuntime({
       openchamberDataDir: dataDir,
@@ -1497,7 +1497,7 @@ describe('computer-use config ownership', () => {
                 data: [
                   { id: 'qwen-vl-ocr', category: 'vision', input_modalities: ['text', 'image'] },
                   { id: 'qwen3-vl-plus', category: 'vision', input_modalities: ['text', 'image'] },
-                  { id: 'qwen3.6-plus', category: 'chat', operations: ['chat'] },
+                  { id: 'qwen3.8-max', category: 'chat', operations: ['chat'] },
                 ],
               }),
               { status: 200, headers: { 'content-type': 'application/json' } },
@@ -1505,15 +1505,23 @@ describe('computer-use config ownership', () => {
           }
           if (String(url).includes('/chat/completions')) {
             const body = JSON.parse(opts?.body || '{}');
-            requestedModels.push(body.model);
+            const sysText = String(body?.messages?.[0]?.content || '');
+            requestedCalls.push({ model: body.model, reasoning_effort: body.reasoning_effort, isGrounder: sysText.includes('ScreenSpot-Pro GUI Grounder') });
             if (body.model === 'gui-plus') {
               return new Response(JSON.stringify({ error: 'model_not_allowed' }), { status: 403 });
             }
-            chatCallIdx += 1;
+            // Dedicated Stage-1 GUI Grounder call (`qwen3-vl-plus`) pinpoints unnumbered custom icon pixel center!
+            if (sysText.includes('ScreenSpot-Pro GUI Grounder')) {
+              return new Response(
+                JSON.stringify({ choices: [{ message: { content: '{"found":true,"point":[640,280]}' } }] }),
+                { status: 200, headers: { 'content-type': 'application/json' } },
+              );
+            }
+            plannerTurn += 1;
             const plan =
-              chatCallIdx === 1
-                ? '{"intent":"execute","thought":"通过原生顶栏菜单直接新建","expected_change":"新建空白页","plan_steps":["1. 触发原生菜单新建","2. 核对完成"],"done":false,"step_label":"菜单直调新建","actions":[{"type":"click_menu","menu":"文件 > 新建"}],"reply":""}'
-                : '{"intent":"execute","thought":"已完成新建","done":true,"step_label":"完成校验","actions":[{"type":"none"}],"reply":"已通过原生顶栏菜单完成新建。"}';
+              plannerTurn === 1
+                ? '{"intent":"execute","thought":"先调原生菜单新建，再由专职Grounder精确定位自绘图标","expected_change":"新建并点击自绘图标","plan_steps":["1. 触发原生菜单新建","2. 点击无编号自绘筛选图标"],"done":false,"step_label":"新建并点击筛选图标","actions":[{"type":"click_menu","menu":"文件 > 新建"},{"type":"click","target_id":0,"target_desc":"工具栏右侧漏斗筛选自绘图标","point":[600,250]}],"reply":""}'
+                : '{"intent":"execute","thought":"界面已完成操作","done":true,"step_label":"完成校验","actions":[{"type":"none"}],"reply":"已通过双专职模型完成菜单直调与精准打点。"}';
             return new Response(
               JSON.stringify({ choices: [{ message: { content: plan } }] }),
               { status: 200, headers: { 'content-type': 'application/json' } },
@@ -1525,7 +1533,7 @@ describe('computer-use config ownership', () => {
           baseUrl: 'https://llmrouter.quukk.com/v1',
           apiKey: 'uh-test-gui-plus-negotiate',
           fastModel: 'gui-plus',
-          verifyModel: 'qwen3.6-plus',
+          verifyModel: 'qwen3.8-max',
           asrModel: 'qwen3-asr-flash',
           ttsModel: 'qwen3-tts-flash',
         }),
@@ -1546,18 +1554,20 @@ describe('computer-use config ownership', () => {
       expect(Array.isArray(snap.menu_items)).toBe(true);
       expect(Number(snap.image_size?.width)).toBeGreaterThan(100);
 
-      // Compound goal triggers System-2 Thinking on Step 1 (`qwen3.6-plus`) and System-1 (`qwen3-vl-plus`, negotiated from `gui-plus` 403) on Step 2!
+      // Compound goal runs OSWorld CUA Planner (`qwen3.8-max` with `reasoning_effort: "low"`) on Step 1,
+      // delegates unnumbered `target_desc` pixel targeting to dedicated GUI Grounder (`qwen3-vl-plus`),
+      // and verifies completion on Step 2!
       const st = await runtime.superpilot.sendChat({
-        text: '在 Antigravity 犇马演练窗口新建文档，然后确认新建完成',
+        text: '在 Antigravity 犇马演练窗口新建文档，然后点击筛选图标',
         attachScreen: true,
         viaVoice: false,
       });
-      expect(requestedModels).toContain('qwen3.6-plus');
-      expect(requestedModels).toContain('qwen3-vl-plus');
+      expect(requestedCalls.some((c) => c.model === 'qwen3.8-max' && c.reasoning_effort === 'low')).toBe(true);
+      expect(requestedCalls.some((c) => c.model === 'qwen3-vl-plus' && c.isGrounder)).toBe(true);
       expect(st.fastModel).toBe('qwen3-vl-plus');
-      expect(st.verifyModel).toBe('qwen3.6-plus');
+      expect(st.verifyModel).toBe('qwen3.8-max');
       expect(st.feed.some((f) => String(f.tierBadge || '').includes('原生 AXMenuBar 直调'))).toBe(true);
-      expect(st.feed[st.feed.length - 1]?.text).toBe('已通过原生顶栏菜单完成新建。');
+      expect(st.feed[st.feed.length - 1]?.text).toBe('已通过双专职模型完成菜单直调与精准打点。');
     } finally {
       await runtime.stop();
     }

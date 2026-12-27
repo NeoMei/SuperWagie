@@ -3009,22 +3009,24 @@ async function main(options = {}) {
         );
         const sttRealtime = await resolvePurpose('stt-realtime', ['openai-compatible', 'managed-media']);
         const sttBinding = sttRealtime || await resolvePurpose('stt-short', ['openai-compatible', 'managed-media']);
-        const visionBinding = await resolvePurpose('vision', ['openai-compatible']);
+        const computerUseBinding = await resolvePurpose('computer-use', ['openai-compatible', 'aliyun', 'volcengine']);
+        const visionBinding = !computerUseBinding ? await resolvePurpose('vision', ['openai-compatible']) : null;
         const ttsBinding = await resolvePurpose('tts', ['openai-compatible', 'minimax', 'managed-media']);
-        const ocrBinding = (!visionBinding && !sttBinding) ? await resolvePurpose('ocr', ['openai-compatible']) : null;
+        const ocrBinding = (!computerUseBinding && !visionBinding && !sttBinding) ? await resolvePurpose('ocr', ['openai-compatible']) : null;
         const managedPolicy = productModelProxy
           ? await platformAccountRuntime?.managedModelPolicy?.().catch(() => null)
           : null;
         const managedModels = managedPolicy?.managed_models || null;
 
-        const base = [visionBinding, sttBinding, ttsBinding, ocrBinding].find((b) => b?.baseUrl && b?.apiKey) || null;
-        // Prefer dedicated GUI/Computer-Use model `gui-plus` by default (`qwen-vl-ocr` is OCR-only);
-        // SuperPilot auto-negotiates against `/v1/models` (`gui-plus` -> `qwen3-vl-plus`) + `qwen3.6-plus` System-2 verifier.
-        const rawVisionModel = managedModels?.vision?.[0] || visionBinding?.model || '';
-        const plannerModel = (!rawVisionModel || /ocr/i.test(rawVisionModel))
+        const base = [computerUseBinding, visionBinding, sttBinding, ttsBinding, ocrBinding].find((b) => b?.baseUrl && b?.apiKey) || null;
+        // Dedicated 2-Stage GUI Pipeline:
+        // 1) `fastModel` (GUI Grounder & Fast UI Parser): `computer-use` slot (`gui-plus` / `doubao-1.5-ui-tars` / `qwen3-vl-plus`), isolated from `qwen-vl-ocr`!
+        // 2) `verifyModel` (OSWorld RL CUA Trajectory Planner & State-Drift Recovery): `qwen3.8-max` (`reasoning_effort: "low"`) or `gui-plus-2026-02-26`!
+        const rawGuiModel = managedModels?.computer_use?.[0] || computerUseBinding?.model || '';
+        const grounderModel = (!rawGuiModel || /ocr/i.test(rawGuiModel))
           ? 'gui-plus'
-          : rawVisionModel;
-        const verifyModel = managedModels?.agent?.[0] || 'qwen3.6-plus';
+          : rawGuiModel;
+        const cuaPlannerModel = managedModels?.computer_use_planner?.[0] || 'qwen3.8-max';
         const asrModel = managedModels?.transcription?.[0] || sttBinding?.model || 'qwen3-asr-flash';
         const ttsModel = managedModels?.speech?.[0] || ttsBinding?.model || 'qwen3-tts-flash';
 
@@ -3033,10 +3035,11 @@ async function main(options = {}) {
           baseUrl: base?.baseUrl || 'https://llmrouter.quukk.com/v1',
           apiKey: base?.apiKey || null,
           unihubMode: productModelProxy ? 'product_credits' : (base?.apiKey ? 'account_key' : 'unconfigured'),
-          fastModel: plannerModel,
-          verifyModel,
+          fastModel: grounderModel,
+          verifyModel: cuaPlannerModel,
           asrModel,
           ttsModel,
+          computerUseBinding,
           sttBinding,
           ttsBinding,
         };

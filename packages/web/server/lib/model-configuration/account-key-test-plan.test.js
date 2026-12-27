@@ -203,6 +203,22 @@ describe('account key candidate test plan', () => {
     });
   });
 
+  it('auto-binds dedicated computer-use purpose to gui-plus ahead of OCR/general vision models when present in catalog', () => {
+    const catalog = [
+      model('qwen3.7-plus', ['chat']),
+      model('qwen-vl-ocr', ['chat'], { input_modalities: ['text', 'image'] }),
+      model('qwen3-vl-plus', ['chat'], { input_modalities: ['text', 'image'] }),
+      model('gui-plus-2026-02-26', ['chat'], { input_modalities: ['text', 'image'] }),
+    ];
+    const selected = selectAccountKeyModels(catalog, configuration, []);
+    expect(selected.purposeModels.find((entry) => entry.purpose === 'computer-use')).toEqual({
+      purpose: 'computer-use',
+      modelId: 'gui-plus-2026-02-26',
+      parameters: {},
+      errorCode: null,
+    });
+  });
+
   it('unifies all 10 capabilities including Doubao ASR/TTS, OCR, and vision under the superwagie provider', () => {
     const catalog = [
       model('qwen3.7-plus', ['chat'], { capabilitiesKnown: true }),
