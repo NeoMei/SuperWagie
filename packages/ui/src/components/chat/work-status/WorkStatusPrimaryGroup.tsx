@@ -319,11 +319,16 @@ export const WorkStatusPrimaryGroup: React.FC<Props> = ({ sessionId, directory, 
                   than reporting a reading of its own, so it carries no icon
                   and no label column. */}
               {showCostBreakdown ? (
-                <WorkStatusNote truncate>
+                <WorkStatusNote>
                   {t('chat.workStatus.cost.breakdown', {
                     session: formatCost(ownCost),
                     subagents: formatCost(subagentCost),
-                  })}
+                  }).split(' · ').map((part, index, parts) => (
+                    <React.Fragment key={part}>
+                      <span className="whitespace-nowrap">{index < parts.length - 1 ? `${part} ·` : part}</span>
+                      {index < parts.length - 1 ? ' ' : null}
+                    </React.Fragment>
+                  ))}
                 </WorkStatusNote>
               ) : null}
             </>

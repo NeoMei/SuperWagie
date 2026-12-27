@@ -865,8 +865,13 @@ export const createAgentToolRuntime = (dependencies) => {
       throw new Error('At least one SuperWagie managed tool must be enabled to inject the plugin');
     }
     await fsPromises.mkdir(pluginDirectory, { recursive: true });
-    await fsPromises.writeFile(pluginManifestPath, PLUGIN_PACKAGE_JSON, { mode: 0o600 });
-    await fsPromises.writeFile(pluginPath, createPluginSource({ includeControl, includeSchedule, includeWeb, includeMemory, includeKnowledge, includeLibrary, includeNotify, includeRender, includeSecret, includeWorkflow, codeMode }), { mode: 0o600 });
+    const nextSource = createPluginSource({ includeControl, includeSchedule, includeWeb, includeMemory, includeKnowledge, includeLibrary, includeNotify, includeRender, includeSecret, includeWorkflow, codeMode });
+    for (const [targetPath, content] of [[pluginManifestPath, PLUGIN_PACKAGE_JSON], [pluginPath, nextSource]]) {
+      const current = await fsPromises.readFile(targetPath, 'utf8').catch(() => null);
+      if (current !== content) {
+        await fsPromises.writeFile(targetPath, content, { mode: 0o600 });
+      }
+    }
     return pluginDirectory;
   };
 

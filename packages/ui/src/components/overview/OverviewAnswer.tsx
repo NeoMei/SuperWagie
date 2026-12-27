@@ -20,7 +20,6 @@ import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests'
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import {
   dropOverviewFormDraft,
-  formSignatureOf,
   isFieldAnswered,
   loadOverviewFormDraft,
   replyToOverviewForm,
@@ -49,7 +48,7 @@ export const OverviewAnswer: React.FC<{
 }> = ({ layout, area: { session: { id: rootSessionId }, form, fields, gone }, onClose, onOpen }) => {
   const { t } = useI18n();
   const id = areaIdOf(rootSessionId);
-  const signature = formSignatureOf(form);
+  const signature = fields.map((field) => `${field.key}:${field.type}`).join('|');
   const [scope] = React.useState(() => formDraftScope(
     form,
     useSessionUIStore.getState().getDirectoryForSession(rootSessionId)

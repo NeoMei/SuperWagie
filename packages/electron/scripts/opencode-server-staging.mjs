@@ -13,9 +13,23 @@ const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 export const OPENCODE_SERVER_ENTRY = 'serve.mjs';
 
+const EXTRA_RECIPE_SCRIPTS = [
+  'pacote-git-fallback-plugin.mjs',
+  'wildcard-match-plugin.mjs',
+  'opencode-mcp-identity.mjs',
+];
+
 export const bundledOpenCodeSourceFingerprint = (electronRoot = electronRootDefault) => {
+  const hash = createHash('sha256');
   const scriptPath = path.join(electronRoot, 'scripts', 'prepare-opencode-server.mjs');
-  return createHash('sha256').update(fs.readFileSync(scriptPath)).digest('hex');
+  hash.update(createHash('sha256').update(fs.readFileSync(scriptPath)).digest());
+  for (const name of EXTRA_RECIPE_SCRIPTS) {
+    const pluginPath = path.join(electronRoot, 'scripts', name);
+    if (fs.existsSync(pluginPath)) {
+      hash.update(createHash('sha256').update(fs.readFileSync(pluginPath)).digest());
+    }
+  }
+  return hash.digest('hex');
 };
 
 export const isBundledOpenCodeServerCurrent = (electronRoot = electronRootDefault) => {

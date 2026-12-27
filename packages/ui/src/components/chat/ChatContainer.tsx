@@ -56,7 +56,7 @@ import { useIsPageWaiting } from '@/sync/global-blocking-requests';
 import { holdPendingSynthetic } from './lib/holdPendingSynthetic';
 import { toast } from '@/components/ui';
 import { StatusRowContainer } from './StatusRowContainer';
-import { SessionRecapNote } from '@/components/chat/SessionRecapSpacer';
+import { ReadOnlySessionMetaRow } from './ReadOnlySessionMetaRow';
 import {
     FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX,
     FLOATING_COMPOSER_GAP_PX,
@@ -743,23 +743,31 @@ const HydrationSkeleton: React.FC<{ waiting: boolean }> = ({ waiting }) => {
 
 // `onStop` is set while a subagent's turn runs: its session takes no
 // prompts, but the user can still stop it from here.
-const ReadOnlyPromptBanner: React.FC<{ text: string; onStop?: () => void; stopLabel?: string }> = ({ text, onStop, stopLabel }) => (
+const ReadOnlyPromptBanner: React.FC<{
+    text: string;
+    topRows?: React.ReactNode;
+    onStop?: () => void;
+    stopLabel?: string;
+}> = ({ text, topRows, onStop, stopLabel }) => (
     <div className="w-full py-3">
         <div className="chat-input-column">
-            <div className="flex items-center gap-2 rounded-2xl border border-border/70 bg-[var(--surface-background)] px-4 py-3 typography-ui-label text-muted-foreground">
-                <span className="min-w-0 flex-1 text-center">{text}</span>
-                {onStop ? (
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        className="-my-1.5 -me-2 shrink-0 text-[var(--status-error)] hover:text-[var(--status-error)]"
-                        onClick={onStop}
-                        aria-label={stopLabel}
-                        title={stopLabel}
-                    >
-                        <StopIcon className="size-4" />
-                    </Button>
-                ) : null}
+            <div className="overflow-hidden rounded-2xl border border-border/70 bg-[var(--surface-background)]">
+                {topRows}
+                <div className="flex items-center gap-2 px-4 py-3 typography-ui-label text-muted-foreground">
+                    <span className="min-w-0 flex-1 text-center">{text}</span>
+                    {onStop ? (
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            className="-my-1.5 -me-2 shrink-0 text-[var(--status-error)] hover:text-[var(--status-error)]"
+                            onClick={onStop}
+                            aria-label={stopLabel}
+                            title={stopLabel}
+                        >
+                            <StopIcon className="size-4" />
+                        </Button>
+                    ) : null}
+                </div>
             </div>
         </div>
     </div>
@@ -1243,7 +1251,21 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         openColumnSession(parentSession.id, parentDirectory);
     }, [openColumnSession, parentSession]);
 
-    const returnToParentButton = parentSession && !hideReturnToParent ? (
+    // A chat of a deleted isolated space is on the Archive page and read-only; the server refuses
+    // to run it whatever the screen shows. Its directory is the archive's own, and the list of
+    // archives is read once per runtime. A draft opened after such a chat still sits in the
+    // archive's directory until it is sent, and is not read-only: it is a new chat.
+    React.useEffect(() => {
+        ensureSpaceArchives();
+    }, []);
+    const spaceArchive = useSpaceArchiveOf(currentSessionId ? effectiveSessionDirectory : null);
+    const promptReadOnly = spaceArchive !== null || resolveChatPromptReadOnly(
+        currentSession,
+        allowPromptingSubagentSessions,
+        readOnly,
+    );
+
+    const returnToParentButton = parentSession && !hideReturnToParent && !promptReadOnly ? (
         <Button
             type="button"
             variant="outline"
@@ -1259,19 +1281,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             {t('chat.container.returnToParent.label')}
         </Button>
     ) : null;
-    // A chat of a deleted isolated space is on the Archive page and read-only; the server refuses
-    // to run it whatever the screen shows. Its directory is the archive's own, and the list of
-    // archives is read once per runtime. A draft opened after such a chat still sits in the
-    // archive's directory until it is sent, and is not read-only: it is a new chat.
-    React.useEffect(() => {
-        ensureSpaceArchives();
-    }, []);
-    const spaceArchive = useSpaceArchiveOf(currentSessionId ? effectiveSessionDirectory : null);
-    const promptReadOnly = spaceArchive !== null || resolveChatPromptReadOnly(
-        currentSession,
-        allowPromptingSubagentSessions,
-        readOnly,
-    );
 
 
     // Selection policy reads the live selection, not the deferred one: right
@@ -1365,7 +1374,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         isFollowingProgrammatically,
         showScrollButton,
         userOwnsScroll,
-        viewportAtEnd,
         nearContentStart,
     } = useChatTimelineScroll({
         currentSessionId,
@@ -1994,32 +2002,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                                 </div>
                             </div>
                         </div>
-                        {/* The recap hint shares the anchor but keys its fade
-                            on the measured distance to the end, not on the
-                            user-owns-scroll intent flag or the list's at-end
-                            transitions: a session switch or a sideways swipe
-                            that nudges the viewport must not strand it either
-                            way. It stays out of the measured status node — it
-                            lives inside the fixed composer gap, so its arrival
-                            must not move the end. */}
-                        {currentSessionId ? (
-                            <div
-                                ref={registerFloatingPanelClearanceReader}
-                                className={cn(
-                                    'oc-recap-hint pointer-events-none absolute bottom-full inset-x-0 mb-2 transition-opacity duration-300 ease-out',
-                                    !viewportAtEnd && 'opacity-0',
-                                )}
-                                style={{ transform: 'translateY(calc(-1 * var(--chat-floating-panel-clearance, 0px)))' }}
-                            >
-                                <div className="chat-input-column">
-                                    <SessionRecapNote
-                                        sessionId={currentSessionId}
-                                        directory={effectiveSessionDirectory}
-                                        isMobile={isMobile}
-                                    />
-                                </div>
-                            </div>
-                        ) : null}
                     </div>
                 )}
                 {promptReadOnly ? (
@@ -2040,6 +2022,15 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                             hidden={sessionPermissions.length > 0}
                         />
                         <ReadOnlyPromptBanner
+                            topRows={(
+                                <ReadOnlySessionMetaRow
+                                    sessionId={currentSessionId ?? null}
+                                    directory={effectiveSessionDirectory}
+                                    folderInBanner={false}
+                                    archivedSpace={spaceArchive !== null}
+                                    hideReturnToParent={hideReturnToParent}
+                                />
+                            )}
                             text={spaceArchive
                                 ? t('spaces.archive.readOnlyBanner', { name: spaceArchive.name })
                                 : t('chat.container.readOnlySubagentPromptBanner')}

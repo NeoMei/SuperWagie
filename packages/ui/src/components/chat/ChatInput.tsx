@@ -69,7 +69,7 @@ import { cn } from "@/lib/utils";
 import { ModelControls } from './ModelControls';
 import { parseAgentMentions } from '@/lib/messages/agentMentions';
 import { CONTEXT_METADATA_KEY, draftFromContextPayload } from '@/lib/messages/contextParts';
-import { shouldSubmitEnter } from './composer/keyboardPolicy';
+import { resolveEffectiveFollowUpBehavior, shouldSubmitEnter } from './composer/keyboardPolicy';
 import { getDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
 import { useChatColumnActions, useChatColumnExpandedInput, useChatColumnSession, type ChatColumnSession } from './chatColumnSession';
 import { usePinnedComposerSelection } from './pinnedComposerSelection';
@@ -80,7 +80,7 @@ import { useSessionActivity } from '@/hooks/useSessionActivity';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
 import { toast } from '@/components/ui';
 // useMessageStore removed — messages now come from sync system
-import { isVSCodeRuntime } from '@/lib/desktop';
+import { isVSCodeRuntime, pathForDroppedFile } from '@/lib/desktop';
 import { useTabletLayout } from '@/lib/device';
 import { useHardwareKeyboard } from '@/lib/hardwareKeyboard';
 import { isCapacitorApp } from '@/lib/platform';
@@ -198,10 +198,11 @@ import {
 } from './composer/text';
 import {
     collectDroppedFileUris,
-    collectDroppedFiles,
     hasDraggedFiles,
+    separateDroppedFolders,
 } from './composer/attachments/dataTransfer';
 import {
+    isLikelyAbsolutePath,
     normalizeDroppedPath,
     normalizePath,
     toProjectRelativeMentionPath,
@@ -254,7 +255,8 @@ import { LargeTextPasteChoice, type LargeTextPasteChoiceAction } from './compose
 import { LinkedReferenceRow } from './composer/ui/LinkedReferenceRow';
 import { usePlaceholderFitsOneLine } from './composer/ui/usePlaceholderFitsOneLine';
 import { RevertedMessagesStrip } from './RevertedMessagesStrip';
-import { SessionSuggestionChip } from '@/components/chat/SessionSuggestionChip';
+import { SessionReplyOptions } from '@/components/chat/SessionReplyOptions';
+import { useComposerAttachmentCompatibility } from './composer/useComposerAttachmentCompatibility';
 import { SessionDoneHintRow } from '@/components/chat/SessionDoneHintRow';
 import { SessionReviewHintRow } from '@/components/chat/SessionReviewHintRow';
 import { BackgroundShellsStrip } from '@/components/chat/BackgroundShellsStrip';
@@ -653,6 +655,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const currentModelId = pinnedComposerSelection?.model?.modelId ?? configModelId;
     useRetryModelPick(currentSessionId, currentSessionDirectoryForSync ?? currentDirectory ?? undefined);
     const providerCatalog = useConfigStore((state) => state.providers);
+    const modelsMetadata = useConfigStore((state) => state.modelsMetadata);
+    const getModelMetadata = useConfigStore((state) => state.getModelMetadata);
+    const currentModelMetadata = React.useMemo(
+        () => (currentProviderId && currentModelId ? getModelMetadata(currentProviderId, currentModelId) : undefined),
+        [currentModelId, currentProviderId, getModelMetadata, modelsMetadata, providerCatalog],
+    );
     const autoReady = useRoutingStore(selectAutoReady);
     const configVariant = useConfigStore((state) => state.currentVariant);
     const currentVariant = pinnedComposerSelection ? pinnedComposerSelection.variant ?? undefined : configVariant;
@@ -688,6 +696,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         composerModel: currentProviderId && currentModelId ? { providerId: currentProviderId, modelId: currentModelId } : null,
         composerVariant: btwComposerVariant,
     }), [agents, autoReady, btwAgentSelection, btwComposerVariant, btwModelSelection, btwSavedVariant, currentModelId, currentProviderId, providerCatalog]);
+    const btwModelMetadata = React.useMemo(() => {
+        const btwModel = isBtwActive ? effectiveBtwSelection.model : null;
+        return btwModel ? getModelMetadata(btwModel.providerId, btwModel.modelId) : undefined;
+    }, [effectiveBtwSelection.model, getModelMetadata, isBtwActive, modelsMetadata, providerCatalog]);
     React.useEffect(() => {
         const { model, agent, variant } = effectiveBtwSelection;
         if (!isBtwActive || !btwComposerSessionId || !model || !agent) return;
@@ -953,7 +965,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         const clientDirectory = opencodeClient.getDirectory() || '';
         const root = (chatSearchDirectory || clientDirectory).replace(/\\/g, '/').replace(/\/+$/, '');
         let serverPath: string | null = null;
-        if (mentionPath.startsWith('/')) {
+        if (isLikelyAbsolutePath(mentionPath)) {
             serverPath = mentionPath.replace(/\\/g, '/');
         } else if (root) {
             serverPath = `${root}/${normalizedMentionPath}`;
@@ -1122,14 +1134,27 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const inlineDraftKey = inlineDraftTarget
         ? getInlineCommentDraftKey(activeRuntimeKey, inlineDraftTarget.directory, inlineDraftTarget.sessionKey)
         : null;
-    const draftCount = useInlineCommentDraftStore(
+    const inlineDrafts = useInlineCommentDraftStore(
         React.useCallback(
-            (state) => inlineDraftKey ? (state.drafts[inlineDraftKey] ?? []).length : 0,
+            (state) => inlineDraftKey ? state.drafts[inlineDraftKey] : undefined,
             [inlineDraftKey]
         )
     );
     const consumeDrafts = useInlineCommentDraftStore((state) => state.consumeDrafts);
-    const hasDrafts = draftCount > 0;
+    const hasDrafts = Boolean(inlineDrafts?.length);
+
+    useComposerAttachmentCompatibility({
+        message,
+        attachedFiles,
+        inlineDrafts,
+        chatDraftIdentity,
+        currentSessionId,
+        isBtwActive,
+        columnPinned,
+        currentModelMetadata,
+        btwModelMetadata,
+        t,
+    });
 
     // Mobile comment mode (see composer/comment/): read imperatively here so
     // the send/queue guards below see the live state; rendering and lifecycle
@@ -1190,6 +1215,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         persistNow: persistDraftImmediately,
         handoffDraft,
         restoreDraft,
+        updateAwayDraft,
         migrateDraft,
     } = useComposerDraft({
         message,
@@ -1472,6 +1498,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             starter chips: on mobile the collapsed pill has no mounted textarea,
             so the DOM-first input snapshot would read empty content. */
         presetText?: string;
+        onDispatched?: (settled: Promise<void>) => void;
     };
     const handleSubmitRef = React.useRef<(options?: SubmitOptions) => Promise<void>>(async () => {});
 
@@ -1821,13 +1848,14 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             }
             : currentInput;
         const selectedAttachments = selectComposerAttachments(inputSnapshot.message, submissionFiles);
+        const takesQueue = hasQueuedMessages && (queuedOnly || (inputMode !== 'shell' && options?.delivery !== 'steer'));
         if (queuedOnly && autoReviewRunning) {
             return;
         }
 
         if (queuedOnly) {
             if (!composerQueuedMessages.some((message) => !queuedMessageId || message.id === queuedMessageId) || !currentSessionId) return;
-        } else if ((!inputSnapshot.hasContent && !hasQueuedMessages) || (!currentSessionId && !newSessionDraftOpen)) {
+        } else if ((!inputSnapshot.hasContent && !takesQueue) || (!currentSessionId && !newSessionDraftOpen)) {
             return;
         }
 
@@ -1947,9 +1975,11 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         // The projection knows the captured send configuration; the full
         // messages are taken from the queue only once nothing below can still
         // bail out, so an early return leaves the queue untouched.
-        const queuedProjection = queuedMessageId
-            ? composerQueuedMessages.filter((message) => message.id === queuedMessageId)
-            : composerQueuedMessages;
+        const queuedProjection = !takesQueue
+            ? EMPTY_QUEUE
+            : queuedMessageId
+                ? composerQueuedMessages.filter((message) => message.id === queuedMessageId)
+                : composerQueuedMessages;
         const capturedSendConfig = queuedOnly ? queuedProjection[0]?.sendConfig : undefined;
         const providerIdToSend = capturedSendConfig?.providerID ?? (isBtwActive ? effectiveBtwSelection.model?.providerId : currentProviderId);
         const modelIdToSend = capturedSendConfig?.modelID ?? (isBtwActive ? effectiveBtwSelection.model?.modelId : currentModelId);
@@ -2146,7 +2176,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         // skips anything already in flight, and a message already being
         // delivered stays out of this send so it cannot go out twice.
         let queuedMessagesToSend: QueuedMessage[] = [];
-        if (capturedTarget && hasQueuedMessages && !commandPlan) {
+        if (capturedTarget && takesQueue && !commandPlan) {
             try {
                 queuedMessagesToSend = await takeForSend(capturedTarget, queuedMessageId);
             } catch (error) {
@@ -2471,6 +2501,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             inputMode,
             sendMessageOptions,
         );
+        options?.onDispatched?.(sendPromise.then(() => undefined, () => undefined));
         void sendPromise.then(() => {
             if (isBtwActive) return;
             // On a draft there is no session yet in this closure: the send path
@@ -2875,8 +2906,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
 
         // Mobile and expanded desktop require Ctrl/Cmd+Enter to send from the
         // keyboard. The standard desktop composer follows the setting.
-        const isCtrlEnter = e.ctrlKey || e.metaKey;
-        if (e.key === 'Enter' && shouldSubmitEnter({
+        const enterPolicyInput = {
             isMobile,
             isDesktopExpanded,
             enterToSend,
@@ -2885,7 +2915,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             shiftKey: e.shiftKey,
             ctrlKey: e.ctrlKey,
             metaKey: e.metaKey,
-        })) {
+            altKey: e.altKey,
+        };
+        if (e.key === 'Enter' && shouldSubmitEnter(enterPolicyInput)) {
             e.preventDefault();
             if (pendingFirstSend) return;
 
@@ -2897,19 +2929,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             const hasPendingAttachments = Boolean(attachmentIntakesRef.current.get(referenceDraftKey)?.pending.size);
             const canQueue = !isBtwActive && !isPageWaiting && inputMode === 'normal' && (hasContent || hasPendingAttachments) && currentSessionId && (currentSessionPhase !== 'idle' || autoReviewRunning);
 
-            if (followUpBehavior === 'queue') {
-                if (isCtrlEnter || !canQueue) {
-                    handleSubmit();
-                } else {
-                    void handleQueueMessage();
-                }
+            if (!canQueue) {
+                void handleSubmit();
+            } else if (resolveEffectiveFollowUpBehavior(enterPolicyInput, followUpBehavior) === 'queue') {
+                void handleQueueMessage();
             } else {
-                // steer: Enter steers into the running turn, Ctrl+Enter sends now.
-                if (isCtrlEnter || !canQueue) {
-                    handleSubmit();
-                } else {
-                    handleSubmit({ delivery: 'steer' });
-                }
+                void handleSubmit({ delivery: 'steer' });
             }
         }
     };
@@ -2990,9 +3015,17 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         setAutocompleteQuery(trigger?.query ?? '');
     }, [inputMode, isBtwActive]);
 
+    const keepSelectedText = React.useCallback(() => {
+        const editor = composerRef.current;
+        if (!editor) return;
+        const { start, end } = editor.getSelection();
+        if (start !== end) editor.setSelection(end);
+    }, []);
+
     const insertTextAtSelection = React.useCallback((
         text: string,
         inputSource: FileMentionAutocompleteInputSource = 'manual',
+        linkEnd?: number,
     ) => {
         if (!text) {
             return;
@@ -3014,11 +3047,11 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         // paste-time React `message` closure.
         const currentMessage = editor.getValue();
         const nextValue = `${currentMessage.substring(0, start)}${text}${currentMessage.substring(end)}`;
-        const cursorPosition = start + text.length;
+        const cursorPosition = start + (linkEnd ?? text.length);
 
         // One dispatch places both the text and the caret, so there is no
         // frame where the caret sits at a stale offset.
-        editor.insertText(text);
+        editor.insertText(text, linkEnd === undefined ? undefined : { linkEnd });
         updateAutocompleteState(nextValue, cursorPosition, inputSource, text);
     }, [updateAutocompleteState]);
 
@@ -3125,40 +3158,56 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         };
     }, [clearDropTextSuppression, clearFileMentionPasteSuppression]);
 
-    const insertCitationAtSelection = React.useCallback((citationText: string, leadingText: string, preserveSelection = false) => {
+    const insertCitationAtSelection = React.useCallback((
+        citationText: string,
+        leadingText: string,
+        options?: { spaceAtEnd?: boolean },
+    ) => {
         if (!citationText && !leadingText) return;
+        keepSelectedText();
         const editor = composerRef.current;
         const currentMessage = editor?.getValue() ?? messageRef.current;
-        const selectionStart = editor?.getSelection().start ?? currentMessage.length;
-        const selectionEnd = editor?.getSelection().end ?? currentMessage.length;
+        const caret = editor?.getSelection().end ?? currentMessage.length;
+        const after = currentMessage.slice(caret);
         const insertionText = withInlineInsertionBoundaries(
             buildImagePasteInsertion(leadingText, citationText),
-            currentMessage.slice(0, preserveSelection ? selectionEnd : selectionStart),
-            currentMessage.slice(selectionEnd),
+            currentMessage.slice(0, caret),
+            after,
+            options,
         );
-        if (editor && preserveSelection && selectionStart !== selectionEnd) {
-            editor.replaceRange(selectionEnd, selectionEnd, insertionText);
-        } else {
-            insertTextAtSelection(insertionText, getFileMentionInputSourceForInsertedText(insertionText));
-        }
-    }, [insertTextAtSelection]);
+        const linkEnd = options?.spaceAtEnd && after ? insertionText.trimEnd().length : undefined;
+        insertTextAtSelection(insertionText, getFileMentionInputSourceForInsertedText(insertionText), linkEnd);
+    }, [insertTextAtSelection, keepSelectedText]);
 
     const addLinkedReferences = React.useCallback((references: ComposerReference[]) => {
-        const current = currentChatDraftIdentityRef.current;
-        if (!current || getChatDraftIdentityKey(current) !== referenceDraftKey) return;
+        if (!chatDraftIdentity || !referenceDraftKey) return;
         const anchored = references.map(anchorComposerReference);
-        const text = composerRef.current?.getValue() ?? messageRef.current;
-        const seen = new Set(findWebLinks(text).map(({ link }) => link));
-        const links = [...new Set(anchored.flatMap(({ composerAnchor }) => composerAnchor && !seen.has(composerAnchor) ? [composerAnchor] : []))];
+        const current = currentChatDraftIdentityRef.current;
+        const isCurrent = Boolean(current && getChatDraftIdentityKey(current) === referenceDraftKey);
         setLinkedReferences((previous) => withComposerReferences(previous, anchored));
-        if (links.length > 0) insertCitationAtSelection(links.join(' '), '');
-    }, [insertCitationAtSelection, referenceDraftKey, setLinkedReferences]);
+        if (isCurrent) {
+            const text = composerRef.current?.getValue() ?? messageRef.current;
+            const seen = new Set(findWebLinks(text).map(({ link }) => link));
+            const links = [...new Set(anchored.flatMap(({ composerAnchor }) => composerAnchor && !seen.has(composerAnchor) ? [composerAnchor] : []))];
+            if (links.length > 0) insertCitationAtSelection(links.join(' '), '', { spaceAtEnd: true });
+            return;
+        }
+        updateAwayDraft(chatDraftIdentity, (saved) => {
+            const seen = new Set(findWebLinks(saved).map(({ link }) => link));
+            const links = [...new Set(anchored.flatMap(({ composerAnchor }) => composerAnchor && !seen.has(composerAnchor) ? [composerAnchor] : []))];
+            if (links.length === 0) return saved;
+            return `${saved}${withInlineInsertionBoundaries(links.join(' '), saved, '', { spaceAtEnd: true })}`;
+        });
+    }, [chatDraftIdentity, insertCitationAtSelection, referenceDraftKey, setLinkedReferences, updateAwayDraft]);
     const attachReferences = useAttachReferences(referencePickerDirectory, addLinkedReferences);
 
     const saveImageCopies = useUIStore((state) => state.attachmentSaveMode !== 'none');
     /** Attach bytes to the draft. The send target owns every eventual write. */
     const attachFilesWithCitation = React.useCallback((files: File[], leadingText = '', officeMode: OfficeAttachmentMode = 'extract') => {
-        if (leadingText) insertTextAtSelection(leadingText, getFileMentionInputSourceForInsertedText(leadingText));
+        if (leadingText) {
+            keepSelectedText();
+            insertTextAtSelection(leadingText, getFileMentionInputSourceForInsertedText(leadingText));
+        }
         return startAttachmentIntake(async (ownsDraft) => {
             const imageFiles = files.filter((file) => file.type.startsWith('image/'));
             const otherFiles = files.filter((file) => !file.type.startsWith('image/'));
@@ -3176,7 +3225,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     const attached = await addAttachedFile(file, anchor, imageName, officeMode, saveImageCopies && index < imageFiles.length);
                     if (!ownsDraft()) return false;
                     if (attached) {
-                        insertCitationAtSelection(buildAttachmentCitationText([anchor]), '', true);
+                        insertCitationAtSelection(buildAttachmentCitationText([anchor]), '');
                     } else {
                         accepted = false;
                         toast.error(t('chat.chatInput.toast.attachNamedFailed', { name: file.name }));
@@ -3189,7 +3238,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             }
             return accepted;
         });
-    }, [addAttachedFile, insertCitationAtSelection, insertTextAtSelection, saveImageCopies, startAttachmentIntake, t]);
+    }, [addAttachedFile, insertCitationAtSelection, insertTextAtSelection, keepSelectedText, saveImageCopies, startAttachmentIntake, t]);
 
     const handlePaste = React.useCallback(async (event: ClipboardEvent) => {
         const clipboardData = event.clipboardData;
@@ -3340,7 +3389,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     const accepted = await addAttachedFile(file, filename);
                     if (!ownsDraft()) return false;
                     if (accepted) {
-                        insertCitationAtSelection(citationText, '', true);
+                        insertCitationAtSelection(citationText, '', { spaceAtEnd: true });
                     } else {
                         pasteInline();
                         toast.error(t('chat.chatInput.toast.clipboardTextAttachFailed'));
@@ -3385,6 +3434,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 }
                 setLargeTextPasteOffer(null);
                 if (action === 'attach') {
+                    keepSelectedText();
                     void attachAsFile();
                 } else {
                     pasteInline();
@@ -3730,34 +3780,55 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         if (!currentSessionId && !newSessionDraftOpen) return;
 
         // Internal drag: file tree → chat input (relative path as @mention)
-        const internalPath = e.dataTransfer.getData('application/x-openchamber-file-path');
-        if (internalPath && internalPath !== '.') {
-            confirmedMentionsRef.current.add(internalPath);
-            const mention = `@${internalPath}`;
+        const insertPathMentions = (rawPaths: string[]) => {
+            const paths = rawPaths
+                .map((entry) => entry.trim().replace(/^\.\//, ''))
+                .filter((entry) => entry.length > 0 && entry !== '.');
+            if (paths.length === 0) return [];
+            for (const entry of paths) confirmedMentionsRef.current.add(entry);
+            const uniqueMentions = Array.from(new Set(paths.map((entry) => `@${entry}`)));
+            const mentionText = uniqueMentions.join(' ');
             const textarea = composerRef.current;
-            const currentMessage = messageRef.current;
+            const currentMessage = textarea?.getValue() ?? messageRef.current;
             if (textarea) {
-                const { start: pos, end } = textarea.getSelection();
+                const { end: pos } = textarea.getSelection();
                 const before = currentMessage.slice(0, pos);
-                const after = currentMessage.slice(end);
+                const after = currentMessage.slice(pos);
                 const needSpaceBefore = before.length > 0 && !/\s$/.test(before);
                 const needSpaceAfter = after.length > 0 && !/^\s/.test(after);
-                const insert = `${needSpaceBefore ? ' ' : ''}${mention}${needSpaceAfter ? ' ' : ''}`;
-                // Insert through the editor rather than setMessage: an editor
-                // dispatch places the caret right after the mention, while the
-                // external-rewrite path would send it to the end of the
-                // message and pin the scroll to the bottom.
-                textarea.replaceRange(pos, end, insert);
+                const insert = `${needSpaceBefore ? ' ' : ''}${mentionText}${needSpaceAfter ? ' ' : ''}`;
+                textarea.replaceRange(pos, pos, insert);
                 cursorPosRef.current = pos + insert.length;
                 textarea.focus();
             } else {
-                setMessage((prev) => appendInlineText(prev, mention));
+                setMessage((prev) => appendInlineText(prev, mentionText));
             }
+            return uniqueMentions;
+        };
+
+        const internalPath = e.dataTransfer.getData('application/x-openchamber-file-path');
+        if (internalPath && internalPath !== '.') {
+            insertPathMentions([internalPath]);
             clearDropTextSuppression();
             return;
         }
 
-        const files = collectDroppedFiles(e.dataTransfer);
+        const { folders, files } = separateDroppedFolders(e.dataTransfer);
+        if (folders.length > 0) {
+            const folderPaths: string[] = [];
+            for (const folder of folders) {
+                const nativePath = pathForDroppedFile(folder);
+                if (nativePath) {
+                    folderPaths.push(toMentionPath(normalizeDroppedPath(nativePath)));
+                } else {
+                    files.push(folder);
+                }
+            }
+            const inserted = insertPathMentions(folderPaths);
+            if (inserted.length > 0) {
+                toast.success(t('chat.chatInput.toast.addedFileMentions', { count: inserted.length }));
+            }
+        }
 
         if (files.length === 0 && isVSCodeRuntime()) {
             const droppedUris = collectDroppedFileUris(e.dataTransfer);
@@ -4119,14 +4190,16 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     attachMobileCommentRef.current = mobileComment.submit;
 
 
-    const applyAssistSuggestion = React.useCallback((text: string) => {
-        setMessage(text);
-        if (isMobile && !mobileComposerExpanded) {
-            mobileShell.expand();
-        } else {
-            requestAnimationFrame(() => composerRef.current?.focus());
-        }
-    }, [isMobile, mobileComposerExpanded, mobileShell]);
+    const sendSuggestedReply = React.useCallback(async (reply: string) => {
+        let dispatched: Promise<void> | undefined;
+        await handleSubmitRef.current({
+            presetText: reply,
+            onDispatched: (settled) => {
+                dispatched = settled;
+            },
+        });
+        await dispatched;
+    }, []);
 
     // Linked references render as chips beside the attached files, inside the
     // composer box and inside the mobile pill.
@@ -4214,16 +4287,15 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             previewHost={contextPreviewHost}
         />
     ) : null;
-    // The suggested follow-up is the composer's own top row on every surface
-    // (inside the mobile pill and the box alike); on mobile the model and
-    // agent are its bottom row too, so the surface stays one shape.
-    const suggestionHidden = hasContent || newSessionDraftOpen || isBtwActive || isBtwPanelVisible || queuedMessages.length > 0 || hasPendingForm;
+    // Suggested replies render as the composer's own top row on every surface
+    // (inside the mobile pill and the box alike).
+    const suggestionHidden = hasContent || inputMode !== 'normal' || attachedFiles.length > 0 || newSessionDraftOpen || isBtwActive || isBtwPanelVisible || queuedMessages.length > 0 || hasPendingForm;
     const suggestionRow = !isBtwActive ? (
-        <SessionSuggestionChip
+        <SessionReplyOptions
             sessionId={currentSessionId}
             directory={currentSessionDirectoryForSync ?? currentDirectory}
             hidden={suggestionHidden}
-            onApply={applyAssistSuggestion}
+            onSend={sendSuggestedReply}
         />
     ) : null;
     // Jev's "looks done" hint shares the composer's top row slot, above the

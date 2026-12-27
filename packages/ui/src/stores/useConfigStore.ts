@@ -4222,7 +4222,9 @@ export const useConfigStore = create<ConfigStore>()(
                 },
 
                 probeConnection: async (options?: { timeoutMs?: number }) => {
+                    const runtimeContext = captureConfigRuntimeContext();
                     const isHealthy = await probeOpenCodeHealth(options?.timeoutMs);
+                    if (!isConfigRuntimeContextCurrent(runtimeContext)) return false;
                     if (isHealthy) {
                         set({ isConnected: true, hasEverConnected: true, connectionPhase: "connected" });
                         return true;

@@ -292,7 +292,10 @@ test('a half-typed answer survives closing and is stored in the shared draft map
   await type('half');
   await click(button('Answer'));
   expect(Boolean(area())).toBe(false);
-  expect(loadFormDraft(formDraftScope(form('a', 'f1'), '/repo'))?.values.q3?.text).toBe('half');
+  expect(loadFormDraft(formDraftScope(form('a', 'f1'), '/repo'))).toMatchObject({
+    fieldsSignature: 'q3:string',
+    values: { q3: { text: 'half' } },
+  });
   await click(button('Answer'));
   expect(area()!.querySelector('textarea')!.value).toBe('half');
 });
