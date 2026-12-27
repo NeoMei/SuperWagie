@@ -1,4 +1,5 @@
 import path from 'path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * @typedef {Object} ParsedNpmSpec
@@ -78,6 +79,7 @@ export function isPathSpec(spec) {
     || spec.startsWith('./')
     || spec.startsWith('../')
     || spec.startsWith('~')
+    || spec.startsWith('file://')
     || path.win32.isAbsolute(spec);
 }
 
@@ -105,7 +107,8 @@ export function isGitSpec(spec) {
   // `git+file://`, and the bare `git://` protocol.
   if (/^git\+(?:https?|ssh|file):\/\/[^\s]+$/i.test(spec)) return true;
   if (/^git:\/\/[^\s]+$/i.test(spec)) return true;
-  return false;
+  if (/^[\w.-]+@[\w-]+(?:\.[\w-]+)+:\S+$/.test(spec)) return true;
+  return /^\w[\w.-]*\/[\w.-]+(?:#\S+)?$/.test(spec);
 }
 
 /**
@@ -151,6 +154,13 @@ export function parsedKindForSpec(spec) {
  * @returns {ParsedPathSpec}
  */
 export function parsePathSpec(spec, { homedir, cwd }) {
+  if (spec.startsWith('file://')) {
+    try {
+      return { absolutePath: fileURLToPath(spec) };
+    } catch {
+      return { absolutePath: spec };
+    }
+  }
   if (spec === '~') {
     return { absolutePath: path.resolve(homedir) };
   }

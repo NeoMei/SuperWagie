@@ -58,8 +58,11 @@ describe('withInlineInsertionBoundaries', () => {
         expect(withInlineInsertionBoundaries('mid', 'left', 'right')).toBe(' mid ');
     });
 
-    test('adds nothing at the very start or end', () => {
+    test('adds nothing at the very start or end unless spaceAtEnd is requested', () => {
         expect(withInlineInsertionBoundaries('mid', '', '')).toBe('mid');
+        expect(withInlineInsertionBoundaries('https://x.dev/1', '', '', { spaceAtEnd: true })).toBe('https://x.dev/1 ');
+        expect(withInlineInsertionBoundaries('https://x.dev/1', 'see', '', { spaceAtEnd: true })).toBe(' https://x.dev/1 ');
+        expect(withInlineInsertionBoundaries('https://x.dev/1', '', ' tail', { spaceAtEnd: true })).toBe('https://x.dev/1');
     });
 
     test('respects whitespace already present', () => {

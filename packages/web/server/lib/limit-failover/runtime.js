@@ -184,8 +184,13 @@ export const createLimitFailoverRuntime = ({
 
   const materializePlugin = async () => {
     await fsPromises.mkdir(pluginDirectory, { recursive: true });
-    await fsPromises.writeFile(path.join(pluginDirectory, 'package.json'), PLUGIN_PACKAGE_JSON, { mode: 0o600 });
-    await fsPromises.writeFile(path.join(pluginDirectory, 'index.js'), PLUGIN_SOURCE, { mode: 0o600 });
+    for (const [name, content] of [['package.json', PLUGIN_PACKAGE_JSON], ['index.js', PLUGIN_SOURCE]]) {
+      const targetPath = path.join(pluginDirectory, name);
+      const current = await fsPromises.readFile(targetPath, 'utf8').catch(() => null);
+      if (current !== content) {
+        await fsPromises.writeFile(targetPath, content, { mode: 0o600 });
+      }
+    }
     return pluginDirectory;
   };
 

@@ -88,6 +88,8 @@ export interface ComposerDraftControls {
     handoffDraft: (identity: ChatDraftIdentity | null, draft: string | null) => void;
     /** Restore a draft after a failed send without using persistence as state. */
     restoreDraft: (identity: ChatDraftIdentity | null, draft: string, confirmedMentions: Set<string>) => void;
+    /** Update a background draft that is not currently mounted in the editor. */
+    updateAwayDraft: (target: ChatDraftIdentity, update: (text: string) => string) => void;
     /** Move an in-memory draft to an identity materialized during an async flow. */
     migrateDraft: (from: ChatDraftIdentity | null, to: ChatDraftIdentity | null) => void;
 }
@@ -387,6 +389,18 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
         if (prompt && prompt.persistedText !== messageRef.current) restoreDraft(identity, prompt.text, new Set());
     }, [draftKey, identity, messageRef, restoreDraft, withdrawn]);
 
+    const updateAwayDraft = React.useCallback((target: ChatDraftIdentity, update: (text: string) => string) => {
+        const key = getChatDraftIdentityKey(target);
+        const { text: saved, confirmedMentions } = draftMemoryRef.current.get(key)
+            ?? (persistEnabled ? readChatDraft(target) : { text: '', confirmedMentions: new Set<string>() });
+        const next = update(saved);
+        draftMemoryRef.current.set(key, { text: next, confirmedMentions });
+        if (persistEnabled) {
+            writeChatDraft(target, next, confirmedMentions);
+            lastPersistedRef.current.set(key, draftSignature(next, confirmedMentions));
+        }
+    }, [persistEnabled]);
+
     const handoffDraft = React.useCallback((target: ChatDraftIdentity | null, draft: string | null) => {
         const targetKey = target ? getChatDraftIdentityKey(target) : null;
         if (targetKey && draft !== null) draftMemoryRef.current.set(targetKey, { text: draft, confirmedMentions: new Set() });
@@ -426,5 +440,5 @@ export function useComposerDraft(options: ComposerDraftOptions): ComposerDraftCo
         }
     }, [confirmedMentionsRef, messageRef, persistEnabled]);
 
-    return { persistNow, handoffDraft, restoreDraft, migrateDraft };
+    return { persistNow, handoffDraft, restoreDraft, updateAwayDraft, migrateDraft };
 }

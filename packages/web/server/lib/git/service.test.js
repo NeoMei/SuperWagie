@@ -1298,8 +1298,12 @@ describe('getStatus', () => {
     runGit(repo, ['init', '-b', 'main']);
     // Git's own switch for a repository owned by someone else, as a drive
     // formatted elsewhere looks on Windows.
-    const previous = process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
-    process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = '1';
+    // A host safe.directory wildcard would allow even the simulated foreign owner.
+    // Use only the empty global config installed by this suite.
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    vi.stubEnv('GIT_CONFIG_COUNT', '0');
+    vi.stubEnv('GIT_CONFIG_PARAMETERS', undefined);
+    vi.stubEnv('GIT_TEST_ASSUME_DIFFERENT_OWNER', '1');
     try {
       await expect(isGitRepository(repo, { failOnGitError: true })).rejects.toMatchObject({
         code: 'GIT_REPOSITORY_UNREADABLE',
@@ -1310,8 +1314,7 @@ describe('getStatus', () => {
       // Callers that keep the best-effort probe still read a refusal as no repository.
       await expect(isGitRepository(repo)).resolves.toBe(false);
     } finally {
-      if (previous === undefined) delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
-      else process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = previous;
+      vi.unstubAllEnvs();
     }
     await expect(isGitRepository(repo, { failOnGitError: true })).resolves.toBe(true);
   });

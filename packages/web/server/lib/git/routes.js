@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isPlainObject, isString } from '../shared/guards.js';
+import { getBlame as readGitBlame } from './blame.js';
 import { registerGitIndexWriteRoutes } from './index-write-routes.js';
 import { OpenCode } from '@opencode/client';
 import { createGitRedactor, redactGitText } from './redaction.js';
@@ -1035,7 +1036,7 @@ export function registerGitRoutes(app, {
   });
 
   app.get('/api/git/blame', async (req, res) => {
-    const { getBlame } = await getGitLibraries();
+    const { getBlame = readGitBlame } = await getGitLibraries();
     try {
       const directory = resolveDirectoryQuery(req.query.directory);
       const filePath = String(req.query.path ?? '');

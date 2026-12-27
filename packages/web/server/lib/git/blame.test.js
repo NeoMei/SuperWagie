@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { getBlame } from './blame.js';
+import { registerGitRoutes } from './routes.js';
 import { getStatus, runGitCommand } from './service.js';
 
 const directories = [];
@@ -231,4 +232,40 @@ it('status names the HEAD commit, so an amend that changes nothing else is visib
   expect(before.headCommit).toMatch(/^[0-9a-f]{40}$/);
   expect(after.headCommit).not.toBe(before.headCommit);
   expect({ ...after, headCommit: null }).toEqual({ ...before, headCommit: null });
+});
+
+it('serves GET /api/git/blame through registerGitRoutes and the real Git library entrypoint', async () => {
+  const root = await repository();
+  await commitFile(root, 'a.txt', 'hello\n', 'initial');
+  const getRoutes = new Map();
+  const app = {
+    get: (route, handler) => getRoutes.set(route, handler),
+    post: () => undefined,
+    put: () => undefined,
+    delete: () => undefined,
+  };
+  registerGitRoutes(app);
+  const handler = getRoutes.get('/api/git/blame');
+  expect(handler).toBeTypeOf('function');
+
+  let statusCode = 200;
+  let payload = null;
+  const res = {
+    status(code) {
+      statusCode = code;
+      return this;
+    },
+    json(body) {
+      payload = body;
+      return this;
+    },
+  };
+  await handler({ query: { directory: root, path: 'a.txt' } }, res);
+  expect(statusCode).toBe(200);
+  expect(payload).toMatchObject({
+    kind: 'blame',
+    lines: [0],
+    text: 'hello\n',
+  });
+  expect(payload.commits[0]).toMatchObject({ author: 'Ada', summary: 'initial' });
 });

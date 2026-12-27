@@ -2216,15 +2216,36 @@ export const useUIStore = create<UIStore>()(
           if (!normalizedDirectory || !normalizedFrom || !normalizedTo || normalizedFrom === normalizedTo) return;
           set((state) => {
             const current = state.contextPanelByDirectory[normalizedDirectory];
-            if (!current) return state;
-            const next = moveContextPanelFileTabs(current, normalizedFrom, normalizedTo);
-            if (next === current) return state;
-            return {
-              contextPanelByDirectory: {
-                ...state.contextPanelByDirectory,
-                [normalizedDirectory]: next,
-              },
-            };
+            const next = current ? moveContextPanelFileTabs(current, normalizedFrom, normalizedTo) : undefined;
+            const rememberedPanel = state.sharedContextPanels?.remembered.byDirectory[normalizedDirectory];
+            const nextRemembered = rememberedPanel
+              ? moveContextPanelFileTabs(rememberedPanel, normalizedFrom, normalizedTo)
+              : undefined;
+            const liveChanged = current !== undefined && next !== undefined && next !== current;
+            const rememberedChanged = state.sharedContextPanels !== null
+              && rememberedPanel !== undefined
+              && nextRemembered !== undefined
+              && nextRemembered !== rememberedPanel;
+            if (!liveChanged && !rememberedChanged) return state;
+            const contextPanelByDirectory = liveChanged && next
+              ? {
+                  ...state.contextPanelByDirectory,
+                  [normalizedDirectory]: next,
+                }
+              : state.contextPanelByDirectory;
+            const sharedContextPanels = rememberedChanged && state.sharedContextPanels && nextRemembered
+              ? {
+                  ...state.sharedContextPanels,
+                  remembered: {
+                    ...state.sharedContextPanels.remembered,
+                    byDirectory: {
+                      ...state.sharedContextPanels.remembered.byDirectory,
+                      [normalizedDirectory]: nextRemembered,
+                    },
+                  },
+                }
+              : state.sharedContextPanels;
+            return { contextPanelByDirectory, sharedContextPanels };
           });
           useFilesViewTabsStore.getState().movePaths(normalizeDirectoryPath(filesRoot.trim()), normalizedFrom, normalizedTo);
         },
