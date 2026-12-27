@@ -1,4 +1,5 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
+import type { ComposerDraftAttachment } from '@/components/chat/composer/comment/mainComposerDraftTarget';
 
 import { rebaseMovedPath, subscribeToFilePathMoves } from '@/lib/filePathMoves';
 import { getRuntimeKey } from '@/lib/runtime-switch';
@@ -19,6 +20,7 @@ export type UnfinishedComment<TRange extends LineRange = LineRange> = {
   text: string;
   images?: CommentImages;
   anchor?: CommentAnchorSnapshot;
+  quoteOwner?: ComposerDraftAttachment;
   editing?: { draftId: string; target: InlineCommentDraftTarget; savedText: string };
   from?: number;
 };

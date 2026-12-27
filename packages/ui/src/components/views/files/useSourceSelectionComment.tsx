@@ -4,7 +4,7 @@ import type { EditorState } from '@codemirror/state';
 import { showTooltip, type EditorView } from '@codemirror/view';
 import { useStore } from 'zustand';
 import { InlineCommentInput } from '@/components/comments/InlineCommentInput';
-import { captureMainComposerDraftAttachment } from '@/components/chat/composer/comment/mainComposerDraftTarget';
+import { captureMainComposerDraftAttachment, type ComposerDraftAttachment } from '@/components/chat/composer/comment/mainComposerDraftTarget';
 import { focusChatInput } from '@/components/chat/composer/editor/dom';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
@@ -58,6 +58,7 @@ export function useSourceSelectionComment(filePath: string, directory: string, v
   const viewRef = React.useRef<EditorView | null>(null);
   const [comment, setComment] = React.useState<{
     filePath: string;
+    owner: ComposerDraftAttachment;
     quote: KeptSourceQuote;
     left: number;
     top: number;
@@ -72,7 +73,7 @@ export function useSourceSelectionComment(filePath: string, directory: string, v
       return;
     }
     if (comment?.filePath === filePath) return;
-    if (keptFresh?.text.trim() && keptFresh.selection && keptFresh.anchor) {
+    if (keptFresh?.text.trim() && keptFresh.selection && keptFresh.anchor && keptFresh.quoteOwner) {
       const quote = {
         from: keptFresh.from ?? 0,
         code: keptFresh.anchor.code,
@@ -82,6 +83,7 @@ export function useSourceSelectionComment(filePath: string, directory: string, v
       const coords = fallbackAnchorCoords(viewRef.current, quote);
       setComment({
         filePath,
+        owner: keptFresh.quoteOwner,
         quote,
         left: coords.left,
         top: coords.top,
@@ -95,6 +97,7 @@ export function useSourceSelectionComment(filePath: string, directory: string, v
 
   const keepText = React.useCallback((
     quote: KeptSourceQuote,
+    owner: ComposerDraftAttachment,
     text: string,
     images?: CommentImages,
   ) => {
@@ -109,6 +112,7 @@ export function useSourceSelectionComment(filePath: string, directory: string, v
           text,
           images,
           anchor: { code: quote.code },
+          quoteOwner: owner,
           from: quote.from,
         }
         : undefined,
@@ -138,19 +142,20 @@ export function useSourceSelectionComment(filePath: string, directory: string, v
           dom.addEventListener('click', () => {
             const quote = sourceSelectionQuote(view.state);
             if (!quote?.code.trim() || !isCurrentRuntime()) return;
-            const attach = captureMainComposerDraftAttachment(activeRuntimeKey, directory);
-            if (!attach) {
+            const owner = captureMainComposerDraftAttachment(activeRuntimeKey, directory);
+            const pending = fileCommentStore.getState().fields[placeKey]?.fresh?.quoteOwner;
+            if (!owner || (pending && !pending.isCurrent())) {
               toast.error(t('inlineComment.toast.selectSessionToSave'));
               return;
             }
             const rect = dom.getBoundingClientRect();
-            setComment({ filePath, quote: { ...quote, from: view.state.selection.main.from }, left: rect.left, top: rect.bottom });
+            setComment({ filePath, owner, quote: { ...quote, from: view.state.selection.main.from }, left: rect.left, top: rect.bottom });
           });
           return { dom };
         },
       };
     });
-  }, [directory, filePath, label, t, visible]);
+  }, [directory, filePath, label, placeKey, t, visible]);
 
   const field = visible && comment && comment.filePath === filePath && (
     <InlineCommentInput
@@ -158,21 +163,21 @@ export function useSourceSelectionComment(filePath: string, directory: string, v
       floating
       initialText={comment.initialText}
       initialImages={comment.initialImages}
+      imageOwner={comment.owner}
       fileLabel={comment.filePath}
       lineRange={{ start: comment.quote.startLine, end: comment.quote.endLine }}
-      onTextChange={(text, images) => keepText(comment.quote, text, images)}
+      onTextChange={(text, images) => keepText(comment.quote, comment.owner, text, images)}
       onCancel={() => {
         clearKept();
         setComment(null);
       }}
       onSave={(text) => {
-        const attach = captureMainComposerDraftAttachment(getRuntimeKey(), directory);
-        if (!attach) {
+        if (!comment.owner.isCurrent()) {
           toast.error(t('inlineComment.toast.selectSessionToSave'));
           return false;
         }
         const { from: _from, ...quotePayload } = comment.quote;
-        if (!attach({ source: 'file-quote', fileLabel: comment.filePath, language: '', text, ...quotePayload })) {
+        if (!comment.owner.attach({ source: 'file-quote', fileLabel: comment.filePath, language: '', text, ...quotePayload })) {
           toast.error(t('chat.textSelection.comment.attachFailed'));
           return false;
         }

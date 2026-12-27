@@ -293,6 +293,67 @@ test('on the phone a rename updates the header and a delete returns to the folde
   });
 }, 30_000);
 
+for (const reopen of [false, true]) {
+  test(`a source quote keeps its original chat when switching sessions (reopen: ${reopen})`, async () => {
+    const { EditorView, showTooltip } = await import('@codemirror/view');
+    const { usePublishMainComposerDraftTarget } = await import('../chat/composer/comment/mainComposerDraftTarget');
+    const { useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');
+    const { useSourceSelectionComment } = await import('./files/useSourceSelectionComment');
+    const first = { directory: ROOT, sessionKey: 'ses_first' };
+    const second = { directory: ROOT, sessionKey: 'ses_second' };
+    const drafts = useInlineCommentDraftStore.getState();
+    function Selection() {
+      const { extension, overlay } = useSourceSelectionComment(`${ROOT}/one.ts`, ROOT, true);
+      const open = () => {
+        const view = new EditorView({ doc: 'let n = 1', selection: { anchor: 0, head: 5 }, extensions: [extension] });
+        try {
+          const tooltip = view.state.facet(showTooltip).find((item) => item !== null);
+          if (!tooltip) throw new Error('Missing source comment action');
+          tooltip.create(view).dom.click();
+        } finally {
+          view.destroy();
+        }
+      };
+      return <><button data-quote onClick={open} />{overlay}</>;
+    }
+    function Chats() {
+      const [target, setTarget] = React.useState(first);
+      usePublishMainComposerDraftTarget(target, getRuntimeKey(), true);
+      return <>
+        <button data-switch onClick={() => setTarget(target === first ? second : first)} />
+        <Selection key={reopen ? target.sessionKey : 'mounted'} />
+      </>;
+    }
+    const field = () => document.querySelector<HTMLTextAreaElement>('[data-comment-input] textarea');
+    const attach = () => act(async () => {
+      field()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    try {
+      await withView([], <Chats />, async (container) => {
+        const switchChat = () => act(async () => container.querySelector<HTMLElement>('[data-switch]')?.click());
+        await act(async () => container.querySelector<HTMLElement>('[data-quote]')?.click());
+        const textarea = field();
+        if (!textarea) throw new Error('Missing source comment input');
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(Object.getPrototypeOf(textarea), 'value')?.set?.call(textarea, 'only for A');
+          textarea.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await switchChat();
+        await attach();
+        expect(drafts.getDrafts(second)).toHaveLength(0);
+        expect(field()?.value).toBe('only for A');
+        await switchChat();
+        await attach();
+        expect(drafts.getDrafts(first)).toMatchObject([{ text: 'only for A', code: 'let n' }]);
+        expect(field()).toBeNull();
+      });
+    } finally {
+      drafts.clearDrafts(first);
+      drafts.clearDrafts(second);
+    }
+  }, 30_000);
+}
+
 test('unfinished whole-file comments survive switching open files in FilesView', async () => {
   const fileA = `${ROOT}/one.ts`;
   const fileB = `${ROOT}/two.ts`;
