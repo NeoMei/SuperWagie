@@ -256,6 +256,61 @@ test('loads a cold Skill catalog for a pasted mention before submitting', async 
   }
 });
 
+for (const mode of ['send', 'queue', 'held', 'waited'] as const) {
+  test(`retained comment edits are checked before submit (${mode})`, async () => {
+    const { getRuntimeKey } = await import('@/lib/runtime-switch');
+    const { registerCommentEditor } = await import('@/components/comments/openCommentEdits');
+    const { fileCommentKey, fileCommentStore } = await import('@/lib/unfinishedComments');
+    const { getInlineCommentDraftKey, useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');
+    const target = { directory: WORKTREE, sessionKey: 'ses_feature' };
+    const path = `${WORKTREE}/hidden.ts`;
+    const place = { runtimeKey: getRuntimeKey(), path, kind: 'line' as const };
+    const key = getInlineCommentDraftKey(place.runtimeKey, WORKTREE, target.sessionKey);
+    const draftId = useInlineCommentDraftStore.getState().addDraft(target, {
+      source: 'file', fileLabel: path, startLine: 2, endLine: 2, code: 'x', language: '', text: 'obsolete text',
+    });
+    if (!draftId || !key) throw new Error('Expected an attached comment');
+    fileCommentStore.setState({ fields: { [fileCommentKey(place)]: { place, edits: {
+      [key]: { selection: { start: 2, end: 2 }, text: mode === 'held' ? ' ' : 'revised text', editing: { draftId, target, savedText: 'obsolete text' } },
+    } } } });
+    let waiting = mode === 'waited';
+    const unregister = registerCommentEditor(target, () => {
+      if (!waiting) return true;
+      waiting = false;
+      return Promise.resolve(true);
+    });
+    const previous = useMessageQueueStore.getState();
+    const queued: string[] = [];
+    useMessageQueueStore.setState({
+      followUpBehavior: 'queue',
+      addToQueue: async (_target, item) => { queued.push(JSON.stringify(item.context)); },
+    });
+    try {
+      const remaining = await submitInComposer('review this', async (_view, form) => {
+        if (mode === 'waited') form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        if (mode === 'queue') await act(async () => {
+          getSyncChildStores().update(WORKTREE, () => ({ session_status: { ses_feature: { type: 'busy' } } }));
+        });
+      });
+      expect(sent).toHaveLength(mode === 'send' || mode === 'waited' ? 1 : 0);
+      expect(queued).toHaveLength(mode === 'queue' ? 1 : 0);
+      if (mode === 'held') {
+        expect(remaining).toBe('review this');
+        expect(useInlineCommentDraftStore.getState().getDrafts(target)).toHaveLength(1);
+      } else {
+        const submitted = mode === 'queue' ? queued[0] : JSON.stringify(sent[0].synthetic);
+        expect(submitted).toContain('revised text');
+        expect(submitted).not.toContain('obsolete text');
+      }
+    } finally {
+      unregister();
+      useInlineCommentDraftStore.getState().clearDrafts(target);
+      fileCommentStore.setState({ fields: {} });
+      useMessageQueueStore.setState({ addToQueue: previous.addToQueue, followUpBehavior: previous.followUpBehavior });
+    }
+  });
+}
+
 for (const readOutcome of ['loaded', 'failed', 'queued'] as const) {
   test(`submit during attachment intake handles a ${readOutcome} image`, async () => {
     const submissions: { via: 'send' | 'queue'; text: string; files: string[] }[] = [];
