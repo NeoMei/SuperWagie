@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
+import { closeDeletedPath } from '@/components/views/files/closeDeletedPath';
 import { forgetLayoutForSafeStart } from '@/lib/desktopSafeStart';
 import { closeGuestTabsById } from '@/lib/guests/tabs';
 import type { ContextPanelMode } from '@/lib/surfaces/modes';
@@ -172,6 +173,30 @@ describe('remembering panels per folder', () => {
     store().setPanelsRememberedPerFolder('/a', true);
     const tabs = store().contextPanelByDirectory['/a']?.tabs.map((tab) => tab.targetPath);
     expect(tabs).toEqual(['/a/new.ts']);
+  });
+
+  test('deleting a shared file does not restore its tab with the folder layout', () => {
+    store().openContextFile('/a', '/a/gone.ts');
+    store().setPanelsRememberedPerFolder('/a', false);
+    closeDeletedPath({ tabs: '/a', files: '/a' }, '/a/gone.ts');
+    store().setPanelsRememberedPerFolder('/a', true);
+    expect(store().contextPanelByDirectory['/a'].tabs.some((tab) => tab.targetPath === '/a/gone.ts')).toBe(false);
+  });
+
+  test('a deleted directory drops remembered descendants even when the live tabs are closed', () => {
+    store().openContextFile('/a', '/a/src-old/keep.ts');
+    store().openContextFile('/a', '/a/src/one.ts');
+    store().openContextFile('/a', '/a/src/nested/two.ts');
+    store().setPanelsRememberedPerFolder('/a', false);
+    for (const path of ['/a/src/one.ts', '/a/src/nested/two.ts', '/a/src-old/keep.ts']) {
+      store().closeContextFile('/a', path);
+    }
+    closeDeletedPath({ tabs: '/a', files: '/a' }, '/a/src');
+    const saved = store().sharedContextPanels?.remembered.byDirectory['/a'];
+    expect(saved?.tabs.map((tab) => tab.targetPath)).toEqual(['/a/src-old/keep.ts']);
+    store().setPanelsRememberedPerFolder('/a', true);
+    const restored = store().contextPanelByDirectory['/a'].tabs.map((tab) => tab.targetPath).filter(Boolean);
+    expect(restored).toEqual(['/a/src-old/keep.ts']);
   });
 
   test('safe start closes the panels of this launch only', () => {
