@@ -696,10 +696,14 @@ export const evaluateLocalAsrConfidence = ({
   if (isLikelyThirdPartyGossip(text)) {
     return { decision: 'drop_local', text: '', reason: 'clear_ambient_chatter' };
   }
-  // Never blindly drop an unscripted clear sentence just because it lacked a hardcoded keyword —
-  // accept the clean local transcript and let the VLM Closed-Loop Brain decide `execute | answer | ignore_ambient`!
+  // Accept unscripted high-SNR sentences ONLY when they carry an imperative/adjustment/interrogative cue;
+  // drop pure ambient room-conversation noun fragments ("风寒的项目", "Thank you.") so an always-on mic
+  // never triggers unexpected clicks!
   if (Number(snrDb) >= 12.5 && text.length >= 4) {
-    return { decision: 'accept_local', text, reason: 'unscripted_utterance_for_brain' };
+    if (/(?:调|改|设|换|关|开|看|读|念|算|查|找|搜|点|按|输|写|建|删|移|拖|滚|翻|放|收|截|拍|发|回|转|帮|请|怎么|多少|什么|哪|大|小|高|低|亮|暗|快|慢)/.test(text)) {
+      return { decision: 'accept_local', text, reason: 'unscripted_utterance_for_brain' };
+    }
+    return { decision: 'drop_local', text: '', reason: 'ambient_noun_fragment' };
   }
   return { decision: 'escalate_unihub', text, reason: 'uncertain_intent' };
 };
@@ -832,6 +836,7 @@ export const createSuperPilotRuntime = ({
   let latestPlatformIdentity = null;
   let lastResolvedUniHubMeta = null;
   let lastUniHubBillingError = null;
+  let cachedAuthorizedPlanner = null;
   let routingPolicy = 'local_first'; // 'local_first' (default: Local AX/ANE-OCR/Sherpa -> UniHub fallback) | 'cloud_only'
   let localTtsWorker = null;
   let kokoroDownloading = false;
@@ -1283,6 +1288,23 @@ export const createSuperPilotRuntime = ({
     return rpcCall('pilot.execute', normalized);
   };
 
+  // Polite Mouse Coexistence in `SmartHybrid`: if the human happens to be moving their pointer at the
+  // exact 8ms instant of a `<12ms` cursor-preserving click (`human_mouse_busy`), yield briefly in 450ms
+  // slices (up to ~2.2s) until pointer motion settles instead of fighting the cursor OR aborting the whole task!
+  const executeWithPoliteMouseYield = async (params = {}, maxYieldRetries = 5) => {
+    let rep = await executeNormalized(params);
+    let tries = 0;
+    while (
+      tries < maxYieldRetries
+      && String(rep?.outcomes?.[0]?.detail || '').includes('human_mouse_busy')
+    ) {
+      tries += 1;
+      await sleep(450);
+      rep = await executeNormalized(params);
+    }
+    return rep;
+  };
+
   const buildLocalScreenSummary = ({ frontmost, activeWindows, width, height, maskedWindows, prompt }) => {
     const frontLabel = frontmost
       ? `${frontmost.owner_name}${frontmost.window_title ? `（${frontmost.window_title}）` : ''}`
@@ -1650,12 +1672,71 @@ export const createSuperPilotRuntime = ({
 
       // 2. UniHub Account Key / LLMRouter OpenAI-compatible `/chat/completions`
       if (!binding.baseUrl || !binding.apiKey || typeof fetchImpl !== 'function') return null;
-      const url = `${String(binding.baseUrl).replace(/\/$/, '')}/chat/completions`;
+      const cleanBase = String(binding.baseUrl).replace(/\/$/, '');
+      const url = `${cleanBase}/chat/completions`;
+      const keySig = `${cleanBase}:${String(binding.apiKey).slice(-8)}`;
+
+      const stripImagesForTextPlanner = (msgs) =>
+        (msgs || []).map((m) => {
+          if (!Array.isArray(m?.content)) return m;
+          const textOnly = m.content
+            .filter((p) => p?.type === 'text' && typeof p.text === 'string')
+            .map((p) => p.text)
+            .join('\n');
+          return { ...m, content: textOnly };
+        });
+
+      const discoverAuthorizedChatPlanner = async () => {
+        try {
+          const mRes = await fetchImpl(`${cleanBase}/models`, {
+            method: 'GET',
+            headers: { authorization: `Bearer ${binding.apiKey}` },
+            signal: controller.signal,
+          });
+          if (!mRes.ok) return null;
+          const mJson = await mRes.json().catch(() => null);
+          const list = Array.isArray(mJson?.data) ? mJson.data : [];
+          const chatModels = list.filter((m) => {
+            if (!m?.id || m.category === 'embedding' || m.category === 'rerank' || m.category === 'tts' || m.category === 'asr' || m.category === 'ocr' || m.category === 'image_generation') {
+              return false;
+            }
+            if (Array.isArray(m.operations) && m.operations.length > 0 && !m.operations.includes('chat')) {
+              return false;
+            }
+            return true;
+          });
+          if (chatModels.length === 0) return null;
+          const multimodal = chatModels.find(
+            (m) =>
+              (Array.isArray(m.input_modalities) && m.input_modalities.includes('image'))
+              || /(?:vl|vision|omni|gemini|gpt-4o|claude)/i.test(m.id),
+          );
+          const picked = multimodal || chatModels[0];
+          const supportsImage = Boolean(multimodal);
+          cachedAuthorizedPlanner = { keySig, model: picked.id, supportsImage, at: Date.now() };
+          if (lastResolvedUniHubMeta) {
+            lastResolvedUniHubMeta.fastModel = picked.id;
+          }
+          return cachedAuthorizedPlanner;
+        } catch {
+          return null;
+        }
+      };
+
+      const activeCached =
+        cachedAuthorizedPlanner && cachedAuthorizedPlanner.keySig === keySig && (Date.now() - cachedAuthorizedPlanner.at < 120_000)
+          ? cachedAuthorizedPlanner
+          : null;
+
+      let activeModel = activeCached ? activeCached.model : model;
+      let activeSupportsImage = activeCached ? activeCached.supportsImage : true;
+      const effectiveMaxTokens = activeSupportsImage ? maxTokens : Math.max(maxTokens, 960);
+
       const reqBody = {
-        model,
-        max_tokens: maxTokens,
+        model: activeModel,
+        max_tokens: effectiveMaxTokens,
         temperature,
-        messages,
+        messages: activeSupportsImage ? messages : stripImagesForTextPlanner(messages),
       };
       if (jsonMode) {
         reqBody.response_format = { type: 'json_object' };
@@ -1669,11 +1750,34 @@ export const createSuperPilotRuntime = ({
         signal: controller.signal,
         body: JSON.stringify(reqBody),
       });
+
+      // Self-heal if preferred VLM (`qwen3-vl-plus`) is not published on this UniHub key (HTTP 403/404):
+      // auto-discover the authorized multimodal or text-SoM planner (e.g. `deepseek-flash`) from `/v1/models`!
+      if ((res.status === 403 || res.status === 404) && !activeCached) {
+        const discovered = await discoverAuthorizedChatPlanner();
+        if (discovered && discovered.model) {
+          activeModel = discovered.model;
+          activeSupportsImage = discovered.supportsImage;
+          reqBody.model = activeModel;
+          reqBody.max_tokens = activeSupportsImage ? maxTokens : Math.max(maxTokens, 960);
+          reqBody.messages = activeSupportsImage ? messages : stripImagesForTextPlanner(messages);
+          res = await fetchImpl(url, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              authorization: `Bearer ${binding.apiKey}`,
+            },
+            signal: controller.signal,
+            body: JSON.stringify(reqBody),
+          });
+        }
+      }
+
       // If UniHub pre-reservation (`hold`) rejected `max_tokens` due to low remaining wallet balance (HTTP 402),
       // automatically step down `max_tokens` (`220` -> `140`) so compact JSON steps still execute!
       if (res.status === 402) {
-        for (const reducedTokens of [220, 140]) {
-          if (maxTokens <= reducedTokens) continue;
+        for (const reducedTokens of [360, 220, 140]) {
+          if (reqBody.max_tokens <= reducedTokens) continue;
           reqBody.max_tokens = reducedTokens;
           res = await fetchImpl(url, {
             method: 'POST',
@@ -1831,9 +1935,11 @@ export const createSuperPilotRuntime = ({
       use_prewarmed: !preferTargetWindow,
       include_jpeg_b64: true,
       include_ax: true,
+      include_ocr: true,
+      include_som: true,
       prefer_target_window: preferTargetWindow,
     }).catch(() => null);
-    const jpegB64 = snap?.jpeg_b64;
+    const jpegB64 = snap?.som_jpeg_b64 || snap?.jpeg_b64;
     if (!jpegB64) return null;
 
     const screenW = Number(snap?.display?.width || 1440);
@@ -1845,20 +1951,21 @@ export const createSuperPilotRuntime = ({
     const usingBg = Boolean(snap?.using_background_target);
     const wins = Array.isArray(snap?.active_windows) ? snap.active_windows : [];
     const axElements = Array.isArray(snap?.ax_elements) ? snap.ax_elements : [];
-    const axTable = formatAxElementsTable(axElements, 65);
+    const somTargets = Array.isArray(snap?.som_targets) ? snap.som_targets : [];
+    const somTable = formatSomTargetsTable(somTargets, 72);
     const winSummary = wins
       .slice(0, 6)
       .map((w) => `${w.owner_name}${w.window_title ? `("${w.window_title}")` : ''} [${w.x},${w.y} ${w.width}x${w.height}]`)
       .join('; ');
 
     const schemaHint = includeReply
-      ? '{"found":true,"ax_id":0,"point":[500,300],"radius":44,"label":"控件简短名称","reply":"1句简短口语中文说明位置"}；若画面中确实不存在该目标则输出 {"found":false,"reply":"简短说明当前屏幕未看到该目标"}。'
-      : '{"found":true,"ax_id":0,"point":[500,300],"label":"控件简短名称"}；若不存在则输出 {"found":false}。直出JSON，无需解释。';
+      ? '{"found":true,"target_id":0,"point":[],"radius":44,"label":"控件简短名称","reply":"1句简短口语中文说明位置"}；若画面中确实不存在该目标则输出 {"found":false,"reply":"简短说明当前屏幕未看到该目标"}。'
+      : '{"found":true,"target_id":0,"point":[],"label":"控件简短名称"}；若不存在则输出 {"found":false}。直出JSON，无需解释。';
 
     const raw = await callUniHubMultimodalJson({
       systemPrompt:
-        '你是犇马领航伴侣（SuperPilot）的“原生无障碍树 AX + 屏幕视觉”融合定位引擎。请在截图中精确定位用户询问或要求操作的 UI 控件。'
-        + '若目标控件出现在【无障碍控件表】中，请优先填入对应的整数 "ax_id"（将获得操作系统级 100% 零误差坐标！），同时给出整张截图的 0..1000 归一化相对坐标 "point":[x, y]（若不在控件表中则设 "ax_id":0，仅靠 "point":[x, y] 定位）。'
+        '你是犇马领航伴侣（SuperPilot）的 Set-of-Mark（无障碍树 AX + 神经引擎 OCR + 屏幕视觉）融合定位引擎。请在画面中精确定位用户询问或要求操作的 UI 控件。'
+        + '若目标控件出现在【Set-of-Mark 控件编号表】中，直接填入对应的整数 "target_id"（将获得操作系统级零误差坐标！）；仅当不在控件表中时设 "target_id":0 并给出 0..1000 归一化坐标 "point":[x, y]。'
         + '只输出严格 JSON，不要任何额外文字：'
         + schemaHint,
       userParts: [
@@ -1867,18 +1974,18 @@ export const createSuperPilotRuntime = ({
           text:
             `活跃窗口: ${winSummary || '无'}\n`
             + (usingBg && snap?.target_window ? `当前截图为后台无感目标窗口: ${snap.target_window.owner_name} [${capX},${capY} ${capW}x${capH}]\n` : '')
-            + (axTable ? `【无障碍控件表(优先匹配 ax_id)】:\n${axTable}\n` : '')
+            + (somTable ? `【Set-of-Mark 控件编号表(优先填 target_id)】:\n${somTable}\n` : '')
             + `用户定位请求: ${queryText}`,
         },
         { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${jpegB64}` } },
       ],
-      maxTokens: includeReply ? 170 : 80,
-      timeoutMs: 9_000,
+      maxTokens: includeReply ? 220 : 120,
+      timeoutMs: 12_000,
     });
     const parsed = extractJsonFromText(raw);
     if (!parsed || typeof parsed !== 'object') return null;
     const resolved = parsed.found
-      ? resolvePointWithAxSnap(parsed, axElements, capW, capH, capX, capY)
+      ? resolveSomTargetOrPoint(parsed, somTargets, axElements, capW, capH, capX, capY)
       : null;
     if (!parsed.found || !resolved) {
       return {
@@ -1886,13 +1993,13 @@ export const createSuperPilotRuntime = ({
         reply: typeof parsed.reply === 'string' ? parsed.reply : null,
       };
     }
-    const { nx, ny, cx, cy, viaAx } = resolved;
+    const { nx, ny, cx, cy, viaSom, viaAx, somTarget } = resolved;
     const radius = Math.max(30, Math.min(130, Number(parsed.radius || 48)));
-    const label = String(parsed.label || resolved.axElement?.label || '目标控件').slice(0, 24);
+    const label = String(parsed.label || somTarget?.label || resolved.axElement?.label || '目标控件').slice(0, 24);
     const reply = String(parsed.reply || `已为你定位并圈出「${label}」，需要我直接帮你点一下它吗？`);
     return {
       found: true,
-      viaAx,
+      viaAx: Boolean(viaSom || viaAx),
       viaLocalOcr: false,
       tierBadge: `☁️ UniHub 升维 · ${lastResolvedUniHubMeta?.fastModel || 'qwen3-vl-plus'}`,
       usingBackgroundTarget: usingBg,
@@ -2011,32 +2118,18 @@ export const createSuperPilotRuntime = ({
 
   const resolveSomTargetOrPoint = (act, somTargets, axElements, capW, capH, capX = 0, capY = 0) => {
     const rawId = Number(act?.target_id ?? act?.som_id ?? act?.ax_id ?? 0);
-    const pt = readNormalizedPoint(act);
     if (Number.isInteger(rawId) && rawId > 0 && Array.isArray(somTargets) && somTargets.length > 0) {
       const hit = somTargets.find((t) => Number(t.id) === rawId);
       if (hit && Number.isFinite(Number(hit.cx)) && Number.isFinite(Number(hit.cy))) {
-        // Sanity check: if model supplied BOTH target_id and point, ensure they aren't wildly contradictory (>180px apart)
-        let mismatch = false;
-        if (pt) {
-          const ptX = capX + (pt.nx / 1000) * capW;
-          const ptY = capY + (pt.ny / 1000) * capH;
-          // Allow generous tolerance for large multi-line editors whose safe action point is upper-left
-          const maxTol = (Number(hit.w || 0) > 200 || Number(hit.h || 0) > 120) ? 420 : 180;
-          if (Math.hypot(Number(hit.cx) - ptX, Number(hit.cy) - ptY) > maxTol) {
-            mismatch = true;
-          }
-        }
-        if (!mismatch) {
-          return {
-            found: true,
-            viaSom: true,
-            somTarget: hit,
-            cx: Math.round(Number(hit.cx)),
-            cy: Math.round(Number(hit.cy)),
-            nx: Math.round(Number(hit.nx ?? 500)),
-            ny: Math.round(Number(hit.ny ?? 500)),
-          };
-        }
+        return {
+          found: true,
+          viaSom: true,
+          somTarget: hit,
+          cx: Math.round(Number(hit.cx)),
+          cy: Math.round(Number(hit.cy)),
+          nx: Math.round(Number(hit.nx ?? 500)),
+          ny: Math.round(Number(hit.ny ?? 500)),
+        };
       }
     }
     return resolvePointWithAxSnap(act, axElements, capW, capH, capX, capY) || {
@@ -2061,6 +2154,9 @@ export const createSuperPilotRuntime = ({
     let prevOwnerName = '';
     let prevTargetSigs = new Set();
     let prevFocusedSig = '';
+    const recentClickSpots = [];
+    let keepHudAnnotationVisible = false;
+    let loopMode = 'smart_hybrid';
     const effectiveMaxSteps = Math.max(8, Math.min(14, Number(maxSteps) || 12));
     const isNewDocCreationGoal =
       !/(?:了吗|了没|好了吗|好了没)[？?。！!]*$/.test(goal)
@@ -2071,6 +2167,7 @@ export const createSuperPilotRuntime = ({
     try {
       const initStatus = await rpcCall('pilot.status').catch(() => null);
       const currentMode = initStatus?.mode || 'smart_hybrid';
+      loopMode = currentMode;
       const initialTakeoverEpoch = Number(initStatus?.human_takeover?.epoch || 0);
 
       for (let step = 1; step <= effectiveMaxSteps; step += 1) {
@@ -2079,8 +2176,15 @@ export const createSuperPilotRuntime = ({
         }
         if (step > 1) {
           const stCheck = await rpcCall('pilot.status').catch(() => null);
-          if (Number(stCheck?.human_takeover?.epoch || 0) > initialTakeoverEpoch) {
-            finalSummary = '检测到你正在操作键鼠，小傻犇已自动礼让并停止后续步骤。';
+          if (stCheck?.human_takeover?.emergency_stopped) {
+            finalSummary = '已响应双击 Esc 紧急制动，立即停止后续操作。';
+            reachedDone = true;
+            break;
+          }
+          // In explicit foreground `drive` mode (where agent physically moves visible cursor), yield on human takeover;
+          // in `smart_hybrid` / `background`, casual pointer nudges during VLM thinking must NOT abort the user's task!
+          if (currentMode === 'drive' && Number(stCheck?.human_takeover?.epoch || 0) > initialTakeoverEpoch) {
+            finalSummary = '检测到你正在接管键鼠，小傻犇已自动礼让并停止前台接管步骤。';
             reachedDone = true;
             pushFeedItem({
               kind: 'action',
@@ -2100,7 +2204,7 @@ export const createSuperPilotRuntime = ({
           use_prewarmed: false,
           include_jpeg_b64: true,
           include_ax: true,
-          include_ocr: routingPolicy === 'local_first',
+          include_ocr: true,
           include_som: true,
           prefer_target_window: currentMode !== 'guide',
         }).catch(() => null);
@@ -2194,7 +2298,7 @@ export const createSuperPilotRuntime = ({
           '你是犇马领航伴侣（SuperPilot）的通用桌面与浏览器视觉规划智能体（Set-of-Mark Multimodal ReAct Agent）。\n'
           + '当前截图中已用彩色边框与数字标签 [1]..[N] 标出了所有可交互控件与输入区（绿色=可输入文本框/富文本编辑区，橙色=无障碍按钮/控件，青色=端侧OCR视觉文字/弹窗项），并与下方【Set-of-Mark 控件编号表】一一对应！\n'
           + '请结合用户意图自主推理、拆解动作并在正确位置执行正确操作，只输出严格合法单行或多行 JSON（不要 Markdown 代码块；JSON 字符串内部若需引用词语请一律用单引号 \'\' 或中文书名号/引号「」，严禁在 JSON 字符串值内部裸写未转义的英文双引号 "）：\n'
-          + '{"intent":"execute|answer|ignore_ambient","thought":"简明观察与推理（80字内）","plan_steps":["仅第1步输出完整拆解步骤，第2步起留空数组[]"],"memory_note":"需跨窗口记住的已读信息（如网页标题/计算结果，无则留空）","done":false,"step_label":"本步简述","actions":[{"type":"click|double_click|right_click|type_into|type|press|scroll|open_app|activate_app|open_url|point|overlay_circle|overlay_clear|wait|none","target_id":0,"point":[500,300],"name":"","url":"","text":"","replace":false,"press_enter":false,"keys":"","direction":"down","amount":5}],"reply":"完成后给用户的自然口语汇报"}\n'
+          + '{"intent":"execute|answer|ignore_ambient","thought":"简明观察与推理（80字内）","plan_steps":["仅第1步输出完整拆解步骤，第2步起留空数组[]"],"memory_note":"需跨窗口记住的已读信息（无则留空）","done":false,"step_label":"本步简述","actions":[{"type":"click|double_click|right_click|type_into|type|press|scroll|open_app|activate_app|open_url|point|overlay_circle|overlay_clear|wait|none","target_id":0,"point":[],"name":"","url":"","text":"","replace":false,"press_enter":false,"keys":"","direction":"down","amount":5}],"reply":"完成后给用户的自然口语汇报"}\n'
           + '通用操控基本原理（适用于所有软件，不依赖特定应用死规则）：\n'
           + '1. 【精准定位机制（Set-of-Mark 优先）】：\n'
           + '   - 点击控件或向指定区域输入文字时，直接查看截图中画在目标控件上的数字编号 `[编号]` 与【控件编号表】，填入 `"target_id": 编号`！系统会自动落点到该控件的安全内部坐标。\n'
@@ -2207,8 +2311,8 @@ export const createSuperPilotRuntime = ({
           + '   - 凡会改变界面结构的动作——打开/切换应用(`open_app`/`activate_app`)、打开网址(`open_url`)、或点击会弹出下拉菜单/对话框/视图切换的按钮——本轮 `"actions"` **只放这 1 个动作**并设 `"done": false`！等下一轮从【界面变化反馈】和最新截图中看到新弹出的菜单项 `#编号` 或新界面后，再点击下一步！\n'
           + '   - 当同一界面内多个目标控件**已在当前截图全部可见**（例如空白编辑页已打开，依次写标题、写多行正文、按 `cmd+s` 保存；或计算器按钮已可见，依次按键计算），可在 `"actions"` 数组中一次给出 1~10 个连贯动作！\n'
           + '4. 【新建文稿/笔记的通用空白态核验与保存铁律】：当用户要求“新建”任何文档/笔记/备忘录并写入内容时：\n'
-          + '   - 必须通过窗口内的新建按钮（如 `+` / 新建图标）创建新页；若窗口侧边栏当前处于搜索框激活状态（如有搜索清空 `×` 遮住了新建列表）或处于单篇子视图而找不到新建按钮，先点击搜索框右侧清空 `×` 或返回上级列表/主导航栏，使新建按钮显露出来！\n'
-          + '   - **严禁在未进入空白新页前写字**：在执行任何 `type_into` / `type` 之前，必须核对当前编辑区是否已是全新空白页（标题/正文为空或“无标题/Untitled”）！如果画面上依然显示着此前的旧文档标题与旧正文，说明还没有真正新建成功，绝对禁止往旧文档上写字，必须继续完成新建点击流程！\n'
+          + '   - 必须通过窗口内的新建按钮（如 `+` / 新建图标）或系统通用新建快捷键 `{"type":"press","keys":"cmd+n"}` 创建新页；若窗口侧边栏当前处于搜索框过滤状态（搜索框右侧有「清空」或 `×` 遮住了主列表与新建按钮）或处于单篇子视图而找不到新建按钮，先点击搜索框右侧的「清空 / `×`」编号、点击顶部面包屑上级目录返回主列表、或发送 `cmd+n`！\n'
+          + '   - **严禁在未进入空白新页前写字**：在执行任何 `type_into` / `type` 之前，必须核对当前编辑区是否已是全新空白页（标题/正文为空或“无标题/Untitled”）！如果画面上依然显示着此前的旧文档标题与旧正文，说明还没有真正新建成功，绝对禁止往旧文档上写字，必须继续完成新建流程！\n'
           + '   - **通用保存与防重复输入**：在任何桌面或网页文档/笔记软件中执行“保存”时，若界面无明确文字为“保存 / Save”的按钮，统一发送快捷键 `{"type":"press","keys":"cmd+s"}`，**严禁**乱点工具栏上的“插入 / 格式 / 更多”等无关按钮充当保存！一旦截图或控件 `val` 中已出现写好的标题与正文，**严禁**再次向编辑区重复二次写入相同正文（若有误打开的菜单按 `escape` 关闭即可）！\n'
           + '5. 【跨窗口记忆与完成视觉校验】：跨软件搬运信息时，看到源信息立即写入 `"memory_note"`；只有当用户要求的**所有子步骤都已执行，且在最新截图中亲眼确认结果已生效**时，才设 `"done": true, "actions": [{"type": "none"}]` 并给出准确 `"reply"`！\n'
           + '6. 若 `viaVoice=true` 且明显是与旁人闲聊（非对助手说话），返回 `"intent": "ignore_ambient", "done": true, "actions": [{"type": "none"}]`。严禁未点名向 Antigravity / 犇马 自身窗口输入文字！';
@@ -2233,7 +2337,7 @@ export const createSuperPilotRuntime = ({
         let rawPlan = await callUniHubMultimodalJson({
           systemPrompt: systemPromptText,
           userParts: userPromptParts,
-          maxTokens: step === 1 ? 380 : 280,
+          maxTokens: step === 1 ? 760 : 560,
           timeoutMs: 22_000,
         });
 
@@ -2244,7 +2348,7 @@ export const createSuperPilotRuntime = ({
           rawPlan = await callUniHubMultimodalJson({
             systemPrompt: `${systemPromptText}\n⚠️上次输出不是合法 JSON！请严格只输出一个紧凑合法的 JSON 对象（plan_steps 填 []，thought 控制在 50 字内），字符串值内不要出现未转义的英文双引号 "！`,
             userParts: userPromptParts,
-            maxTokens: 240,
+            maxTokens: 480,
             timeoutMs: 22_000,
           });
           if (myRunToken !== activeLoopToken) break;
@@ -2365,13 +2469,22 @@ export const createSuperPilotRuntime = ({
           }
 
           if (['click', 'double_click'].includes(actType)) {
+            const repeatHits = recentClickSpots.filter((c) => Math.hypot(c.px - px, c.py - py) <= 18).length;
+            if (repeatHits >= 2) {
+              executedHistory.push(
+                `${step}.🚨[防死循环拦截：坐标(${px},${py})已重复点击${repeatHits}次无效！请禁止再点该编号，改点搜索框右侧「清空/×」、顶部面包屑返回主列表、或发送快捷键 {"type":"press","keys":"cmd+n"} 新建]`,
+              );
+              break;
+            }
+            recentClickSpots.push({ px, py, step });
+            while (recentClickSpots.length > 6) recentClickSpots.shift();
             prevStepWasClick = true;
             prevClickSummary = `${targetRefTag}@(${px},${py})`;
           }
 
-          // Hard guard: never autonomously type or press Enter into Antigravity / SuperWagie unless explicitly asked!
+          // Hard guard: never autonomously click, type, or press keys inside Antigravity / SuperWagie unless explicitly named!
           if (
-            (actType === 'type' || actType === 'type_into' || (actType === 'press' && /enter|return/i.test(String(act.keys || ''))))
+            ['click', 'double_click', 'triple_click', 'right_click', 'type', 'type_into', 'press'].includes(actType)
             && isSelfOrProtectedIDE(activeTargetOwner, goal)
           ) {
             finalSummary = `检测到当前目标窗口位于开发环境「${activeTargetOwner}」，为防止误注入消息已停止自动键入；如需在此窗口输入请明确点名。`;
@@ -2388,6 +2501,7 @@ export const createSuperPilotRuntime = ({
 
           // In Guide mode (`画笔教学`), convert mutating GUI actions into visual step-by-step teaching overlays!
           if (currentMode === 'guide' && ['click', 'type_into', 'double_click', 'right_click', 'type', 'press'].includes(actType)) {
+            keepHudAnnotationVisible = true;
             await rpcCall('pilot.hud_draw', {
               op: 'cursor',
               x: px,
@@ -2468,7 +2582,13 @@ export const createSuperPilotRuntime = ({
               const focusClickCmd = shouldReplaceSingleLine
                 ? `triple_click ${px} ${py}`
                 : `click ${px} ${py} left`;
-              await executeNormalized({ commands: [focusClickCmd], deterministic_only: true });
+              const focusRep = await executeWithPoliteMouseYield({ commands: [focusClickCmd], deterministic_only: true });
+              if (String(focusRep?.outcomes?.[0]?.detail || '').includes('human_mouse_busy')) {
+                finalSummary = '检测到你持续移动鼠标，小傻犇已自动礼让暂停点击，不与你争抢光标。';
+                pushFeedItem({ kind: 'action', role: 'assistant', lane: '人机鼠标自动礼让', ok: true, text: finalSummary });
+                stoppedLoopEarly = true;
+                break;
+              }
               await sleep(190);
               const payloadToType = isBrowserAddrBar ? (resolveSpokenUrlTarget(act.text) || act.text) : act.text;
               const typeRep = await typeTextPreservingNewlines(payloadToType, {
@@ -2486,6 +2606,7 @@ export const createSuperPilotRuntime = ({
               });
             }
           } else if (actType === 'overlay_circle') {
+            keepHudAnnotationVisible = true;
             const { cx, cy, radius, label } = await highlightTargetOnHud({ queryText: act.text || goal });
             finalSummary = plan.reply || `已在桌面坐标 (${cx}, ${cy}) 绘制半径 ${radius}px 的透明圆环「${label}」。`;
             pushFeedItem({ kind: 'action', role: 'assistant', lane: 'AppKit 屏幕透明画笔', ok: true, text: finalSummary });
@@ -2559,6 +2680,7 @@ export const createSuperPilotRuntime = ({
               }
               dslCmd = `scroll ${sx} ${sy} 0 ${dy}`;
             } else if (actType === 'point') {
+              keepHudAnnotationVisible = true;
               lastGroundedTarget = { x: px, y: py, nx, ny, label: act.text || stepLabel, at: Date.now() };
               await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: act.text || stepLabel, ripple: true, ttl_ms: 6500 }).catch(() => null);
               await rpcCall('pilot.hud_draw', { op: 'circle', x: px, y: py, radius: 50, label: act.text || stepLabel, ttl_ms: 6500 }).catch(() => null);
@@ -2578,7 +2700,7 @@ export const createSuperPilotRuntime = ({
 
             if (dslCmd) {
               mutatedUiThisTurn = true;
-              const rep = await executeNormalized({ commands: [dslCmd], deterministic_only: true });
+              const rep = await executeWithPoliteMouseYield({ commands: [dslCmd], deterministic_only: true });
               if (actType === 'type' && act.press_enter) {
                 await sleep(90);
                 await executeNormalized({ commands: ['press return'], deterministic_only: true });
@@ -2689,30 +2811,40 @@ export const createSuperPilotRuntime = ({
     } finally {
       if (myRunToken === activeLoopToken) {
         activeLoopStepText = '';
+        if (!keepHudAnnotationVisible && loopMode !== 'guide') {
+          setTimeout(() => {
+            if (myRunToken === activeLoopToken) {
+              void rpcCall('pilot.hud_draw', { op: 'clear' }).catch(() => null);
+            }
+          }, 800);
+        }
       }
     }
   };
 
-  const queryUniHubVision = async ({ jpegB64, prompt, activeWindows }) => {
+  const queryUniHubVision = async ({ jpegB64, prompt, activeWindows, somTable = '' }) => {
     const winSummary = (activeWindows || [])
       .slice(0, 6)
       .map((w) => `${w.owner_name}${w.window_title ? `: "${w.window_title}"` : ''} [${w.x},${w.y} ${w.width}x${w.height}]`)
       .join('; ');
     return completeUniHubMultimodal({
-      maxTokens: 420,
+      maxTokens: 480,
       temperature: 0.2,
-      timeoutMs: 12_000,
+      timeoutMs: 14_000,
       messages: [
         {
           role: 'system',
-          content: '你是犇马内置的领航伴侣（SuperPilot）实时视觉与桌面识别助手。请结合屏幕截图与窗口元数据，简洁准确地告诉用户当前屏幕正在展示什么、核心关注点以及下一步可执行的操作建议（使用中文，控制在 3-5 句内）。',
+          content: '你是犇马内置的领航伴侣（SuperPilot）实时视觉与桌面识别助手。请结合屏幕画面、控件结构与窗口元数据，简洁准确地告诉用户当前屏幕正在展示什么、核心关注点以及下一步可执行的操作建议（使用中文，控制在 3-5 句内）。',
         },
         {
           role: 'user',
           content: [
             {
               type: 'text',
-              text: `可见窗口层级: ${winSummary || '无'}\n用户请求: ${prompt || '请识别并概述当前屏幕的核心内容与活跃窗口状态。'}`,
+              text:
+                `可见窗口层级: ${winSummary || '无'}\n`
+                + (somTable ? `画面提取控件与文字结构:\n${somTable}\n` : '')
+                + `用户请求: ${prompt || '请识别并概述当前屏幕的核心内容与活跃窗口状态。'}`,
             },
             {
               type: 'image_url',
@@ -2729,7 +2861,11 @@ export const createSuperPilotRuntime = ({
     const inspected = await rpcCall('pilot.inspect_screen', {
       force: true,
       include_jpeg_b64: true,
+      include_ax: true,
+      include_ocr: true,
+      include_som: true,
     });
+    const somTable = formatSomTargetsTable(inspected?.som_targets || [], 45);
     const stored = inspected?.outcome?.stored || {};
     const jpegB64 = inspected?.jpeg_b64 || null;
     const thumbnailDataUrl = jpegB64 ? `data:image/jpeg;base64,${jpegB64}` : null;
@@ -2741,7 +2877,7 @@ export const createSuperPilotRuntime = ({
 
     let vlmText = null;
     if (jpegB64) {
-      vlmText = await queryUniHubVision({ jpegB64, prompt, activeWindows });
+      vlmText = await queryUniHubVision({ jpegB64, prompt, activeWindows, somTable });
     }
     const summary = vlmText || buildLocalScreenSummary({
       frontmost: frontmostWindow,
