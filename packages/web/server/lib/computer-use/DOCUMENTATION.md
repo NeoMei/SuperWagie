@@ -258,6 +258,13 @@ reports that ASR is unavailable, retain immediate acoustic interruption.
 Native input release and playback cutoff remain immediate. Partial text
 can preempt work but cannot dispatch a new command.
 
+For streamed PCM, a nonempty preview wakes the regular drain during a
+running task. Buffered silence can otherwise clear the preview between
+polls. The chunk response alone never authorizes cancellation. The
+existing live epoch, generation and echo checks still apply. Waiting
+for that check is bounded to one 95 ms poll interval, even if another
+utterance needs a slow transcription.
+
 The daemon accepts a stop scoped to that speech epoch once. It releases
 held inputs, stops the player and clears the HUD while preserving that
 utterance. Ordinary stops still reset audio. A subsequent local stop

@@ -35,6 +35,7 @@ import {
 
 const execFileAsync = promisify(execFile);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const VOICE_DRAIN_INTERVAL_MS = 95;
 const MAX_FEED_ITEMS = 80;
 
 const probeEndpoint = (connect, socketPath, timeoutMs = 200) => new Promise((resolve) => {
@@ -4907,6 +4908,29 @@ export const createSuperPilotRuntime = ({
     return { hidden: false, reason: 'web-host' };
   };
 
+  const pushAudioChunk = async (pcm16B64) => {
+    const epoch = voiceSessionEpoch;
+    const generation = chatGeneration;
+    const result = await rpcCall('pilot.audio_chunk', { pcm16_b64: String(pcm16B64 || '') });
+    if (result?.vad === 'partial_speech' && result.partial_transcript
+        && voiceSessionStartedAt && epoch === voiceSessionEpoch && generation === chatGeneration
+        && (activeLoopStepText || inFlightAborts.size > 0)) {
+      // Buffered silence can end the utterance before the next timer tick.
+      // Wake the normal identity and echo checks while this preview is live.
+      // A slow drain or cloud transcription must not stall the PCM stream.
+      let timer;
+      try {
+        await Promise.race([
+          drainAndProcessVoiceUtterances().catch(() => null),
+          new Promise((resolve) => { timer = setTimeout(resolve, VOICE_DRAIN_INTERVAL_MS); }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return result;
+  };
+
   const restoreHostMainWindow = async () => {
     if (typeof desktopPermissions?.restoreHostWindow === 'function') {
       return desktopPermissions.restoreHostWindow().catch(() => ({ restored: false }));
@@ -5056,7 +5080,7 @@ export const createSuperPilotRuntime = ({
       voiceDrainTimer = setInterval(() => {
         if (!daemonChild || !voiceSessionStartedAt || drainingUtterances) return;
         void drainAndProcessVoiceUtterances().catch(() => null);
-      }, 95);
+      }, VOICE_DRAIN_INTERVAL_MS);
       if (typeof voiceDrainTimer?.unref === 'function') {
         voiceDrainTimer.unref();
       }
@@ -5313,7 +5337,7 @@ export const createSuperPilotRuntime = ({
     setScreenWatch: (enable) => rpcCall('pilot.watch_control', { enable: Boolean(enable) }),
     setMicrophone: (enable) => rpcCall('pilot.mic_control', { enable: Boolean(enable) }),
     setTts,
-    pushAudioChunk: (pcm16B64) => rpcCall('pilot.audio_chunk', { pcm16_b64: String(pcm16B64 || '') }),
+    pushAudioChunk,
     approve: (ticketId) => rpcCall('pilot.approve', { ticket_id: ticketId }),
     emergencyStop: async () => {
       const hadActive = Boolean(activeLoopStepText) || inFlightAborts.size > 0;

@@ -1169,7 +1169,7 @@ describe('computer-use config ownership', () => {
     expect(dupMatch.count).toBe(2);
   });
 
-  it.each([false, true])('stops the running plan at live speech and preserves the transcript (local ASR %s)', async (localReady) => {
+  it.each([[false, false], [true, false], [true, true]])('stops the running plan at live speech and preserves the transcript (local ASR %s, streamed preview %s)', async (localReady, streamed) => {
     const dir = fileURLToPath(new URL('../../../../electron/resources/superpilot', import.meta.url));
     if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(path.join(dir, 'superpilot'))) return;
     const root = makeTempRoot();
@@ -1179,6 +1179,7 @@ describe('computer-use config ownership', () => {
     const expectedEpoch = localReady ? 2 : 1;
     let partial = '';
     let currentEpoch = 1;
+    let previewFrame = false;
     let hold = false;
     const runtime = createComputerUseRuntime({
       openchamberDataDir: path.join(root, 'data'),
@@ -1196,6 +1197,14 @@ describe('computer-use config ownership', () => {
           const write = socket.write.bind(socket);
           socket.write = (line, ...rest) => {
             const { id, method, params } = JSON.parse(line);
+            if (previewFrame && method === 'pilot.audio_chunk') {
+              const result = { vad: 'partial_speech', partial_transcript: '停止' };
+              queueMicrotask(() => {
+                currentEpoch = expectedEpoch;
+                socket.emit('data', Buffer.from(JSON.stringify({ id, result }) + '\n'));
+              });
+              return true;
+            }
             if (hold && method === 'pilot.status') {
               const result = {
                 ok: true,
@@ -1271,7 +1280,16 @@ describe('computer-use config ownership', () => {
         // A delayed partial for the previous sound cannot stop this plan.
         await new Promise((resolve) => setTimeout(resolve, 240));
         expect(stops).toEqual([]);
-        currentEpoch = expectedEpoch;
+        if (streamed) {
+          // An overdue decode can be followed by the entire buffered pause
+          // before the next poll. The preview is live only during this push.
+          previewFrame = true;
+          await push(750);
+          previewFrame = false;
+          partial = '';
+        } else {
+          currentEpoch = expectedEpoch;
+        }
       }
       const [[receipt]] = await interrupted;
       expect(performance.now() - started).toBeLessThan(1200);

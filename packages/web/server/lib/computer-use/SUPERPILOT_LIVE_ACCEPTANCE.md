@@ -1,5 +1,193 @@
 # SuperPilot live macOS acceptance, 2026-12-27
 
+## Post-playback recovery and built-in speaker retest
+
+The physical tests used host `46b7cf4a98` on `feat/builtin-superpilot`. The last
+physical trials used `d11fd2b`. The staged arm64 engine passed strict
+Developer ID verification for team `UJ9QW86MZ3`. The manifest matched its
+files, release source binary, configuration and signed executable.
+The signed SHA-256 was
+`84ed034c331ddb4af73aadcc59c9c3550743fa2a17bb08ad01a2e00e603ac162`.
+
+The earlier 5,610 ms onset was on the first eligible three-frame decision
+after a fixed 5,550 ms release. Only timings and counts survived that
+test. Its acoustic source cannot be established. Separate deterministic
+tests reproduced false starts from a stale noise floor, gain changes and
+short decays. The engine now estimates the room level from the last
+300 ms of the drain, discards digital padding and excludes loud tails
+from calibration. Only levels enter calibration. Tail PCM never becomes
+word pre-roll. The 1,350 ms player drain is unchanged.
+
+For 960 ms after release, weaker starts require at least 150 ms of
+evidence. A falling burst can take up to 300 ms to resolve. A clear
+near voice can start in the usual 90 ms, including at release. A short
+word does not terminate this check for the next onset. A separate
+300 ms check covers a microphone startup gap followed by partial input
+buffers. Both the native microphone and streamed PCM use this logic.
+
+### Five physical trials
+
+A private CoreAudio queue sent the synthetic fixture to the built-in
+speaker at 0.20 gain. A private built-in microphone queue supplied
+16 kHz mono PCM in 30 ms frames to the signed engine over its local
+socket. The full reference WAV went to the daemon with verified
+`afplay -v 0`. Only the device queue was audible. A separate unprotected
+daemon and standalone Rust detectors processed the same samples in memory.
+The fixed detector used the original marker and fixture length. A second
+detector included the measured acoustic delay at the end of playback.
+The full-capture check counts even a single start before playback or
+after the drain. No recognition result was executed as a command.
+
+| Run | Build | Workers | Clip, ms | Correlation | Signed starts / commits / queued | Fixed starts / commits | Aligned starts / commits | Unprotected starts / queued | Whole capture |
+| --- | --- | ---: | ---: | ---: | --- | --- | --- | --- | --- |
+| 1 | `2917ad1` | 10 | 3,510 | 0.578 | 1 / 0 / 0 | 1 / 0 | 1 / 0 | 1 / 1 | Failed |
+| 2 | `befcf8a` | 0 | 2,400 | 0.753 | 0 / 0 / 0 | 0 / 0 | 0 / 0 | 2 / 2 | Passed |
+| 3 | `befcf8a` | 10 | 2,250 | 0.760 | 0 / 0 / 0 | 1 / 1 | 0 / 0 | 2 / 2 | Failed |
+| 4 | `d11fd2b` | 10 | 2,250 | 0.787 | 0 / 0 / 0 | 0 / 0 | 0 / 0 | 2 / 2 | Passed |
+| 5 | `d11fd2b` | 10 | 3,510 | 0.701 | 0 / 0 / 0 | 0 / 0 | 0 / 0 | 2 / 2 | Passed |
+
+Run 1 started at 270 ms, before the 750 ms playback marker. Run 3's
+fixed detector started at 4,380 ms, 390 ms after its 3,990 ms release.
+It also committed a second segment after adding a synthetic word in
+memory. Neither event can be attributed to a particular sound.
+
+Run 4 repeated run 3's synthetic 停止, 暂停, Stop sequence. The signed
+player released at 5,010 ms with 840 ms of input remaining. The fixed
+and aligned checks had 1,860 and 1,590 ms after release. Run 5 restored
+the original phrase and 690 ms marker. The fixed detector had 360 ms
+after release and covered 5,610 ms. The aligned detector had 90 ms.
+The signed player was still in its drain when capture ended. Its long
+clip does not independently establish behavior after release.
+
+Both final captures passed, including startup, and the unprotected
+controls queued four segments. The older standalone detectors were
+also quiet on these two new captures. No recording of the earlier
+anomaly was available for replay. The before and after comparison is
+reproducible with the synthetic regressions below. Two final physical
+passes cannot establish a universal zero false-positive rate.
+
+All five input and output queues closed. Device defaults and system
+volume matched their pre-test snapshots each time. No microphone audio
+was saved or uploaded. There was no new human near-mic trial.
+
+### Regression coverage on the playback build
+
+- 270 synthetic input restarts with variable gaps, partial buffers and
+  gain ramps produced 156 false starts on `2fc03ff` and zero on `d11fd2b`.
+- 168 post-release cases covered changed room levels, bursts and decays
+  beginning up to 930 ms after release. The intermediate `befcf8a` had
+  58 failures. The final build had zero starts and commits.
+- All 216 post-release word cases started and committed once across
+  three words, four gains, three noise levels and six offsets. The
+  latest onset was 330 ms from the first word frame. There were also
+  zero false starts in 384 synthetic echo cases and 576 successful
+  starts and commits with a separate overlapping word.
+- Under ten workers the signed engine recognized exactly one synthetic
+  停止 at each of 0, 330 and 720 ms after its own player drain. The last
+  case included a four-frame burst at 330 ms. Mixing a word at each
+  detector's release also yielded one start and commit per check in
+  both final physical trials, with no additional audible playback.
+
+### First speech preview under load
+
+In 21 local host tests on the playback build, all 12 ordinary commands
+and eight of nine noisy commands met the 1,200 ms stop target. With
+English Stop at 0.22 gain and −55 dBFS noise, one run acknowledged at
+1,427 ms. A diagnostic run of that same fixture returned only “St.”
+at the first preview and waited for the final transcript. The host
+correctly rejected the incomplete command.
+
+The follow-up changes only the first voiced preview after a confirmed
+onset. It now waits for 330 ms of additional voiced frames. A word
+ending earlier still gets a preview after 120 ms of quiet. Regular
+previews, stop matching, final segmentation and the playback detector
+are unchanged. All five authorized physical trials were already used.
+Both subsequent signed builds used synthetic input only.
+The original physically tested package is preserved locally under
+`SuperPilot/target/acceptance/d11fd2b/` outside version control.
+
+Build `7121dea` produced the complete “Stop.” preview and a 645 ms
+receipt on the previously failing fixture. In the same 21-case matrix,
+three other runs exceeded 1,200 ms during heavier system contention.
+The slowest receipt was 3,446 ms. The correct preview arrived at
+2,847 ms. In a separate post-release host check, an immediate command
+confirmed in 1,047 ms and the 330 ms offset case took 3,466 ms. These
+are failures of the latency target even with correct recognition.
+
+The thread comparison retained two local recognizer threads. A cold
+recognizer probe took 49–257 ms for a first decode and 40–238 ms for
+subsequent ones. That variation explains only part of the delays.
+The last change runs a discarded 600 ms silent PCM fixture in the
+background model loader before publishing readiness. This does not
+start a capture or add a voice segment. Timings below start at the
+first fixture frame containing speech, after model readiness. The
+receipt must match the speech epoch. Final text has a separate timer.
+
+### Current signed build
+
+The staged engine is `6eb5e35`. Its signed SHA-256 is
+`a3cbf703a602cfc9c8ff97c1678f229611efa710b57a34326dcf1f89d0938c97`.
+Strict signature and manifest checks passed. The Rust workspace passed
+73 tests including the optional icon fixture. The pre-change host passed
+66 tests in nine files. Two cold starts from a responsive socket to recognition
+readiness took 2,178 and 1,760 ms. Both kept the microphone off,
+the speech epoch at zero and the utterance queue empty.
+
+High-load tests used 10 CPU workers, the actual host and daemon on a
+private socket, local SenseVoice, screen watch and a pending local
+planner fixture. They sent 30 ms PCM frames and required one matched
+final command, one abort, one positive scoped stop and zero cloud ASR
+requests. The artificial noise cases used 0.22 gain and −55, −48 or
+−42 dBFS seeded noise. The baseline tests covered 停止, 暂停 and Stop
+four times each.
+
+With the previous polling-only host, 16 of 21 tests passed. Five
+receipts exceeded 1,200 ms, including a 7,697 ms outlier where the
+correct partial became available at 3,649 ms. A buffered pause can clear the preview
+before the next poll. The updated host checks live
+speech identity immediately when a streamed partial arrives. It still
+waits for a positive scoped stop receipt. A new integration test exposes
+a matching preview for only one push. It timed out before the change.
+All 67 host tests in nine files passed afterward.
+
+The updated host ran 21 commands in five voice sessions, one per noise
+level and two six-command sessions without added noise. The earlier
+series used a fresh daemon per command. The two series had different
+system contention and startup patterns. The observed timing difference
+cannot be attributed to the code alone.
+
+| Final host with `6eb5e35` | Tests | Confirmation, ms | Over 1,200 ms |
+| --- | ---: | ---: | ---: |
+| No added noise | 12 | 480.3–1,610.8 | 1 |
+| Noise at −55, −48 and −42 dBFS | 9 | 465.1–806.9 | 0 |
+| After the signed player drain, separate tests | 3 | 581.6–791.7 | 0 |
+
+In the 21-command series, median confirmation was 633.7 ms and
+nearest-rank p95 was 1,178.5 ms. All 21 had a single matched stop.
+One 暂停 preview arrived after 1,610 ms. The host cancelled immediately
+and the engine confirmed at 1,610.8 ms. The 1-minute system load average
+was near 100 on ten logical CPUs around the end of that series. There
+is still no hard worst-case latency bound under extreme contention.
+
+Separate tests inserted a synthetic 停止 at 0, 330 and 720 ms after
+the signed daemon left its real player drain. Only a muted silent WAV
+was used as the player marker. Each command produced one exact stop,
+one cancelled planner and one matching confirmation at 586.0, 791.7
+and 581.6 ms respectively. The 720 ms test included a four-frame
+noise burst at 330 ms. Both speaker fixtures also passed a separate
+in-memory simulation on the current signed build. No physical queue
+was reopened.
+
+The five cases that timed out with the old host were then run separately
+with fresh daemons and the updated host. All passed. Receipts took 565.3
+and 565.7 ms for 暂停 and 停止 at −48 dBFS, 602.3 ms for 停止 at −42 dBFS
+and 584.6 and 596.1 ms for two ordinary 停止 cases. These separate
+measurements do not replace the original failures.
+The six-command session containing the 1,610.8 ms outlier was repeated
+once. All six receipts took 441.0–989.1 ms. The fifth command, 暂停,
+confirmed at 572.8 ms on that repeat. The original miss remains in the
+21-command total.
+
 ## On-device retest after waveform matching
 
 This run started with host `c7ab50d169` and engine `f02a6ed`. The current
