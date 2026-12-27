@@ -64,7 +64,6 @@ export type DeviceIntent = z.infer<typeof intent>;
 export type DeviceCheckoutTarget = z.infer<typeof checkoutTarget>;
 type DeviceCheckoutInput = z.infer<typeof checkout>;
 export type DevicePaymentProvider = z.infer<typeof provider>;
-export type DeviceTopupStatus = z.infer<typeof topupStatus>;
 export type DeviceBillingCycle = z.infer<typeof billingCycle>;
 export type DeviceStore = z.infer<typeof store>;
 export type DeviceTopup = z.infer<typeof receipt>;
