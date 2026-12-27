@@ -47,6 +47,7 @@ export interface SettingsRuntimeContext {
   isWeb: boolean;
   isDesktop: boolean;
   isMobile: boolean;
+  isTablet?: boolean;
   /** Whether this runtime has Jev routing, which needs the OpenChamber server. */
   routingAvailable: boolean;
   /** The server runs in enterprise mode: pages for what it refuses are hidden. */

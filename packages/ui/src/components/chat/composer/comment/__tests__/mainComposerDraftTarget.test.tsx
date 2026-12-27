@@ -8,7 +8,7 @@ Object.assign(globalThis, { window: dom, document: dom.document, navigator: dom.
   Node: dom.Node, Element: dom.Element, HTMLElement: dom.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true });
 const { getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
 const { useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');
-const { attachToMainComposerDraft, usePublishMainComposerDraftTarget } = await import('../mainComposerDraftTarget');
+const { attachToMainComposerDraft, captureMainComposerDraftAttachment, usePublishMainComposerDraftTarget } = await import('../mainComposerDraftTarget');
 let root: Root | null = null;
 let host: HTMLDivElement;
 const directory = '/repo';
@@ -31,6 +31,17 @@ test('attaches to published normal, materialized BTW, pending BTW and new-sessio
   }
   expect(useInlineCommentDraftStore.getState().getDrafts({ directory, sessionKey: 'parent' })).toHaveLength(1);
 });
+test('a reused temporary composer key cannot inherit an unfinished quote', async () => {
+  for (const key of ['draft', 'btw-pending:parent']) {
+    await render(key);
+    const owner = captureMainComposerDraftAttachment(getRuntimeKey(), directory);
+    expect(owner?.isCurrent()).toBe(true);
+    await render('other');
+    await render(key);
+    expect(owner?.attach(draft)).toBe(false);
+  }
+});
+
 test('unresolved, pinned/disabled and retired runtime scopes refuse attachment', async () => {
   expect(attachToMainComposerDraft(getRuntimeKey(), directory, draft)).toBe(false);
   await render('parent');
@@ -39,9 +50,14 @@ test('unresolved, pinned/disabled and retired runtime scopes refuse attachment',
   expect(attachToMainComposerDraft(getRuntimeKey(), directory, draft)).toBe(false);
   await render('parent');
   const original = getRuntimeKey();
+  const owner = captureMainComposerDraftAttachment(original, directory);
+  expect(owner?.isCurrent()).toBe(true);
   switchRuntimeEndpoint({ apiBaseUrl: 'http://another-runtime.test', runtimeKey: 'other-runtime' });
   switchRuntimeEndpoint({ apiBaseUrl: 'http://localhost', runtimeKey: original });
   expect(attachToMainComposerDraft(original, directory, draft)).toBe(false);
+  await render('other');
+  await render('parent');
+  expect(owner?.attach(draft)).toBe(false);
 });
 
 test('an obsolete publisher cleanup cannot erase a newer composer, and unmount retires it', async () => {

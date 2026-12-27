@@ -500,6 +500,9 @@ export const createSettingsHelpers = (dependencies) => {
     if (typeof candidate.autoSaveEnabled === 'boolean') {
       result.autoSaveEnabled = candidate.autoSaveEnabled;
     }
+    if (candidate.fileEditorLineBlame === true || candidate.fileEditorLineBlame === false) {
+      result.fileEditorLineBlame = candidate.fileEditorLineBlame;
+    }
     if (candidate.confirmFileTreeMove === true || candidate.confirmFileTreeMove === false) {
       result.confirmFileTreeMove = candidate.confirmFileTreeMove;
     }

@@ -31,11 +31,9 @@ import { KnowledgeLibraryPanel } from './panels/KnowledgeLibraryPanel';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useRepositoryReferenceProvider } from '@/components/references/referenceSources';
 import { useGuestSurfaces } from '@/hooks/useGuestSurfaces';
-import { cn, getRevealLabelKey } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import { copyTextToClipboard } from '@/lib/clipboard';
-import { isDesktopLocalOriginActive } from '@/lib/desktop';
-import { getRuntimeKey } from '@/lib/runtime-switch';
-import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+import { useFileReveal } from '@/hooks/useFileReveal';
 import { useI18n } from '@/lib/i18n';
 import { useBrowserFaviconStore } from '@/stores/useBrowserFaviconStore';
 import { clampContextEditorTreeWidth, isTrackerBranchTab, useUIStore, type ContextPanelMode } from '@/stores/useUIStore';
@@ -68,7 +66,7 @@ import { ZoneMoveMenuItems } from './ZoneMoveMenuItems';
 import { beginZoneDrag, cancelZoneDrag, finishZoneDrag, startZoneDragGesture, updateZoneDrag } from './zoneDrag';
 import { setZoneBody, setZoneHeaderSlot } from './zoneHosts';
 import { useOpenUntilSettled, useOpenWhenSettled } from './useOpenUntilSettled';
-import { isZoneExposed } from './zoneInteractiveContext';
+import { isZoneExposed, messageBoxKeepsFocus } from './zoneInteractiveContext';
 import { DockedPanelSurfaceContext } from '@/hooks/usePageColors';
 
 const CONTEXT_PANEL_MIN_WIDTH = 320;
@@ -450,7 +448,6 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
   const layoutAnimationMs = useLayoutAnimationMs();
   const isVertical = geometry.axis === 'y';
   const { t, direction } = useI18n();
-  const { files } = useRuntimeAPIs();
   const isRtl = direction === 'rtl';
   const effectiveDirectory = useEffectiveDirectory() ?? '';
   const changeRequestTerm = useChangeRequestTerm(useRepositoryReferenceProvider(effectiveDirectory || null));
@@ -646,7 +643,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
     // and on the zone that cost 40 ms in the animation's first frame with a
     // large file tree open.
     const frame = window.requestAnimationFrame(() => {
-      focusSinkRef.current?.focus({ preventScroll: true });
+      if (!messageBoxKeepsFocus()) focusSinkRef.current?.focus({ preventScroll: true });
     });
 
     wasOpenRef.current = true;
@@ -886,6 +883,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
   const isFileTabActive = activeTab?.mode === 'file';
 
   const closeContextPanelTabs = useUIStore((state) => state.closeContextPanelTabs);
+  const { canReveal, revealLabelKey, handleRevealPath } = useFileReveal(effectiveDirectory);
   const renderTabContextMenu = React.useCallback(
     (args: { id: string; index: number; allIds: string[]; close: () => void }): React.ReactNode => {
       if (!directoryKey) {
@@ -894,8 +892,6 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
       const { id, index, allIds, close } = args;
       const tab = tabs.find((entry) => entry.id === id);
       const filePath = tab?.mode === 'file' ? tab.targetPath : null;
-      const revealFile = files.revealPath;
-      const canRevealLocalFile = () => getRuntimeKey() === 'local' && isDesktopLocalOriginActive();
       const closeOthers = () => closeContextPanelTabs(directoryKey, allIds.filter((tabId) => tabId !== id));
       // "Left" and "right" name the screen sides; in RTL the earlier tabs are on the right.
       const before = allIds.slice(0, index);
@@ -920,17 +916,13 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
                 <Icon name="file-copy" className="me-2 size-4" />
                 {t('sidebarFilesTree.menu.copyPath')}
               </ContextMenuItem>
-              {revealFile && canRevealLocalFile() && (
+              {canReveal && (
                 <ContextMenuItem onClick={(event) => {
                   event.stopPropagation();
-                  if (!canRevealLocalFile()) return;
-                  const showFailure = () => toast.error(t('sidebarFilesTree.toast.revealFailed'));
-                  void revealFile(filePath).then(({ success }) => {
-                    if (!success) showFailure();
-                  }, showFailure);
+                  handleRevealPath(filePath);
                 }}>
                   <Icon name="folder-received" className="me-2 size-4" />
-                  {t(getRevealLabelKey())}
+                  {t(revealLabelKey)}
                 </ContextMenuItem>
               )}
               <ContextMenuSeparator />
@@ -968,7 +960,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone }> = ({ zone = 'right' 
         </>
       );
     },
-    [activeTab, closeContextPanelTabs, directoryKey, files, isRtl, t, tabs],
+    [activeTab, canReveal, closeContextPanelTabs, directoryKey, handleRevealPath, isRtl, revealLabelKey, t, tabs],
   );
 
   // A tab dragged out of the strip moves its whole surface to a zone.

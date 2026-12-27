@@ -37,6 +37,31 @@ describe('settings search', () => {
     }
   });
 
+  test('finds line blame only where the Git page shows it', () => {
+    for (const [context, expected] of [
+      [runtimeCtx, true],
+      [{ ...runtimeCtx, isDesktop: true }, true],
+      [{ ...runtimeCtx, isTablet: true }, false],
+      [{ ...runtimeCtx, isMobile: true }, false],
+      [{ ...runtimeCtx, isVSCode: true, isWeb: false }, false],
+    ] as const) {
+      const results = buildSettingsSearchResults({ query: 'blame', runtimeCtx: context, t, getPageTitle: (page) => page });
+      expect(results.some((result) => result.id === 'git.line-blame')).toBe(expected);
+    }
+  });
+
+  test('finds shared side panels only outside mobile and VS Code', () => {
+    for (const [context, expected] of [
+      [runtimeCtx, true],
+      [{ ...runtimeCtx, isDesktop: true }, true],
+      [{ ...runtimeCtx, isMobile: true }, false],
+      [{ ...runtimeCtx, isVSCode: true, isWeb: false }, false],
+    ] as const) {
+      const results = buildSettingsSearchResults({ query: 'switch chat', runtimeCtx: context, t, getPageTitle: (page) => page });
+      expect(results.some((result) => result.id === 'layout.panels-per-folder' && result.page === 'general')).toBe(expected);
+    }
+  });
+
   test('control settings resolve by product name on web and desktop only', () => {
     for (const [query, page] of [['Computer Use', 'computer-use'], ['cua', 'computer-use'], ['BrowserSkill', 'browser-control'], ['Browser Control', 'browser-control']]) {
       for (const context of [runtimeCtx, { ...runtimeCtx, isDesktop: true }, { ...runtimeCtx, isVSCode: true }, { ...runtimeCtx, isMobile: true }]) {

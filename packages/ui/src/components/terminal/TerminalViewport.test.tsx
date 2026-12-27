@@ -5,6 +5,7 @@ import { Window } from 'happy-dom';
 import { toast } from 'sonner';
 
 import { I18nProvider } from '@/lib/i18n';
+import { useUIStore } from '@/stores/useUIStore';
 import { useTerminalStore, type TerminalChunk } from '@/stores/useTerminalStore';
 
 import type { TerminalController, TerminalSurface, TerminalSurfaceFactory } from './TerminalViewport';
@@ -419,6 +420,30 @@ describe('TerminalViewport integration', () => {
     terminalEvents.length = 0;
     await renderViewport(root, [...chunks, { id: 3, data: 'more\n', byteLength: 5 }]);
     expect(terminalEvents).toEqual([{ type: 'write', data: 'more\n' }]);
+  });
+
+  test('leaves the cursor in the message box when a chat switch brought the terminal, and takes it otherwise', async () => {
+    const box = document.createElement('div');
+    box.dataset.chatInput = 'true';
+    const editor = box.appendChild(document.createElement('textarea'));
+    document.body.appendChild(box);
+    editor.focus();
+    focusCount = 0;
+    try {
+      useUIStore.setState({ sharedPanelsFollowedChat: true });
+      await renderViewport(root, [], true, 'session-1');
+      await flushSurfaceLoad();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(focusCount).toBe(0);
+      useUIStore.setState({ sharedPanelsFollowedChat: false });
+      await renderViewport(root, [], true, 'session-2');
+      await flushSurfaceLoad();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(focusCount).toBeGreaterThan(0);
+    } finally {
+      useUIStore.setState({ sharedPanelsFollowedChat: false });
+      box.remove();
+    }
   });
 
   test('toggles surface visibility with the prop and disposes on unmount', async () => {

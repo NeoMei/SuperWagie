@@ -15,6 +15,7 @@ import type {
   CreateChangeRequestInput,
   Issue,
   IssueComment,
+  MergeBypass,
   MergeChangeRequestInput,
   PageResult,
   PullRequestStack,
@@ -251,6 +252,11 @@ export interface GitStatus {
    * runtimes that do not report it (VS Code), which reads as false.
    */
   unborn?: boolean;
+  /**
+   * Commit hash at HEAD, or null when unborn. Allows clients to notice an
+   * amend that leaves branch name and ahead/behind counts unchanged.
+   */
+  headCommit?: string | null;
   /**
    * Per-file line stats split by Git scope. A file with edits in both scopes
    * appears in both maps; the values are never summed into each other.
@@ -1463,6 +1469,7 @@ export interface FilesAPI {
   delete?(path: string): Promise<{ success: boolean }>;
   rename?(oldPath: string, newPath: string): Promise<{ success: boolean; path: string }>;
   revealPath?(path: string): Promise<{ success: boolean }>;
+  getFileManager?(signal?: AbortSignal): Promise<'finder' | 'explorer' | 'other' | null>;
   execCommands?(commands: string[], cwd: string): Promise<{ success: boolean; results: CommandExecResult[] }>;
   downloadFile?(path: string, options?: FileReadOptions): Promise<void>;
 }
@@ -1804,6 +1811,8 @@ export type RepositoryReferenceDetail = {
     commitTotal: number | null;
     /** The stack the PR is a layer of; null when it is in none, absent when the host could not say. */
     stack?: PullRequestStack | null;
+    /** Present only when GitHub allows this account to merge past branch rules or a merge queue. */
+    mergeBypass?: MergeBypass;
     /** Where the host reviews by votes: the labels, what this account may cast, and who voted. */
     voteLabels?: ChangeRequestVoteLabel[];
     /** Where the host says what submission needs. */

@@ -5,6 +5,7 @@ const { ZSTD_c_compressionLevel, ZSTD_c_checksumFlag, ZSTD_c_enableLongDistanceM
 export const PACK_TABLE = 'openchamber_pack';
 export const PACK_REF_TABLE = 'openchamber_pack_ref';
 export const PACK_STATE_TABLE = 'openchamber_pack_state';
+export const PACK_FORMAT_TABLE = 'openchamber_pack_format';
 
 export const PACK_SCHEMA = `
   CREATE TABLE IF NOT EXISTS ${PACK_TABLE} (
@@ -17,6 +18,13 @@ export const PACK_SCHEMA = `
   );
   CREATE INDEX IF NOT EXISTS ${PACK_TABLE}_session_idx ON ${PACK_TABLE} (session_id) WHERE session_id IS NOT NULL;
   CREATE UNIQUE INDEX IF NOT EXISTS ${PACK_TABLE}_hash_idx ON ${PACK_TABLE} (hash) WHERE hash IS NOT NULL;
+  CREATE TABLE IF NOT EXISTS ${PACK_FORMAT_TABLE} (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    token TEXT NOT NULL,
+    legacy_max INTEGER NOT NULL
+  );
+  INSERT OR IGNORE INTO ${PACK_FORMAT_TABLE} (id, token, legacy_max)
+    SELECT 1, lower(hex(randomblob(16))), coalesce(max(id), 0) FROM ${PACK_TABLE};
   CREATE TABLE IF NOT EXISTS ${PACK_REF_TABLE} (
     session_id TEXT NOT NULL,
     pack_id INTEGER NOT NULL,
@@ -31,13 +39,13 @@ export const PACK_SCHEMA = `
 `;
 
 // The words are for a reader without this patch: OpenCode's own CLI shows them in place of the stored text.
-const MARKER_START = '[Compressed by OpenChamber] ocpack:1:';
-export const packMarker = (pack, index) => `${MARKER_START}${pack}:${index}`;
+const MARKER_START = '[Compressed by OpenChamber] ocpack:';
+export const packMarker = (token, pack, index) => `${MARKER_START}2:${token}:${pack}:${index}`;
 export const MIN_PACKED_CHARS = 160;
 export const PACK_CHARS = 1024 * 1024;
 
-const PACKED_LITERAL = /(?<!\\)"\[Compressed by OpenChamber\] ocpack:1:(\d{1,15}):(\d{1,9})"/g;
-const PACKED_VALUE = /^\[Compressed by OpenChamber\] ocpack:1:(\d{1,15}):(\d{1,9})$/;
+const PACKED_LITERAL = /(?<!\\)"\[Compressed by OpenChamber\] ocpack:(?:1|2:([a-f0-9]{32})):([1-9]\d{0,14}):(\d{1,9})"/g;
+const PACKED_VALUE = /^\[Compressed by OpenChamber\] ocpack:(?:1|2:([a-f0-9]{32})):([1-9]\d{0,14}):(\d{1,9})$/;
 const DECODED_BYTES_KEPT = 24 * 1024 * 1024;
 
 const stringEnd = (json, start) => {
@@ -133,8 +141,19 @@ export const createUnpacker = (db, report = console.error) => {
     }
     return entry.value;
   };
-  const literal = (marker, id, index) => {
+  // A running reader may predate the first packing job. Only cache an initialized format.
+  let format;
+  const literal = (marker, token, id, index) => {
     try {
+      if (!format) {
+        const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (?, ?)").all(PACK_TABLE, PACK_FORMAT_TABLE);
+        if (!tables.some((row) => row.name === PACK_TABLE)) return marker;
+        if (tables.some((row) => row.name === PACK_FORMAT_TABLE)) {
+          format = db.prepare(`SELECT token, legacy_max FROM ${PACK_FORMAT_TABLE} WHERE id = 1`).get();
+        }
+      }
+      if (token && token !== format?.token) return marker;
+      if (!token && format && Number(id) > format.legacy_max) return marker;
       const value = load(id)(Number(index));
       if (value === undefined) throw new Error('the pack has no such value');
       return value;
@@ -147,7 +166,7 @@ export const createUnpacker = (db, report = console.error) => {
   const unpackText = (text) => {
     if (!text.includes(MARKER_START)) return text;
     const whole = PACKED_VALUE.exec(text);
-    if (whole) return JSON.parse(literal(JSON.stringify(text), whole[1], whole[2]));
+    if (whole) return JSON.parse(literal(JSON.stringify(text), whole[1], whole[2], whole[3]));
     return text.replace(PACKED_LITERAL, literal);
   };
   const unpackRows = (rows) => {

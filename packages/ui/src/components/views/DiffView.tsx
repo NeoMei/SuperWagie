@@ -12,6 +12,7 @@ import { CommitComparisonSelector } from '@/components/views/git/CommitCompariso
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useNestedGitDirectory } from '@/hooks/useNestedGitDirectory';
 import { NestedRepoPicker } from '@/components/views/git/NestedRepoPicker';
+import { GitRepositoryUnreadableState } from '@/components/views/git/GitRepositoryUnreadableState';
 import { ContextPanelHeaderToolbar } from '@/components/layout/contextPanelHeaderSlot';
 import { useInContextPanelHeader } from '@/components/layout/contextPanelHeaderSlotContext';
 import { BranchComparisonSelector } from '@/components/views/git/BranchComparisonSelector';
@@ -21,7 +22,7 @@ import { useGitBaseBranchStore } from '@/stores/useGitBaseBranchStore';
 import { useBranchComparisonBase } from '@/hooks/useBranchComparisonBase';
 import { useBranchPullRequestRequest } from '@/hooks/useBranchPullRequestRequest';
 import { DIFF_TOOLBAR_MENU_STEPS, useDiffToolbarFit } from '@/components/views/useDiffToolbarFit';
-import { branchPathRevisions, coerceDiffScope, isBranchScopeAvailable, isBranchScopeDefinitelyUnavailable, useRangeKeyedCache, useBoundedDirectoryRetry } from './branchDiffScope';
+import { branchPathRevisions, canChooseBranchBase, coerceDiffScope, isBranchScopeAvailable, isBranchScopeDefinitelyUnavailable, useRangeKeyedCache, useBoundedDirectoryRetry } from './branchDiffScope';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { cn } from '@/lib/utils';
 import { normalizePath } from '@/lib/pathNormalization';
@@ -94,13 +95,12 @@ import {
     type DiffContextMode,
     type DiffData,
 } from './diffView/diffData';
+import { useDiffLayout } from './diffView/diffLayout';
 import { useDiffFindSurface } from './diffFind/useDiffFindSurface';
 import { createFindDiffBatchReader } from './diffFind/findDiffBatch';
 import { changeRequestHeadForDiff, diffCommentOriginForFile, diffCommentOriginFromSource, type DiffCommentOrigin } from '@/lib/diffCommentOrigin';
 import { useWholeFileComment, WholeFileCommentButton } from '@/components/comments';
 
-// Minimum width for side-by-side diff view (px)
-const SIDE_BY_SIDE_MIN_WIDTH = 1100;
 const DIFF_REQUEST_TIMEOUT_MS = 15000;
 const LARGE_DIFF_CHANGED_LINES = 500;
 const STACKED_DIFF_MOUNT_MARGIN = 300;
@@ -1528,7 +1528,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
     const runtimeKey = useGitStore((state) => state.runtimeKey);
     // Diffs belong to the repository being diffed: when the root is not
     // itself a repository, operate on the resolved nested repository instead.
-    const { gitDirectory: nestedGitDirectory, repositoryOptions } = useNestedGitDirectory(rootDirectory ?? null, { enabled: visible, recheckOnOpen: true });
+    const { gitDirectory: nestedGitDirectory, repositoryOptions, unreadable } = useNestedGitDirectory(rootDirectory ?? null, { enabled: visible, recheckOnOpen: true });
     const effectiveDirectory = nestedGitDirectory ?? rootDirectory;
     // The binding follows the repository actually being diffed.
     const binding = useRepositoryBinding(effectiveDirectory, sourceControl);
@@ -1574,8 +1574,6 @@ export const DiffView: React.FC<DiffViewProps> = ({
     const pendingDiffStaged = useUIStore((state) => state.pendingDiffStaged);
     const pendingDiffScope = useUIStore((state) => state.pendingDiffScope);
     const setPendingDiffFile = useUIStore((state) => state.setPendingDiffFile);
-    const diffLayoutPreference = useUIStore((state) => state.diffLayoutPreference);
-    const diffFileLayout = useUIStore((state) => state.diffFileLayout);
     const setDiffLayoutForAllFiles = useUIStore((state) => state.setDiffLayoutForAllFiles);
     const diffWrapLinesStore = useUIStore((state) => state.diffWrapLines);
     const setDiffWrapLines = useUIStore((state) => state.setDiffWrapLines);
@@ -1767,17 +1765,20 @@ export const DiffView: React.FC<DiffViewProps> = ({
     // default branch, qualified to the bound remote's copy where it has one.
     // Resolved in every scope: whether a base exists decides whether the
     // Branch scope is offered at all. VS Code has no context diff panel.
+    const primaryRemote = binding.contexts[0]?.primaryRemote;
     const { base: qualifiedBranchBase, source: branchBaseSource, resolved: isBranchBaseResolved, revision: branchRevision } = useBranchComparisonBase(
         effectiveDirectory ?? null,
         currentBranch,
         visible && !isVSCodeRuntime() && isGitRepo !== false,
-        { branches, remoteNames, primaryRemote: binding.contexts[0]?.primaryRemote, readContext: binding.contexts[0] ?? null },
+        { branches, remoteNames, primaryRemote, readContext: binding.contexts[0] ?? null },
     );
     // The base above reads the branch's pull request; ask for it while shown,
     // so a stacked branch checked out here compares against its parent.
     const asksBranchPullRequest = visible && !isVSCodeRuntime() && isGitRepo !== false;
     useBranchPullRequestRequest(asksBranchPullRequest ? effectiveDirectory ?? null : null, asksBranchPullRequest ? currentBranch : null, binding);
-    const showBranchOption = !isVSCodeRuntime() && isBranchScopeAvailable(currentBranch, qualifiedBranchBase);
+    const canChooseBase = diffScope === 'branch' && qualifiedBranchBase === null
+        && canChooseBranchBase(currentBranch, branches?.all ?? [], primaryRemote);
+    const showBranchOption = !isVSCodeRuntime() && (isBranchScopeAvailable(currentBranch, qualifiedBranchBase) || canChooseBase);
     // On a branch with a base, the default view is the whole branch against
     // it, uncommitted work included: what its pull request will merge. It
     // follows the branch until the person picks a view. While the base is
@@ -1803,7 +1804,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
             currentBranch,
             qualifiedBranchBase,
             isBranchStatusResolved,
-            isBranchBaseResolved && binding.status === 'ready'
+            isBranchBaseResolved && binding.status === 'ready' && !canChooseBase
         );
     const [comparisonRetryRevision, setComparisonRetryRevision] = React.useState(0);
 
@@ -2099,25 +2100,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
         };
     }, [changedFiles, expandedFiles, queueVisibleStackedFilesSync, visible]);
 
-    const getLayoutForFile = React.useCallback((file: FileEntry): 'inline' | 'side-by-side' => {
-        const override = diffFileLayout[file.path];
-        if (override) return override;
-
-        if (diffLayoutPreference === 'inline') {
-            return 'inline';
-        }
-
-        if (diffLayoutPreference === 'side-by-side') {
-            return 'side-by-side';
-        }
-
-        const isNarrow = screenWidth < SIDE_BY_SIDE_MIN_WIDTH;
-        if (file.isNew || isNarrow) {
-            return 'inline';
-        }
-
-        return 'side-by-side';
-    }, [diffFileLayout, diffLayoutPreference, screenWidth]);
+    const { getLayoutForFile } = useDiffLayout();
 
     const currentLayoutForAllFiles = React.useMemo<'inline' | 'side-by-side' | null>(() => {
         if (changedFiles.length === 0) return null;
@@ -2906,6 +2889,10 @@ export const DiffView: React.FC<DiffViewProps> = ({
                     {t('diffView.state.selectSessionDirectory')}
                 </div>
             );
+        }
+
+        if (activeDiffScope !== 'turn' && unreadable) {
+            return <GitRepositoryUnreadableState directory={unreadable.directory} message={unreadable.message} />;
         }
 
         if (activeDiffScope !== 'turn' && isLoadingStatus && !status) {

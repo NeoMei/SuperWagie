@@ -70,7 +70,7 @@ const main = async ([command, file]) => {
     else {
       const packer = createHistoryPacker(db, { pause });
       const sessions = await packer.run({ signal: stop.signal });
-      const removed = packer.collect();
+      const removed = stop.signal.aborted ? 0 : packer.collect();
       console.log(JSON.stringify({ sessions, removed, stopped: stop.signal.aborted }));
     }
     if (background) await releaseFreePages(db, pause, stop.signal);

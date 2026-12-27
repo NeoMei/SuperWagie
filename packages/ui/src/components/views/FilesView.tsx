@@ -20,6 +20,9 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -59,7 +62,7 @@ import {
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useFileSearchStore } from '@/stores/useFileSearchStore';
 import { useDeviceInfo } from '@/lib/device';
-import { cn, getRevealLabelKey } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import { getLanguageFromExtension, getImageMimeType, isAudioFile, isBinaryFile, isDelimitedTableFile, isDrawioFile, isExcalidrawFile, isFontFile, isImageFile, isMermaidFile, isOfficeFile, isPdfFile, isSvgFile, isVideoFile, looksLikeBinaryText } from '@/lib/toolHelpers';
 import { shouldAllowFileDraftSave, shouldScheduleFileAutosave } from '@/lib/fileEditorAutosave';
 import { MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
@@ -77,12 +80,14 @@ import { findGuestFileEditor, useGuestFileEditor } from '@/lib/guests/file-edito
 import { useGuestsStore } from '@/lib/guests/store';
 import { GUEST_FILE_EDITOR_CONTENT_MAX } from '@openchamber/sdk';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
-import { EditorView } from '@codemirror/view';
+import type { FilesAPI } from '@/lib/api/types';
+import { EditorView, highlightActiveLine, highlightActiveLineGutter } from '@codemirror/view';
 import type { Extension } from '@codemirror/state';
 import { highlightSelectionMatches } from '@codemirror/search';
 import { codeFolding } from '@/lib/codemirror/codeFolding';
 import { bracketAids, multipleCursors } from '@/lib/codemirror/editingAids';
 import { gitChangeGutter, setGitChangeBaseline } from '@/lib/codemirror/gitChangeGutter';
+import { lineBlame } from '@/lib/codemirror/lineBlame';
 import { importLinks, resolveRelativeImport } from '@/lib/codemirror/importLinks';
 import { indentGuides } from '@/lib/codemirror/indentGuides';
 import { isLintedJsonPath, jsonSyntaxLint } from '@/lib/codemirror/jsonSyntaxLint';
@@ -90,12 +95,20 @@ import { stickyScope } from '@/lib/codemirror/stickyScope';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
-import { useGitStatus, useGitStore } from '@/stores/useGitStore';
+import { commitSelectionKey, useCommitSelectionStore } from '@/stores/useCommitSelectionStore';
+import { useEffectiveGitDirectory, useGitStatus, useGitStore } from '@/stores/useGitStore';
 import { DirectoryRequests } from './files/directoryRequests';
 import { useFileTreeUpload } from './files/useFileTreeUpload';
 import { moveWorkspacePath } from './files/moveWorkspacePath';
 import { useFileTreeMutationOwner } from './files/useFileTreeMutationOwner';
 import { areDirectoryNodesEqual, buildFileTreeStatusIndex } from './files/fileTreeStatus';
+import { gitBaselineTarget } from './files/gitBaselineTarget';
+import { useFileFindKeybinds } from './files/useFileFindKeybinds';
+import { FileOpenInAppsMenuItems } from './files/FileOpenInAppsMenuItems';
+import { FileTreeRowMenuItems } from './files/FileTreeRowMenuItems';
+import { useInitializeOpenInApps } from './files/useFileOpenInApps';
+import { closeDeletedPath, isPathAtOrUnder } from './files/closeDeletedPath';
+import { AUTO_RELIST_MAX_ENTRIES, useFileTreeChanges, type FileTreeChangeBatch } from './files/useFileTreeChanges';
 
 
 import type { ImageNeighbor } from './files/previews/ImageArtifact';
@@ -115,7 +128,16 @@ import { RAW_ASSET_READ_FAILED, useRawAssetUrl } from './files/useRawAssetUrl';
 import { useHtmlPreviewAnnotation } from './files/useHtmlPreviewAnnotation';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
-import { buildCodeMirrorCommentWidgets, FilePreviewCommentMenu, normalizeLineRange, useInlineCommentController, useLineNumberDragSelection } from '@/components/comments';
+import {
+  buildCodeMirrorCommentWidgets,
+  FilePreviewCommentMenu,
+  isWholeFileComment,
+  normalizeLineRange,
+  useInlineCommentController,
+  useLineNumberDragSelection,
+  useWholeFileComment,
+  WholeFileCommentButton,
+} from '@/components/comments';
 import { opencodeClient } from '@/lib/opencode/client';
 import { useDirectoryShowHidden } from '@/lib/directoryShowHidden';
 import { useFilesViewShowGitignored } from '@/lib/filesViewShowGitignored';
@@ -146,14 +168,20 @@ import { useMessageTTS } from '@/hooks/useMessageTTS';
 import { ensurePierreThemeRegistered } from '@/lib/shiki/appThemeRegistry';
 import { DIFFS_HIGHLIGHTER, toDiffsLanguage } from '@/lib/shiki/diffsHighlighter';
 import { getDefaultTheme } from '@/lib/theme/themes';
-import { isBrowserClientRuntime, isDesktopLocalOriginActive, openDesktopFileInApp, openDesktopPath } from '@/lib/desktop';
+import { isBrowserClientRuntime, isDesktopLocalOriginActive } from '@/lib/desktop';
 import { registerCloseTabTarget } from '@/lib/closeTabTarget';
 import { isFileMissingError } from '@/lib/api/files-errors';
-import { useOpenInAppsStore } from '@/stores/useOpenInAppsStore';
-import { useKeybind, useKeybinds } from '@/hooks/useKeybind';
+import { useFileReveal } from '@/hooks/useFileReveal';
+import { useLineBlame } from '@/hooks/useLineBlame';
+import { useKeybind } from '@/hooks/useKeybind';
 import { isEditableEventTarget } from '@/hooks/keyboard-shortcut-dom';
 import { formatShortcutForDisplay, getEffectiveShortcutCombo } from '@/lib/shortcuts';
-import { useI18n } from '@/lib/i18n';
+import { useI18n, type I18nKey } from '@/lib/i18n';
+import { traitsOf } from '@/lib/locations/traits';
+import { notifyFileTreeChanged } from '@/lib/fileTreeChanges';
+import { fileCommentStore, type FileCommentPlace } from '@/lib/unfinishedComments';
+import { openGuestCommit, readCurrentBranch } from '@/lib/guests/open-commit';
+import { formatDateTimeForPreference } from '@/lib/timeFormat';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { syncScheduledTaskLoops } from '@/lib/scheduledTasksApi';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -198,33 +226,6 @@ const getParentDirectoryPath = (path: string): string => {
     return `${parent}/`;
   }
   return parent;
-};
-
-const OpenInAppListIcon = ({ label, iconDataUrl }: { label: string; iconDataUrl?: string }) => {
-  const [failed, setFailed] = React.useState(false);
-  const initial = label.trim().slice(0, 1).toUpperCase() || '?';
-
-  if (iconDataUrl && !failed) {
-    return (
-      <img
-        src={iconDataUrl}
-        alt=""
-        className="size-4 rounded-sm"
-        onError={() => setFailed(true)}
-      />
-    );
-  }
-
-  return (
-    <span
-      className={cn(
-        'size-4 rounded-sm flex items-center justify-center',
-        'oc-tile-inset text-[0.5625rem] font-medium text-muted-foreground'
-      )}
-    >
-      {initial}
-    </span>
-  );
 };
 
 const sortNodes = (items: FileNode[]) =>
@@ -432,7 +433,8 @@ interface FileRowProps {
     canDelete: boolean;
     canReveal: boolean;
   };
-  downloadFile?: (path: string) => Promise<void>;
+  revealLabelKey: I18nKey;
+  downloadFile?: FilesAPI['downloadFile'];
   contextMenuPath: string | null;
   setContextMenuPath: (path: string | null) => void;
   rightClickMenuPath: string | null;
@@ -458,6 +460,7 @@ const FileRow: React.FC<FileRowProps> = ({
   status,
   badge,
   permissions,
+  revealLabelKey,
   downloadFile,
   contextMenuPath,
   setContextMenuPath,
@@ -474,9 +477,8 @@ const FileRow: React.FC<FileRowProps> = ({
   const isDir = node.type === 'directory';
   const { canRename, canCreateFile, canCreateFolder, canDelete, canReveal } = permissions;
   const canDownload = !isDir && Boolean(downloadFile);
-  const canRevealPath = canReveal && !isBrowserClient;
   const canUploadHere = isDir && canUpload;
-  const hasMenuActions = canRename || canCreateFile || canCreateFolder || canUploadHere || canDelete || canDownload || canRevealPath;
+  const hasMenuActions = canRename || canCreateFile || canCreateFolder || canUploadHere || canDelete || canDownload || canReveal;
 
   const handleContextMenu = React.useCallback((event?: React.MouseEvent) => {
     if (!hasMenuActions) {
@@ -503,100 +505,28 @@ const FileRow: React.FC<FileRowProps> = ({
   const renderMenuItems = ({
     Item,
     Separator,
+    submenu,
   }: {
     Item: React.ElementType;
     Separator: React.ElementType;
+    submenu: (label: string, icon: React.ComponentProps<typeof Icon>['name'], items: React.ReactNode) => React.ReactNode;
   }) => (
-    <>
-      {canRename && (
-        <Item onClick={(e: React.MouseEvent) => { e.stopPropagation(); onOpenDialog('rename', node); }}>
-          <Icon name="edit" className="me-2 size-4" /> {t('sidebarFilesTree.menu.rename')}
-        </Item>
-      )}
-      <Item onClick={(e: React.MouseEvent) => {
-        e.stopPropagation();
-        void copyTextToClipboard(node.path).then((result) => {
-          if (result.ok) {
-            toast.success(t('sidebarFilesTree.toast.pathCopied'));
-            return;
-          }
-          toast.error(t('sidebarFilesTree.toast.copyFailed'));
-        });
-      }}>
-        <Icon name="file-copy" className="me-2 size-4" /> {t('sidebarFilesTree.menu.copyPath')}
-      </Item>
-      <Item onClick={(e: React.MouseEvent) => {
-        e.stopPropagation();
-        const relativePath = getDisplayPath(root, node.path) || node.path;
-        void copyTextToClipboard(relativePath).then((result) => {
-          if (result.ok) {
-            toast.success(t('filesView.toast.relativePathCopied'));
-            return;
-          }
-          toast.error(t('sidebarFilesTree.toast.copyFailed'));
-        });
-      }}>
-        <Icon name="file-copy-2" className="me-2 size-4" /> {t('filesView.tree.menu.copyRelativePath')}
-      </Item>
-      {!isDir && downloadFile && (
-        <Item onClick={(e: React.MouseEvent) => {
-          e.stopPropagation();
-          void downloadFile(node.path).catch((error) => {
-            console.error('Download failed:', error);
-            toast.error(t('sidebarFilesTree.toast.operationFailed'));
-          });
-        }}>
-          <Icon name="download" className="me-2 size-4" /> {t(isBrowserClient ? 'sidebarFilesTree.menu.download' : 'sidebarFilesTree.menu.save')}
-        </Item>
-      )}
-      {canRevealPath && (
-        <Item onClick={(e: React.MouseEvent) => { e.stopPropagation(); onRevealPath(node.path); }}>
-          <Icon name="folder-received" className="me-2 size-4" /> {t(getRevealLabelKey())}
-        </Item>
-      )}
-      {/* The OS opens it with whatever app owns the type: Word for a .docx, Typora for a .md. */}
-      {!isDir && canRevealPath && isDesktopLocalOriginActive() && (
-        <Item onClick={(e: React.MouseEvent) => {
-          e.stopPropagation();
-          void openDesktopPath(node.path).then((opened) => {
-            if (!opened) toast.error(t('sidebarFilesTree.toast.operationFailed'));
-          });
-        }}>
-          <Icon name="external-link" className="me-2 size-4" /> {t('sidebarFilesTree.menu.openInDefaultApp')}
-        </Item>
-      )}
-      {isDir && (canCreateFile || canCreateFolder || canUploadHere) && (
-        <>
-          <Separator />
-          {canCreateFile && (
-            <Item onClick={(e: React.MouseEvent) => { e.stopPropagation(); onOpenDialog('createFile', node); }}>
-              <Icon name="file-add" className="me-2 size-4" /> {t('sidebarFilesTree.menu.newFile')}
-            </Item>
-          )}
-          {canCreateFolder && (
-            <Item onClick={(e: React.MouseEvent) => { e.stopPropagation(); onOpenDialog('createFolder', node); }}>
-              <Icon name="folder-add" className="me-2 size-4" /> {t('sidebarFilesTree.menu.newFolder')}
-            </Item>
-          )}
-          {canUploadHere && (
-            <Item onClick={(e: React.MouseEvent) => { e.stopPropagation(); onPickFiles(node.path); }}>
-              <Icon name="upload-2" className="me-2 size-4" /> {t('sidebarFilesTree.menu.uploadFiles')}
-            </Item>
-          )}
-        </>
-      )}
-      {canDelete && (
-        <>
-          <Separator />
-          <Item
-            onClick={(e: React.MouseEvent) => { e.stopPropagation(); onOpenDialog('delete', node); }}
-            className="text-destructive focus:text-destructive"
-          >
-            <Icon name="delete-bin" className="me-2 size-4" /> {t('sidebarFilesTree.menu.delete')}
-          </Item>
-        </>
-      )}
-    </>
+    <FileTreeRowMenuItems
+      Item={Item}
+      Separator={Separator}
+      submenu={submenu}
+      node={node}
+      root={root}
+      isBrowserClient={isBrowserClient}
+      permissions={{ canRename, canCreateFile, canCreateFolder, canDelete, canReveal }}
+      revealLabelKey={revealLabelKey}
+      downloadFile={downloadFile}
+      canUploadHere={canUploadHere}
+      onOpenDialog={onOpenDialog}
+      onRevealPath={onRevealPath}
+      onPickFiles={onPickFiles}
+      t={t}
+    />
   );
 
   return (
@@ -605,6 +535,7 @@ const FileRow: React.FC<FileRowProps> = ({
       <FileTreeIndentGuides depth={depth} />
       <button
         type="button"
+        data-file-tree-path={node.path}
         onClick={handleInteraction}
         onContextMenu={!isMobile ? handleContextMenu : undefined}
         className={cn(
@@ -641,20 +572,45 @@ const FileRow: React.FC<FileRowProps> = ({
                 variant="ghost"
                 size="icon"
                 className="size-6"
+                aria-label={t('filesView.editor.moreActions')}
                 onClick={handleMenuButtonClick}
               >
                 <Icon name="more-2-fill" className="size-4" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" side={isMobile ? "bottom" : "bottom"} onCloseAutoFocus={() => setContextMenuPath(null)}>
-              {renderMenuItems({ Item: DropdownMenuItem, Separator: DropdownMenuSeparator })}
+            <DropdownMenuContent align="end" side="bottom" onCloseAutoFocus={() => setContextMenuPath(null)}>
+              {renderMenuItems({
+                Item: DropdownMenuItem,
+                Separator: DropdownMenuSeparator,
+                submenu: (label, icon, items) => (
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger className="flex items-center gap-2">
+                      <Icon name={icon} className="me-2 size-4" />
+                      <span className="typography-ui-label text-foreground">{label}</span>
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>{items}</DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                ),
+              })}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
       )}
       </ContextMenuTrigger>
       <ContextMenuContent className="min-w-[180px]">
-        {renderMenuItems({ Item: ContextMenuItem, Separator: ContextMenuSeparator })}
+        {renderMenuItems({
+          Item: ContextMenuItem,
+          Separator: ContextMenuSeparator,
+          submenu: (label, icon, items) => (
+            <ContextMenuSub>
+              <ContextMenuSubTrigger className="flex items-center gap-2">
+                <Icon name={icon} className="me-2 size-4" />
+                <span className="typography-ui-label text-foreground">{label}</span>
+              </ContextMenuSubTrigger>
+              <ContextMenuSubContent>{items}</ContextMenuSubContent>
+            </ContextMenuSub>
+          ),
+        })}
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -750,6 +706,7 @@ interface FilesViewProps {
    * button does. Without it the view closes the file in its own state.
    */
   onCloseFile?: (path: string) => void;
+  onFileDeleted?: () => void;
 }
 
 type FileEditorPosition = {
@@ -813,8 +770,9 @@ const FilePositionEditor = ({
   );
 };
 
-export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = true, onCloseFile }) => {
+export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = true, onCloseFile, onFileDeleted }) => {
   const { t } = useI18n();
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
   const { files, runtime, git } = useRuntimeAPIs();
   const { currentTheme, availableThemes, lightThemeId, darkThemeId } = useThemeSystem();
   const { isMobile, isTablet, screenWidth } = useDeviceInfo();
@@ -844,7 +802,8 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
   const showEditorTabsRow = mode !== 'editor-only';
   const suppressFileLoadingIndicator = mode === 'editor-only' && !isMobile;
   const searchFiles = useFileSearchStore((state) => state.searchFiles);
-  const gitStatus = useGitStatus(treeActive ? currentDirectory : null);
+  const lineBlameEnabled = useUIStore((state) => state.fileEditorLineBlame) && !isMobile && !isTablet;
+  const gitStatus = useGitStatus((treeActive || (lineBlameEnabled && visible)) ? currentDirectory : null);
 
   const [searchQuery, setSearchQuery] = React.useState('');
   const debouncedSearchQuery = useDebouncedValue(searchQuery, 200);
@@ -984,7 +943,6 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
   const expandedPaths = useFilesViewTabsStore((state) => (root ? (state.byRoot[root]?.expandedPaths ?? EMPTY_PATHS) : EMPTY_PATHS));
   const expandedPathSet = React.useMemo(() => new Set(expandedPaths), [expandedPaths]);
   const removeOpenPath = useFilesViewTabsStore((state) => state.removeOpenPath);
-  const removeOpenPathsByPrefix = useFilesViewTabsStore((state) => state.removeOpenPathsByPrefix);
   const removeUnselectedOpenPath = useFilesViewTabsStore((state) => state.removeUnselectedOpenPath);
   const removeExpandedPathsByPrefix = useFilesViewTabsStore((state) => state.removeExpandedPathsByPrefix);
   const setSelectedPath = useFilesViewTabsStore((state) => state.setSelectedPath);
@@ -1289,47 +1247,9 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
   const canCreateFolder = Boolean(files.createDirectory);
   const canRename = Boolean(files.rename);
   const canDelete = Boolean(files.delete);
-  const canReveal = Boolean(files.revealPath);
-  const openInApps = useOpenInAppsStore((state) => state.availableApps);
-  const openInCacheStale = useOpenInAppsStore((state) => state.isCacheStale);
-  const initializeOpenInApps = useOpenInAppsStore((state) => state.initialize);
-  const loadOpenInApps = useOpenInAppsStore((state) => state.loadInstalledApps);
-
-  React.useEffect(() => {
-    initializeOpenInApps();
-  }, [initializeOpenInApps]);
-
-  const handleRevealPath = React.useCallback((targetPath: string) => {
-    if (!files.revealPath) return;
-    void files.revealPath(targetPath).catch(() => {
-      toast.error(t('sidebarFilesTree.toast.revealFailed'));
-    });
-  }, [files, t]);
-
-  const handleOpenInApp = React.useCallback(async (app: { id: string; appName: string }) => {
-    if (!selectedFile?.path) {
-      return;
-    }
-
-    const openedInApp = await openDesktopFileInApp(selectedFile.path, app.id, app.appName);
-    if (openedInApp) {
-      return;
-    }
-
-    const openedFile = await openDesktopPath(selectedFile.path, app.appName);
-    if (openedFile) {
-      return;
-    }
-
-    const fileDirectory = getParentDirectoryPath(selectedFile.path) || root;
-    if (fileDirectory) {
-      const openedDirectory = await openDesktopPath(fileDirectory, app.appName);
-      if (openedDirectory) {
-        return;
-      }
-    }
-    toast.error(t('filesView.toast.openInAppFailed', { app: app.appName }));
-  }, [root, selectedFile?.path, t]);
+  const onThisComputer = !traitsOf(root).foreignDisk;
+  const { canReveal, revealLabelKey, handleRevealPath } = useFileReveal(root);
+  useInitializeOpenInApps();
 
   const handleOpenDialog = React.useCallback((type: 'createFile' | 'createFolder' | 'rename' | 'delete', data: { path: string; name?: string; type?: 'file' | 'directory' }) => {
     dialogOwner.retire();
@@ -1338,9 +1258,6 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
     setDialogInputValue(type === 'rename' ? data.name || '' : '');
     setIsDialogSubmitting(false);
   }, [dialogOwner]);
-
-  // Line selection state for commenting
-  const [lineSelection, setLineSelection] = React.useState<SelectedLineRange | null>(null);
 
   // Session/config for sending comments
   const pendingFileNavigation = useUIStore((state) => state.pendingFileNavigation);
@@ -1378,11 +1295,15 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
   }, []);
 
   const markdownPreviewRef = React.useRef<HTMLDivElement | null>(null);
+  const keptCommentPlace = React.useCallback((kind: FileCommentPlace['kind']) => (
+    selectedFile ? { store: fileCommentStore, place: { runtimeKey, path: selectedFile.path, kind } } : undefined
+  ), [runtimeKey, selectedFile]);
 
   const fileCommentController = useInlineCommentController<SelectedLineRange>({
     source: 'file',
     fileLabel: selectedFile?.path ?? null,
     language: selectedFile?.path ? getLanguageFromExtension(selectedFile.path) || 'text' : 'text',
+    kept: keptCommentPlace('line'),
     getCodeForRange: (range) => extractSelectedCode(fileContent, normalizeLineRange(range)),
     toStoreRange: (range) => ({ startLine: range.start, endLine: range.end }),
     fromDraftRange: (draft) => ({ start: draft.startLine, end: draft.endLine }),
@@ -1390,16 +1311,23 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
 
   const {
     drafts: filesFileDrafts,
+    selection: lineSelection,
+    setSelection: setLineSelection,
     commentText,
+    commentImages,
     setCommentText,
     editingDraftId,
-    setSelection: setCommentSelection,
     saveComment,
     cancel,
-    reset,
     startEdit,
     deleteDraft,
   } = fileCommentController;
+  const filesLineDrafts = React.useMemo(() => filesFileDrafts.filter((draft) => !isWholeFileComment(draft)), [filesFileDrafts]);
+  const wholeFileComment = useWholeFileComment({
+    fileLabel: selectedFile?.path ?? '',
+    source: 'file',
+    kept: keptCommentPlace('whole-file'),
+  });
 
   const { isDragging, lineNumbersConfig, isDragReleaseClick } = useLineNumberDragSelection({
     lineSelection,
@@ -1411,15 +1339,9 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
   React.useEffect(() => {
     // A moved file is the same document under a new path: it keeps its draft.
     if (pendingPathMoveRef.current?.to === selectedFile?.path) return;
-    setLineSelection(null);
-    reset();
     setDraftContent('');
     setIsSaving(false);
-  }, [selectedFile?.path, reset]);
-
-  React.useEffect(() => {
-    setCommentSelection(lineSelection);
-  }, [lineSelection, setCommentSelection]);
+  }, [selectedFile?.path]);
 
   React.useEffect(() => {
     if (!lineSelection && !editingDraftId) return;
@@ -1432,8 +1354,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
       if (target.closest('.cm-gutterElement')) return;
       if (target.closest('[data-sonner-toast]') || target.closest('[data-sonner-toaster]')) return;
 
-      if (!commentText.trim()) {
-        setLineSelection(null);
+      if (!editingDraftId && !commentText.trim()) {
         cancel();
       }
     };
@@ -1473,9 +1394,8 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
     if (range) {
       setLineSelection(range);
     }
-    saveComment(text, finalRange);
-    setLineSelection(null);
-  }, [lineSelection, saveComment]);
+    return saveComment(text, finalRange);
+  }, [lineSelection, saveComment, setLineSelection]);
 
   const mapDirectoryEntries = React.useCallback((dirPath: string, entries: Array<{ name: string; path: string; isDirectory: boolean }>): FileNode[] => {
     const nodes: FileNode[] = [];
@@ -1590,6 +1510,20 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
     uploadElements,
   } = useFileTreeUpload({ root, refreshDirectory });
   const isUploading = uploadingDirectory !== null;
+
+  const childrenByDirRef = React.useRef(childrenByDir);
+  childrenByDirRef.current = childrenByDir;
+  const applyTreeChanges = React.useCallback(({ directories, byUser }: FileTreeChangeBatch) => {
+    if (!root) return;
+    const userSet = new Set((byUser ?? []).map((dir) => normalizePath(dir)));
+    const targets = directories ? directories.map((dir) => normalizePath(dir)) : [...loadedDirsRef.current];
+    for (const dir of targets) {
+      if (!dir || !loadedDirsRef.current.has(dir)) continue;
+      if (!userSet.has(dir) && (childrenByDirRef.current[dir]?.length ?? 0) > AUTO_RELIST_MAX_ENTRIES) continue;
+      void refreshDirectory(dir);
+    }
+  }, [refreshDirectory, root]);
+  useFileTreeChanges({ root, active: treeActive, whileInactive: 'hold', onChanges: applyTreeChanges });
 
   const lastFileScopeRef = React.useRef<string>('');
   const lastFilesViewTreeKeyRef = React.useRef<string>('');
@@ -1766,6 +1700,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
         if (!isCurrent() || result === 'retired') return;
         if (result === 'moved') {
           toast.success(t('sidebarFilesTree.toast.renamedSuccessfully'));
+          notifyFileTreeChanged({ directory: root, paths: [oldPath, newPath], byUser: true });
           await refreshDirectory(parentDir);
           finishDialogOperation();
         } else if (result === 'conflict') {
@@ -1798,23 +1733,19 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
           if (!isCurrent()) return;
           if (result.success) {
             toast.success(t('sidebarFilesTree.toast.deletedSuccessfully'));
-            await refreshDirectory(parentDir);
-            if (!isCurrent()) return;
-            if (root) {
-              removeOpenPathsByPrefix(root, deletedPath);
-            }
-            if (selectedFile?.path === deletedPath || selectedFile?.path.startsWith(`${deletedPath}/`)) {
-              if (root) {
-                setSelectedPath(root, null);
-              }
+            closeDeletedPath({ tabs: panelRoot, files: root }, deletedPath);
+            if (selectedFile && isPathAtOrUnder(selectedFile.path, deletedPath)) {
               setFileContent('');
               setFileError(null);
               setDesktopImageSrc('');
               setLoadedFilePath(null);
-              if (isMobile) {
+              if (isMobile && !useFilesViewTabsStore.getState().byRoot[root]?.selectedPath) {
                 setShowMobilePageContent(false);
               }
+              onFileDeleted?.();
             }
+            notifyFileTreeChanged({ directory: root, paths: [deletedPath], byUser: true });
+            await refreshDirectory(parentDir);
           }
           finishDialogOperation();
         })
@@ -1824,7 +1755,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
     }
 
     done();
-  }, [activeDialog, dialogData, dialogInputValue, dialogOwner, files, panelRoot, refreshDirectory, isMobile, removeOpenPathsByPrefix, root, selectedFile?.path, setSelectedPath, t]);
+  }, [activeDialog, dialogData, dialogInputValue, dialogOwner, files, panelRoot, refreshDirectory, isMobile, onFileDeleted, root, selectedFile, t]);
 
   React.useEffect(() => {
     if (!currentDirectory) {
@@ -2194,35 +2125,20 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
     }
   }, [isCurrentSaveContext, isSaving, saveDraft]);
 
-  useKeybinds({
-    // An extension editor's frame never forwards key events here; it sends
-    // its own save request (`GuestFileEditor` → `saveNow`).
-    save_file: (event) => {
-      if (!(event.target instanceof Node)) return false;
-      if (!editorWrapperRef.current?.contains(event.target) && !canvasWrapperRef.current?.contains(event.target)) return false;
-      saveNow();
-    },
-    find_in_file: (event) => {
-      if (!(event.target instanceof Node)) return false;
-
-      // Rendered Markdown preview: open the in-preview find bar instead of the
-      // editor search. Registered through the keybind schema rather than a raw
-      // window listener so it cannot swallow Cmd/Ctrl+F app-wide while a
-      // Markdown file happens to be selected behind another panel tab.
-      if (isMarkdown && getMdViewMode() === 'preview') {
-        if (isMobile) return false;
-        const previewContainer = isFullscreen
-          ? mdFullscreenPreviewContainerRef.current
-          : mdPreviewContainerRef.current;
-        if (!previewContainer?.contains(event.target)) return false;
-        setMdPreviewFindOpen(true);
-        setMdPreviewFindFocusNonce((value) => value + 1);
-        return;
-      }
-
-      if (!editorWrapperRef.current?.contains(event.target)) return false;
-      setIsSearchOpen(true);
-    },
+  useFileFindKeybinds({
+    canvasWrapperRef,
+    editorViewRef,
+    editorWrapperRef,
+    setIsSearchOpen,
+    saveNow,
+    mdPreviewContainerRef: isFullscreen ? mdFullscreenPreviewContainerRef : mdPreviewContainerRef,
+    setMdPreviewFindFocusNonce,
+    setMdPreviewFindOpen,
+    isMarkdownPreview: () => Boolean(selectedFile && isMarkdownFile(selectedFile.path) && mdViewMode === 'preview'),
+    isMobile,
+    hasFile: Boolean(selectedFile),
+    rootRef,
+    visible,
   });
 
   const loadSelectedFile = React.useCallback(async (node: FileNode) => {
@@ -2850,6 +2766,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
             status={!isDir ? getFileStatus(node.path) : undefined}
             badge={isDir ? getFolderBadge(node.path) : undefined}
             permissions={fileRowPermissions}
+            revealLabelKey={revealLabelKey}
             downloadFile={files.downloadFile}
             contextMenuPath={contextMenuPath}
             setContextMenuPath={setContextMenuPath}
@@ -3734,52 +3651,112 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
   const selectedRelativePath = selectedFile?.path && root && selectedFile.path.startsWith(`${root}/`)
     ? selectedFile.path.slice(root.length + 1)
     : null;
+  const selectedGitDirectory = useEffectiveGitDirectory(currentDirectory || null);
+  const gitTarget = gitBaselineTarget(selectedFile?.path, currentDirectory, selectedGitDirectory);
+  const gitDirectory = gitTarget?.directory ?? null;
+  const gitRelativePath = gitTarget?.relativePath ?? null;
+  useGitStatus(lineBlameEnabled && visible && gitDirectory && gitDirectory !== currentDirectory ? gitDirectory : null);
   // Refetch when the file's own status or the branch changes (a commit,
   // checkout or stash moves its HEAD version), not on every status refresh:
   // the selector returns a string, so unrelated refreshes do not re-render.
   const gitBaselineKey = useGitStore((state) => {
-    if (!selectedRelativePath || !root) return null;
-    // Keyed like the tree's own git status lookup.
-    const status = state.directories.get(currentDirectory)?.status;
-    const entry = status?.files.find((file) => file.path === selectedRelativePath) ?? null;
-    return JSON.stringify([selectedRelativePath, status?.current ?? null, entry]);
+    if (!gitRelativePath || !gitDirectory) return null;
+    const status = state.directories.get(gitDirectory)?.status;
+    const entry = status?.files.find((file) => file.path === gitRelativePath) ?? null;
+    return JSON.stringify([gitDirectory, gitRelativePath, status?.current ?? null, entry]);
   });
-  const [gitBaseline, setGitBaseline] = React.useState<{ path: string; text: string | null } | null>(null);
+  const [gitBaseline, setGitBaseline] = React.useState<{ path: string; directory: string; text: string | null } | null>(null);
   React.useEffect(() => {
-    if (!selectedRelativePath || !root || !gitBaselineKey) {
+    if (!selectedRelativePath || !gitRelativePath || !gitDirectory || !gitBaselineKey || !git.getGitFileDiff) {
       setGitBaseline(null);
       return;
     }
     let cancelled = false;
-    git.getGitFileDiff(root, { path: selectedRelativePath })
+    git.getGitFileDiff(gitDirectory, { path: gitRelativePath })
       .then((diff) => {
         if (cancelled) return;
-        const entry = useGitStore.getState().directories.get(currentDirectory)?.status?.files
-          .find((file) => file.path === selectedRelativePath);
+        const entry = useGitStore.getState().directories.get(gitDirectory)?.status?.files
+          .find((file) => file.path === gitRelativePath);
         const isNewInGit = entry !== undefined
           && (entry.index === '?' || entry.index === 'A' || entry.working_dir === '?');
         const usable = !diff.isBinary && !diff.submodule && (diff.original !== '' || isNewInGit);
-        setGitBaseline({ path: selectedRelativePath, text: usable ? diff.original : null });
+        setGitBaseline({ path: selectedRelativePath, directory: gitDirectory, text: usable ? diff.original : null });
       })
       .catch(() => {
-        if (!cancelled) setGitBaseline({ path: selectedRelativePath, text: null });
+        if (!cancelled) setGitBaseline({ path: selectedRelativePath, directory: gitDirectory, text: null });
       });
     return () => {
       cancelled = true;
     };
     // gitBaselineKey carries the status fields that decide a refetch.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentDirectory, git, gitBaselineKey, root]);
+  }, [git, gitBaselineKey, gitDirectory, gitRelativePath, selectedRelativePath]);
   const gitBaselineRef = React.useRef(gitBaseline);
   gitBaselineRef.current = gitBaseline;
   const applyGitBaseline = React.useCallback((view: EditorView | null) => {
     if (!view) return;
     const baseline = gitBaselineRef.current;
-    setGitChangeBaseline(view, baseline && baseline.path === selectedRelativePath ? baseline.text : null);
-  }, [selectedRelativePath]);
+    setGitChangeBaseline(view, baseline && baseline.path === selectedRelativePath && baseline.directory === gitDirectory ? baseline.text : null);
+  }, [gitDirectory, selectedRelativePath]);
   React.useEffect(() => {
     applyGitBaseline(editorViewRef.current);
   }, [applyGitBaseline, gitBaseline]);
+
+  const timeFormat = useUIStore((state) => state.timeFormatPreference);
+  const lineBlameTargetRef = React.useRef({ git, gitDirectory, panelRoot });
+  lineBlameTargetRef.current = { git, gitDirectory, panelRoot };
+  const lineBlameExtension = React.useMemo(() => lineBlame({
+    uncommitted: t('filesView.editor.blame.uncommitted'),
+    messageFailed: t('filesView.editor.blame.messageFailed'),
+    openCommit: t('filesView.editor.blame.openCommit'),
+    copySha: t('gitView.history.copySha'),
+    formatDate: (authorTime) => formatDateTimeForPreference(authorTime * 1000, timeFormat, {
+      year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    }),
+  }, {
+    openCommit: (hash) => {
+      const { git: target, gitDirectory: directory, panelRoot: panel } = lineBlameTargetRef.current;
+      if (directory && panel && directory !== panel && target.getGitLog) {
+        const activeRuntime = getRuntimeKey();
+        void (async () => {
+          try {
+            const entry = (await target.getGitLog(directory, { maxCount: 1, to: hash })).all[0];
+            if (!entry || !entry.hash.toLowerCase().startsWith(hash.toLowerCase())) {
+              toast.error(t('filesView.editor.blame.openCommitFailed'));
+              return;
+            }
+            const branch = await readCurrentBranch(target, directory);
+            if (getRuntimeKey() !== activeRuntime) return;
+            useGitStore.getState().selectNestedRepo(panel, directory);
+            useCommitSelectionStore.getState().select(commitSelectionKey(directory, branch, useGitStore.getState().runtimeKey), entry);
+            useUIStore.getState().openContextPanelTab(panel, { mode: 'diff', diffScope: 'commit' });
+          } catch {
+            toast.error(t('filesView.editor.blame.openCommitFailed'));
+          }
+        })();
+        return;
+      }
+      void openGuestCommit({
+        sha: hash,
+        directory: panel || directory,
+        git: target,
+        currentBranch: (folder) => readCurrentBranch(target, folder),
+        supported: !runtime.isVSCode,
+      }).then((result) => {
+        if (!result.ok) toast.error(t('filesView.editor.blame.openCommitFailed'));
+      });
+    },
+    copySha: (hash) => {
+      void copyTextToClipboard(hash).then((result) => {
+        if (result.ok) toast.success(t('gitView.toast.commitHashCopied'));
+        else toast.error(t('gitView.toast.copyFailed'));
+      });
+    },
+    loadBody: async (hash) => {
+      const { git: target, gitDirectory: directory } = lineBlameTargetRef.current;
+      if (!directory || !target.getGitLog) return '';
+      return (await target.getGitLog(directory, { maxCount: 1, to: hash })).all[0]?.body ?? '';
+    },
+  }), [runtime.isVSCode, t, timeFormat]);
 
   // Typing into a file opened as a preview keeps its tab, as in VS Code. Only
   // user edits count: loading or syncing a file also changes the document.
@@ -3862,11 +3839,16 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
         close: t('filesView.editor.gitHunk.close'),
       }),
       highlightSelectionMatches({ highlightWordAroundCursor: true, minSelectionLength: 2 }),
+      highlightActiveLine(),
+      highlightActiveLineGutter(),
       pinPreviewOnEditExtension,
       bracketAids(),
       indentGuides(),
       importLinksExtension,
     );
+    if (lineBlameEnabled) {
+      extensions.push(lineBlameExtension);
+    }
     if (isLintedJsonPath(selectedFile.path)) {
       extensions.push(jsonSyntaxLint(t('filesView.editor.jsonSyntaxError'), {
         error: currentTheme.colors.status.error,
@@ -3893,7 +3875,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
       }));
     }
     return extensions;
-  }, [currentTheme, selectedFile?.path, staticLanguageExtension, dynamicLanguageExtension, wrapLines, isMobile, nudgeEditorSelectionAboveKeyboard, editorFontSize, pinPreviewOnEditExtension, fileEditorKeymap, t, importLinksExtension]);
+  }, [currentTheme, selectedFile?.path, staticLanguageExtension, dynamicLanguageExtension, wrapLines, isMobile, nudgeEditorSelectionAboveKeyboard, editorFontSize, pinPreviewOnEditExtension, fileEditorKeymap, t, importLinksExtension, lineBlameEnabled, lineBlameExtension]);
 
   const pierreTheme = React.useMemo(
     () => ({ light: lightTheme.metadata.id, dark: darkTheme.metadata.id }),
@@ -4206,9 +4188,10 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
 
   const blockWidgets = React.useMemo(() => {
     return buildCodeMirrorCommentWidgets({
-      drafts: filesFileDrafts,
+      drafts: filesLineDrafts,
       editingDraftId,
       commentText,
+      commentImages,
       onTextChange: setCommentText,
       selection: lineSelection,
       isDragging,
@@ -4216,17 +4199,11 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
       newWidgetId: 'files-new-comment-input',
       mapDraftToRange: (draft) => ({ start: draft.startLine, end: draft.endLine }),
       onSave: handleSaveComment,
-      onCancel: () => {
-        setLineSelection(null);
-        cancel();
-      },
-      onEdit: (draft) => {
-        startEdit(draft);
-        setLineSelection({ start: draft.startLine, end: draft.endLine });
-      },
+      onCancel: cancel,
+      onEdit: startEdit,
       onDelete: deleteDraft,
     });
-  }, [cancel, commentText, deleteDraft, editingDraftId, filesFileDrafts, handleSaveComment, isDragging, lineSelection, selectedFile?.path, setCommentText, startEdit]);
+  }, [cancel, commentImages, commentText, deleteDraft, editingDraftId, filesLineDrafts, handleSaveComment, isDragging, lineSelection, selectedFile?.path, setCommentText, startEdit]);
 
   const mainViewVirtualizer = useFileViewVirtualizer();
   const fullscreenViewVirtualizer = useFileViewVirtualizer();
@@ -4238,6 +4215,36 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
     () => Boolean(selectedFilePath) && shouldShowFileCanvas({ hasCanvas, viewMode: canvasViewMode, previewReady: previewReady || movedCanvasReady, mountable: canMountCanvas }),
     [canMountCanvas, canvasViewMode, hasCanvas, movedCanvasReady, previewReady, selectedFilePath],
   );
+  const hasArtifactPreview = (isSelectedImage && !isSvgSource)
+    || isSelectedPdf
+    || isSelectedMedia
+    || isSelectedFont
+    || isSelectedOffice
+    || Boolean(selectedDataKind)
+    || isUnsupportedBinary
+    || (isTable && tableViewMode === 'table')
+    || (isMermaid && mermaidViewMode === 'preview');
+  const sourceEditorShown = Boolean(selectedFile)
+    && !fileLoading
+    && !isPdfAssetAuthLoading
+    && !fileError
+    && !showCanvas
+    && !hasArtifactPreview
+    && !(isDrawio && drawioViewMode === 'preview')
+    && !(isJson && jsonViewMode === 'tree')
+    && !(isMarkdown && getMdViewMode() === 'preview')
+    && !(isHtml && htmlViewMode === 'preview')
+    && !(canUseShikiFileView && textViewMode === 'view');
+  const sourceTextLoaded = !fileLoading && selectedFile !== null && loadedFilePath === selectedFile.path;
+  useLineBlame({
+    enabled: lineBlameEnabled && visible && sourceEditorShown && sourceTextLoaded,
+    directory: gitDirectory,
+    path: gitRelativePath,
+    revision: fileContentRevision,
+    savedText: fileContent,
+    viewRef: editorViewRef,
+    viewReadyNonce: editorViewReadyNonce,
+  });
   const codePreviewActive = previewReady && canUseShikiFileView && textViewMode === 'view'
     && !(isJson && jsonViewMode === 'tree');
   const markdownPreviewActive = previewReady && isMarkdown && getMdViewMode() === 'preview';
@@ -4378,8 +4385,8 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
       }, 1200);
     };
 
-    const copyPath = async (announce: boolean) => {
-      const result = await copyTextToClipboard(displaySelectedPath);
+    const copyPath = async (announce: boolean, path = displaySelectedPath) => {
+      const result = await copyTextToClipboard(path);
       if (!result.ok) {
         toast.error(t('filesView.toast.copyFailed'));
         return;
@@ -4413,47 +4420,13 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
       }
     };
 
-    const openInAppMenuItems = (
-      <>
-        {/* Always first: whatever app the OS has for this file type. */}
-        <DropdownMenuItem
-          className="flex items-center gap-2"
-          onClick={() => {
-            if (!selectedFile?.path) return;
-            void openDesktopPath(selectedFile.path).then((opened) => {
-              if (!opened) toast.error(t('sidebarFilesTree.toast.operationFailed'));
-            });
-          }}
-        >
-          <Icon name="external-link" className="size-4" />
-          <span className="typography-ui-label text-foreground">{t('sidebarFilesTree.menu.openInDefaultApp')}</span>
-        </DropdownMenuItem>
-        {openInApps.length > 0 ? <DropdownMenuSeparator /> : null}
-        {openInApps.map((app) => (
-          <DropdownMenuItem
-            key={app.id}
-            className="flex items-center gap-2"
-            onClick={() => void handleOpenInApp(app)}
-          >
-            <OpenInAppListIcon label={app.label} iconDataUrl={app.iconDataUrl} />
-            <span className="typography-ui-label text-foreground">{app.label}</span>
-          </DropdownMenuItem>
-        ))}
-        {openInCacheStale ? (
-          <DropdownMenuItem
-            className="flex items-center gap-2"
-            onClick={() => void loadOpenInApps(true)}
-          >
-            <Icon name="refresh" className="size-4" />
-            <span className="typography-ui-label text-foreground">{t('filesView.editor.refreshApps')}</span>
-          </DropdownMenuItem>
-        ) : null}
-      </>
-    );
+    const openInAppMenuItems = onThisComputer ? (
+      <FileOpenInAppsMenuItems Item={DropdownMenuItem} Separator={DropdownMenuSeparator} path={selectedFile.path} />
+    ) : null;
 
     // Secondary actions, most useful first. In the docked toolbar the ones
-    // that do not fit move, from the end, into the "More actions" menu; each
-    // describes both its button and its menu item.
+    // that do not fit move, from the end, into the first group of the "More
+    // actions" menu; the second group lists what every file has.
     type SecondaryAction = {
       id: string;
       label: string;
@@ -4461,6 +4434,14 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
       button: React.ReactElement;
       onSelect?: () => void;
       submenu?: React.ReactNode;
+    };
+    type MenuAction = {
+      id: string;
+      label: string;
+      icon: React.ReactNode;
+      onSelect?: () => void;
+      submenu?: React.ReactNode;
+      destructive?: boolean;
     };
     const secondaryActions: SecondaryAction[] = [];
 
@@ -4534,42 +4515,6 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
       }
     }
 
-    // Every item hands the path to this machine's OS. A remote server, WSL
-    // included, keeps its files elsewhere, so the menu would only fail there.
-    if (isDesktopLocalOriginActive()) {
-      secondaryActions.push({
-        id: 'open-in-app',
-        label: t('filesView.editor.openInDesktopApp'),
-        icon: <Icon name="file-transfer" className="size-4" />,
-        submenu: openInAppMenuItems,
-        button: (
-          <DropdownMenu onOpenChange={handleToolbarDropdownOpenChange}>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="inline-flex">
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="size-6 p-0 text-foreground opacity-100 hover:bg-transparent focus-visible:bg-transparent active:bg-transparent"
-                      title={t('filesView.editor.openInDesktopApp')}
-                      aria-label={t('filesView.editor.openInDesktopApp')}
-                    >
-                      <Icon name="file-transfer" className="size-4" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                </span>
-              </TooltipTrigger>
-              <TooltipContent side="bottom" sideOffset={6}>{t('filesView.editor.openInDesktopApp')}</TooltipContent>
-            </Tooltip>
-            <DropdownMenuContent align="end" className="w-56 max-h-[70vh] overflow-y-auto">
-              {openInAppMenuItems}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ),
-      });
-    }
-
     if (isMarkdown && getMdViewMode() === 'preview' && showMessageTTSButtons) {
       const ttsLabel = isTTSPlaying ? t('filesView.tts.stopSpeaking') : t('filesView.tts.readAloud');
       secondaryActions.push({
@@ -4596,81 +4541,70 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
       });
     }
 
+    const generalFileActions: MenuAction[] = [];
+    if (isDesktopLocalOriginActive() && openInAppMenuItems !== null) {
+      generalFileActions.push({
+        id: 'open-in-app',
+        label: t('filesView.editor.openInDesktopApp'),
+        icon: <Icon name="external-link" className="size-4" />,
+        submenu: openInAppMenuItems,
+      });
+    }
+    if (canReveal) {
+      generalFileActions.push({
+        id: 'reveal',
+        label: t(revealLabelKey),
+        icon: <Icon name="folder-received" className="size-4" />,
+        onSelect: () => handleRevealPath(selectedFile.path),
+      });
+    }
+    if (canCopyPath) {
+      generalFileActions.push({
+        id: 'copy-path',
+        label: t('sidebarFilesTree.menu.copyPath'),
+        icon: copiedPath ? <Icon name="check" className="size-4 text-[color:var(--status-success)]" /> : <Icon name="file-copy" className="size-4" />,
+        onSelect: () => void copyPath(true, selectedFile.path),
+      });
+    }
     if (canCopy) {
-      secondaryActions.push({
+      generalFileActions.push({
         id: 'copy-contents',
         label: t('filesView.editor.copyFileContents'),
-        icon: <Icon name="clipboard" className="size-4" />,
+        icon: copiedContent ? <Icon name="check" className="size-4 text-[color:var(--status-success)]" /> : <Icon name="clipboard" className="size-4" />,
         onSelect: () => void copyContents(true),
-        button: withTooltip(t('filesView.editor.copyFileContents'),
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => void copyContents(false)}
-            className="size-6 p-0 hover:bg-transparent focus-visible:bg-transparent active:bg-transparent"
-            title={t('filesView.editor.copyFileContents')}
-            aria-label={t('filesView.editor.copyFileContents')}
-          >
-            {copiedContent ? (
-              <Icon name="check" className="size-4 text-[color:var(--status-success)]" />
-            ) : (
-              <Icon name="clipboard" className="size-4" />
-            )}
-          </Button>
-        ),
       });
     }
-
-    if (canCopyPath) {
-      const copyPathLabel = t('filesView.editor.copyFilePathTitle', { path: displaySelectedPath });
-      secondaryActions.push({
-        id: 'copy-path',
-        label: copyPathLabel,
-        icon: <Icon name="file-copy-2" className="size-4" />,
-        onSelect: () => void copyPath(true),
-        button: withTooltip(copyPathLabel,
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => void copyPath(false)}
-            className="size-6 p-0 hover:bg-transparent focus-visible:bg-transparent active:bg-transparent"
-            title={copyPathLabel}
-            aria-label={copyPathLabel}
-          >
-            {copiedPath ? (
-              <Icon name="check" className="size-4 text-[color:var(--status-success)]" />
-            ) : (
-              <Icon name="file-copy-2" className="size-4" />
-            )}
-          </Button>
-        ),
-      });
-    }
-
     if (files.downloadFile) {
-      secondaryActions.push({
+      generalFileActions.push({
         id: 'download',
         label: t('filesView.editor.saveFile'),
         icon: <Icon name="download" className="size-4" />,
         onSelect: downloadSelectedFile,
-        button: withTooltip(t('filesView.editor.saveFile'),
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={downloadSelectedFile}
-            className="size-6 p-0 hover:bg-transparent focus-visible:bg-transparent active:bg-transparent"
-            title={t('filesView.editor.saveFile')}
-            aria-label={t('filesView.editor.saveFile')}
-          >
-            <Icon name="download" className="size-4" />
-          </Button>
-        ),
+      });
+    }
+    if (!selectedFileIsOutsideWorkspace && canRename) {
+      generalFileActions.push({
+        id: 'rename',
+        label: t('sidebarFilesTree.menu.rename'),
+        icon: <Icon name="edit" className="size-4" />,
+        onSelect: () => handleOpenDialog('rename', selectedFile),
+      });
+    }
+    if (!selectedFileIsOutsideWorkspace && canDelete) {
+      generalFileActions.push({
+        id: 'delete',
+        label: t('sidebarFilesTree.menu.delete'),
+        icon: <Icon name="delete-bin" className="size-4" />,
+        destructive: true,
+        onSelect: () => handleOpenDialog('delete', selectedFile),
       });
     }
 
-    const inlineCount = !docked || secondaryActions.length <= dockedSecondaryFit.all
+    const inlineCount = !docked
       ? secondaryActions.length
-      : dockedSecondaryFit.withMenu;
+      : (generalFileActions.length === 0 && secondaryActions.length <= dockedSecondaryFit.all
+        ? secondaryActions.length
+        : dockedSecondaryFit.withMenu);
     const inlineActions = secondaryActions.slice(0, inlineCount);
     const overflowActions = secondaryActions.slice(inlineCount);
 
@@ -4945,6 +4879,8 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
             </Button>
           )
         )}
+
+        <WholeFileCommentButton onClick={wholeFileComment.toggle} active={wholeFileComment.isOpen} className="size-6" />
       </>
     );
 
@@ -4980,11 +4916,32 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
       )
     ) : null);
 
-    const overflowMenu = overflowActions.length > 0 ? (
+    const renderMenuAction = (action: MenuAction) => action.submenu ? (
+      <DropdownMenuSub key={action.id}>
+        <DropdownMenuSubTrigger className="flex items-center gap-2">
+          {action.icon}
+          <span className="typography-ui-label text-foreground">{action.label}</span>
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent className="w-56 max-h-[70vh] overflow-y-auto">
+          {action.submenu}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+    ) : (
+      <DropdownMenuItem
+        key={action.id}
+        className={cn('flex items-center gap-2', action.destructive && 'text-destructive focus:text-destructive')}
+        onClick={action.onSelect}
+      >
+        {action.icon}
+        <span className={cn('min-w-0 truncate typography-ui-label', action.destructive ? 'text-destructive' : 'text-foreground')}>{action.label}</span>
+      </DropdownMenuItem>
+    );
+
+    const overflowMenu = !exitFullscreenOnly && (overflowActions.length > 0 || generalFileActions.length > 0) ? (
       <DropdownMenu onOpenChange={handleToolbarDropdownOpenChange}>
         <Tooltip>
           <TooltipTrigger asChild>
-            <span className="inline-flex">
+            <span data-toolbar-more="" className="inline-flex">
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="ghost"
@@ -5000,22 +4957,9 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
           <TooltipContent side="bottom" sideOffset={6}>{t('filesView.editor.moreActions')}</TooltipContent>
         </Tooltip>
         <DropdownMenuContent align="end" className="w-56">
-          {overflowActions.map((action) => action.submenu ? (
-            <DropdownMenuSub key={action.id}>
-              <DropdownMenuSubTrigger className="flex items-center gap-2">
-                {action.icon}
-                <span className="typography-ui-label text-foreground">{action.label}</span>
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="w-56 max-h-[70vh] overflow-y-auto">
-                {action.submenu}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          ) : (
-            <DropdownMenuItem key={action.id} className="flex items-center gap-2" onClick={action.onSelect}>
-              {action.icon}
-              <span className="min-w-0 truncate typography-ui-label text-foreground">{action.label}</span>
-            </DropdownMenuItem>
-          ))}
+          {overflowActions.map(renderMenuAction)}
+          {overflowActions.length > 0 && generalFileActions.length > 0 ? <DropdownMenuSeparator /> : null}
+          {generalFileActions.map(renderMenuAction)}
         </DropdownMenuContent>
       </DropdownMenu>
     ) : null;
@@ -5023,8 +4967,9 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
     if (!docked) {
       return (
         <div className={wrapperCls}>
-          {primaryControls}
-          {secondaryActions.map((action) => <React.Fragment key={action.id}>{action.button}</React.Fragment>)}
+          {!exitFullscreenOnly && primaryControls}
+          {!exitFullscreenOnly && secondaryActions.map((action) => <React.Fragment key={action.id}>{action.button}</React.Fragment>)}
+          {overflowMenu}
           {fullscreenControl}
         </div>
       );
@@ -5307,6 +5252,11 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
           <Button type="button" size="xs" variant="outline" onClick={openExcalidrawExtensionCard}>
             {t('filesView.excalidraw.installAction')}
           </Button>
+        </div>
+      ) : null}
+      {selectedFile && wholeFileComment.body ? (
+        <div className="max-h-[50%] shrink-0 overflow-y-auto border-b border-border/40">
+          {wholeFileComment.body}
         </div>
       ) : null}
       <div className="flex-1 min-h-0 min-w-0 relative">
@@ -5757,9 +5707,11 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
                 vimMode={fileEditorKeymap === 'vim'}
                 extensions={editorExtensions}
                 className="h-full"
+                blockWidgets={blockWidgets}
                 onViewReady={(view) => {
                   editorViewRef.current = view;
                   applyGitBaseline(view);
+                  setEditorViewReadyNonce((value) => value + 1);
                   window.requestAnimationFrame(() => {
                     nudgeEditorSelectionAboveKeyboard(view);
                   });
@@ -5768,7 +5720,18 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
                   if (editorViewRef.current) {
                     editorViewRef.current = null;
                   }
+                  setEditorViewReadyNonce((value) => value + 1);
                 }}
+                enableSearch
+                searchOpen={isSearchOpen}
+                onSearchOpenChange={setIsSearchOpen}
+                highlightLines={lineSelection
+                  ? {
+                    start: Math.min(lineSelection.start, lineSelection.end),
+                    end: Math.max(lineSelection.start, lineSelection.end),
+                  }
+                  : undefined}
+                lineNumbersConfig={lineNumbersConfig}
               />
               </div>
               {shouldMaskEditorForPendingNavigation && (
@@ -5789,7 +5752,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ mode = 'full', visible = t
   return (
     // Marks Files as a surface with its own Cmd/Ctrl+F, so Changes and the
     // walkthrough leave the key alone while focus is in here.
-    <div data-find-surface="" className="flex h-full min-h-0 overflow-hidden bg-background relative">
+    <div ref={rootRef} data-find-surface="" className="flex h-full min-h-0 overflow-hidden bg-background relative">
       <Dialogs
         activeDialog={activeDialog}
         dialogData={dialogData}

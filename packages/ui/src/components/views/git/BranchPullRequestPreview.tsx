@@ -148,6 +148,7 @@ export const BranchPullRequestPreview: React.FC<{
                         submitRequirements={latestPull?.submitRequirements}
                         submitRequirementsUnreadable={latest.status === 'error'}
                         mergeable={changeRequest.mergeable ?? null}
+                        mergeBypass={shownDetail.status === 'ready' ? shownDetail.value?.pull?.mergeBypass : undefined}
                     />
                 )}
                 revisionChoice={latestPull?.revisions ? {

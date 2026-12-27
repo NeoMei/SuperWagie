@@ -183,15 +183,24 @@ carries, fed from `sync-context` and the revert actions:
   list (snapshots off, not a Git repository, a failed step) is an unknown
   change. The snapshot skips Git-ignored files and untracked files over 2 MB;
 - a finished user shell command, staging a revert and clearing one are
-  unknown changes.
+  unknown changes;
+- a rename or delete confirmed from the open file's menu reports its affected
+  paths through `notifyFileTreeChanged(..., { byUser: true })`. `closeDeletedPath`
+  drops unsaved text and unfinished comments under a deleted path before
+  closing every matching context-panel tab so Auto-save cannot write the deleted
+  file back. Deletion also removes matching file tabs from the saved folder
+  layout while panels are shared, including tabs already closed in the live
+  panel. Closing a tab without deleting its file leaves that layout intact.
+  On mobile, `MobileFilesSurface` follows path moves on its header
+  and returns to the browsed folder when the open file is deleted.
 
 `useFileTreeChanges` collects changes for two seconds after the first one and
 delivers them as one batch, so a surface re-lists at most once per two seconds
 however fast the agent works; it holds the batch while the window is hidden.
 A folder whose last listing had more than 1000 entries
-(`AUTO_RELIST_MAX_ENTRIES`) is never re-listed on its own, because each
-re-list resends the whole listing; the refresh button and expanding it still
-read it. The sidebar drops changes while its tab is
+(`AUTO_RELIST_MAX_ENTRIES`) is skipped for automatic agent changes, because
+each re-list resends the whole listing; the refresh button, folder expansion,
+and explicit user renames or deletes (`byUser`) still reload it. The sidebar drops changes while its tab is
 hidden, because reopening re-lists everything anyway; the phone browser holds
 them and reloads the folder on screen when the drawer shows it again, keeping
 the listing if that reload fails. In the sidebar a listing on screen reloads
@@ -417,6 +426,35 @@ is shown, nothing that needs type information.
   cursor.
 - **JSON errors** (`.json`, `.jsonc`, `.geojson`) underline the first place the
   file stops parsing.
+- **Caret line highlight.** `flexokiTheme.ts` tints `.cm-activeLine` and
+  `.cm-activeLineGutter` only when the editor is focused and has no non-empty
+  selection.
+- **Current-line Git blame.** When `fileEditorLineBlame` is enabled in Settings
+  > Git on web or desktop, `hooks/useLineBlame.ts` fetches `/api/git/blame`
+  (`lib/gitBlameApi.ts`) while the loaded file's source editor is visible and
+  passes the result to `lib/codemirror/lineBlame.ts`. The annotation renders
+  only when the blamed text matches the editor's saved baseline, maps lines
+  across local edits so autosave does not blink, and opens a hover or keyboard
+  blame card once the commit message finishes loading.
+- **Shared file-tree row menu and local-only reveal.** `FileTreeRowMenuItems.tsx`
+  and `FileOpenInAppsMenuItems.tsx` render the row actions for `FilesView`'s
+  tree and the open-file menu in one order, while `hooks/useFileReveal.ts`
+  offers Reveal only when the server's files live on this local computer and
+  the server reports an available file manager.
+
+### Why blame has its own route client and not a GitAPI method
+
+Only the web and desktop source editor reads line blame, and both call the same
+`/api/git/blame` server route. Keeping `lib/gitBlameApi.ts` separate avoids
+adding an unused bridge method to the VS Code `GitAPI` implementation.
+
+### Why Reveal in Finder asks the server and not the app's own computer
+
+Revealing opens a file manager on the machine running the server. `useFileReveal`
+withholds the action on browser clients, foreign-disk directories, SSH-forwarded
+runtimes, and remote desktop connections, and queries `files.getFileManager`
+while mounted so a headless server hides the item and the menu never shifts
+under the pointer.
 
 ### Why import links stop at relative paths
 
@@ -480,8 +518,10 @@ otherwise, in the line endings the file was loaded with. It takes one snapshot
 and marks its version saved after the write; `markSaved` clears the dirty flag
 at once and the frame's answer to `file-saved` sets it again when edits landed
 during the write. A canvas that went away with its extension clears the flag
-instead of keeping autosave writing. The frame's `edited` notices hold
-autosave's timer back until the canvas has been quiet for the full delay.
+instead of keeping autosave writing, and `GuestFileEditor` clears it on unmount
+as well so deleting an edited canvas file never marks the next file unsaved.
+The frame's `edited` notices hold autosave's timer back until the canvas has
+been quiet for the full delay.
 
 Each save captures its runtime instance, selected document/root, operation and
 canvas handle. File/root transitions, committed moves, runtime round trips and
@@ -674,7 +714,10 @@ records the exact editor text and inclusive source lines, including ranges
 whose final position is the start of the next line. The file path and the
 main composer are captured before the comment input opens. On save the
 composer owner and runtime must still match, so switching to another session
-in the same directory cannot attach the earlier selection there.
+in the same directory cannot attach the earlier selection there. The unfinished
+quote keeps that owner through file changes and remounts. Returning to the same
+saved session in the same runtime allows attachment again. A new draft or
+pending BTW question cannot inherit a previous owner's quote by reusing its key.
 
 ## Table columns and quotes
 

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   createUnpacker, encodePack, packJson, packMarker, splitMedia,
-  PACK_CHARS, PACK_REF_TABLE, PACK_SCHEMA, PACK_STATE_TABLE, PACK_TABLE,
+  PACK_CHARS, PACK_FORMAT_TABLE, PACK_REF_TABLE, PACK_SCHEMA, PACK_STATE_TABLE, PACK_TABLE,
 } from './history-pack.mjs';
 
 const LEVEL = 12;
@@ -98,6 +98,7 @@ const v1Rows = (db) => {
  */
 export const createHistoryPacker = (db, { now = Date.now, coldAfterMs = COLD_AFTER_MS, pause = async () => {} } = {}) => {
   db.exec(PACK_SCHEMA);
+  const { token } = db.prepare(`SELECT token FROM ${PACK_FORMAT_TABLE} WHERE id = 1`).get();
   const readV2 = v2Rows(db);
   const readV1 = hasTable(db, 'message') && hasTable(db, 'part') && hasTable(db, 'session') ? v1Rows(db) : undefined;
   const cold = db.prepare(`
@@ -117,7 +118,7 @@ export const createHistoryPacker = (db, { now = Date.now, coldAfterMs = COLD_AFT
   const saveState = db.prepare(`INSERT INTO ${PACK_STATE_TABLE} (session_id, seq, time_updated) VALUES (?, ?, ?)
     ON CONFLICT (session_id) DO UPDATE SET seq = excluded.seq, time_updated = excluded.time_updated`);
 
-  const packRows = async (session, source) => {
+  const packRows = async (session, source, signal) => {
     const known = new Map();
     let batch;
     const begin = () => { batch = { literals: [], chars: 0, media: new Map(), rows: [], fresh: [] }; };
@@ -135,7 +136,7 @@ export const createHistoryPacker = (db, { now = Date.now, coldAfterMs = COLD_AFT
           insertRef.run(session.id, item.id);
         }
         for (const entry of fresh) {
-          entry.marker = entry.media ? packMarker(entry.media.id, 0) : packMarker(pack, entry.index);
+          entry.marker = entry.media ? packMarker(token, entry.media.id, 0) : packMarker(token, pack, entry.index);
           entry.media = undefined;
         }
         for (const { row, entries } of rows) {
@@ -172,16 +173,23 @@ export const createHistoryPacker = (db, { now = Date.now, coldAfterMs = COLD_AFT
         const probe = packRow(row, (literal) => { entries.push(place(literal)); return ''; });
         if (entries.length > 0 && probe !== row.data) batch.rows.push({ row, entries });
       }
-      if (batch.chars >= PACK_CHARS) await flush();
+      if (batch.chars >= PACK_CHARS) {
+        await flush();
+        if (signal?.aborted) return;
+      }
     }
     await flush();
     return last;
   };
 
-  const packSession = async (session) => {
+  const packSession = async (session, signal) => {
     try {
-      const seq = await packRows(session, readV2(session.id, session.seq));
-      if (readV1 && session.fresh) await packRows(session, readV1(session.id));
+      const seq = await packRows(session, readV2(session.id, session.seq), signal);
+      if (signal?.aborted) return false;
+      if (readV1 && session.fresh) {
+        await packRows(session, readV1(session.id), signal);
+        if (signal?.aborted) return false;
+      }
       saveState.run(session.id, seq, session.updated);
       return true;
     } catch (error) {
@@ -195,7 +203,8 @@ export const createHistoryPacker = (db, { now = Date.now, coldAfterMs = COLD_AFT
       let packed = 0;
       for (const session of [...cold.all(now() - coldAfterMs), ...(legacyOnly?.all() ?? [])]) {
         if (signal?.aborted) break;
-        if (await packSession(session)) packed++;
+        if (await packSession(session, signal)) packed++;
+        if (signal?.aborted) break;
         onSession?.(session.id);
       }
       return packed;
@@ -204,7 +213,7 @@ export const createHistoryPacker = (db, { now = Date.now, coldAfterMs = COLD_AFT
   };
 };
 
-const MARKER_ID = /ocpack:1:(\d{1,15}):/g;
+const MARKER_ID = /ocpack:(?:1|2:[a-f0-9]{32}):(\d{1,15}):/g;
 
 /**
  * Removes the packs of deleted sessions. A fork made by an OpenCode without this patch copied its parent's markers,
@@ -220,7 +229,7 @@ export const collectOrphans = (db) => {
       .all().map((row) => row.id));
     if (found.size === 0) return found;
     for (const table of ['session_message', 'session_part']) {
-      const copies = db.prepare(`SELECT data FROM ${table} WHERE session_id IN (SELECT id FROM session_v2 WHERE fork_session_id IS NOT NULL) AND instr(data, 'ocpack:1:') > 0`);
+      const copies = db.prepare(`SELECT data FROM ${table} WHERE session_id IN (SELECT id FROM session_v2 WHERE fork_session_id IS NOT NULL) AND instr(data, 'ocpack:') > 0`);
       for (const { data } of copies.iterate()) for (const match of data.matchAll(MARKER_ID)) found.delete(Number(match[1]));
     }
     return found;
@@ -240,7 +249,7 @@ export const unpackHistory = async (db, { pause = async () => {} } = {}) => {
   const { unpackText } = createUnpacker(db, (message) => { throw new Error(message); });
   const tables = ['session_message', 'session_part', 'message', 'part'].filter((name) => hasTable(db, name));
   for (const table of tables) {
-    const rows = db.prepare(`SELECT rowid AS id, data FROM ${table} WHERE rowid > ? AND instr(data, 'ocpack:1:') > 0 ORDER BY rowid LIMIT 50`);
+    const rows = db.prepare(`SELECT rowid AS id, data FROM ${table} WHERE rowid > ? AND instr(data, 'ocpack:') > 0 ORDER BY rowid LIMIT 50`);
     const update = db.prepare(`UPDATE ${table} SET data = ? WHERE rowid = ? AND data = ?`);
     for (let after = -1; ;) {
       const page = rows.all(after);
@@ -254,5 +263,5 @@ export const unpackHistory = async (db, { pause = async () => {} } = {}) => {
       await pause();
     }
   }
-  transaction(db, () => db.exec(`DROP TABLE ${PACK_TABLE}; DROP TABLE ${PACK_REF_TABLE}; DROP TABLE ${PACK_STATE_TABLE};`));
+  transaction(db, () => db.exec(`DROP TABLE ${PACK_TABLE}; DROP TABLE ${PACK_REF_TABLE}; DROP TABLE ${PACK_STATE_TABLE}; DROP TABLE IF EXISTS ${PACK_FORMAT_TABLE};`));
 };

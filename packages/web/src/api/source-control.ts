@@ -201,7 +201,7 @@ type PostBody =
   | { disabled: boolean }
   | CreateBody
   | UpdateBody
-  | (MutationBody<SourceControlExistingMutationTarget> & { method: MergeChangeRequestInput['method'] })
+  | (MutationBody<SourceControlExistingMutationTarget> & { method: MergeChangeRequestInput['method']; bypassRules?: boolean })
   | (MutationBody<SourceControlExistingMutationTarget> & { body: string })
   | (MutationBody<SourceControlExistingMutationTarget> & { threadId: string; body: string })
   | (MutationBody<SourceControlExistingMutationTarget> & { threadId: string; resolved: boolean })
@@ -1351,9 +1351,9 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
     },
     changeRequestMerge: async (payload: MergeChangeRequestInput) => {
       const identity = normalizeIdentity(payload);
-      const result = await post<MutationReceiptDTO>(fetch, identity, '/pr/merge', {
-        ...mutationBody(payload, identity, 'existing'), method: payload.method,
-      });
+      const base = { ...mutationBody(payload, identity, 'existing'), method: payload.method };
+      const body = payload.bypassRules !== undefined ? { ...base, bypassRules: payload.bypassRules } : base;
+      const result = await post<MutationReceiptDTO>(fetch, identity, '/pr/merge', body);
       return parseMutationReceipt(result, payload, identity, parseMergeMutationResult);
     },
     changeRequestReady: async (payload: ReadyChangeRequestInput) => {

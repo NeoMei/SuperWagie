@@ -1034,6 +1034,7 @@ const PierreDiffViewerBody: React.FC<
     selection,
     setSelection,
     commentText,
+    commentImages,
     setCommentText,
     editingDraftId,
     saveComment,
@@ -1084,7 +1085,7 @@ const PierreDiffViewerBody: React.FC<
 
     const prevSelection = selectionRef.current;
 
-    if (!range && prevSelection && commentTextRef.current.trim()) {
+    if (!range && prevSelection && (commentTextRef.current.trim() || editingDraftIdRef.current)) {
       return;
     }
 
@@ -1383,7 +1384,7 @@ const PierreDiffViewerBody: React.FC<
     const range: SelectedLineRange = { start: props.lineNumber, end: props.lineNumber, side };
     const current = selectionRef.current;
     if (current && current.start === range.start && current.end === range.end && current.side === range.side) {
-      if (!commentTextRef.current.trim()) {
+      if (!commentTextRef.current.trim() && !editingDraftIdRef.current) {
         setSelection(null);
         const instance = diffInstanceRef.current;
         try {
@@ -2019,6 +2020,7 @@ const PierreDiffViewerBody: React.FC<
       selection={selection}
       editingDraftId={editingDraftId}
       commentText={commentText}
+      commentImages={commentImages}
       onTextChange={setCommentText}
       fileLabel={(fileName?.split('/').pop()) ?? ''}
       onSave={handleSaveComment}
