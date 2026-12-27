@@ -124,13 +124,18 @@ export const computeBigramContainment = (aNorm, bNorm) => {
 
 export const hasComputerDirectedSignal = (
   rawText,
-  { hasFreshTarget = false, dictationArmed = false } = {},
+  { hasFreshTarget = false, dictationArmed = false, interrupting = false } = {},
 ) => {
   const clean = String(rawText || '').trim();
   if (!clean) return false;
   if (INSTANT_STOP_RE.test(clean)) return true;
   if (dictationArmed) return true;
   const lower = clean.toLowerCase();
+
+  // A correction may change topics entirely and contain no UI nouns.
+  if (interrupting && /^(?:(?:不对|错了|等一下)[，,。！!\s]*)?(?:请|麻烦)?(?:直接|重新|先)?(?:回答|告诉我|解释|说一下|改成|改为|换成).+/.test(lower)) {
+    return true;
+  }
 
   // 1. Explicit wake-words, direct second-person assistant follow-ups, imperative "把/将...", or polite requests
   if (
@@ -146,13 +151,24 @@ export const hasComputerDirectedSignal = (
   }
 
   // 3. Explicit OS / App / Browser / HUD / Screen Vision / Memory / Reasoning / Deletion / Daily Task commands & questions
-  if (
-    /(打开|启动|运行|唤起|关闭|退出|最小化|最大化|全屏|前台|后台|置顶|最前|最前面|前面|拿出来|调出来|弹出来|显示出来|切过来|拉出来|放出来|切到|换到|调到|放到(?:前台|最前|最前面|上面|前面|桌面|屏幕|废纸篓|回收站)|点击|点一下|点开|双击|右击|右键|滚动|往下|往上|向下|向上|下滑|上滑|翻页|下一页|上一页|下一个标签|上一个标签|新标签页|新建标签|刷新|后退|返回上一页|网址|网站|地址栏|访问|跳转|百度|必应|谷歌|知乎|b站|github|拖拽|拖动|输入|打字|写字|听写|填写|填入|写上|写一篇|写一段|写一句|再写|接着写|继续写|补充一句|写笔记|写标题|写正文|标题|正文|记一下|记下来|抄下来|添一条|加一条|列一下|整理|翻译|复制|粘贴|剪切|全选|选中|选择|选一下|勾选|回车|换行|退格|回退|撤销|保存|删除|删掉|删了|删一|删这|删那|去掉|抹掉|移除|废纸篓|回收站|第一行|第二行|第三行|第四行|最后一行|这一行|那一行|当前行|某一行|文件|文件夹|搜索|搜一下|查找|查一下|看看|算一下|计算|乘以|除以|加上|减去|等于多少|结果告诉|告诉我|汇报一下|计算器|备忘录|日历|提醒事项|终端|访达|系统设置|音量|亮度|蓝牙|wifi|天气|新建|创建|先建|建一个|建个|来一篇|整一篇|普通笔记|空白笔记|新笔记|建个笔记|写篇笔记|记个笔记|切换|放大|缩小|画个|画一|画圆|画圈|画箭头|圈出|圈点|圈一下|标出|标一下|高亮|擦掉|清除|清空|看屏|识屏|识别|屏幕|画面|桌面|窗口|页面|网页|界面|浏览器|编辑区|按钮|图标|菜单|输入框|搜索框|开关|弹窗|报错|刚才.*(?:画面|屏幕|窗口|页面|内容|软件|应用|标题)|回看|读一下|念一下|总结一下|在哪|在哪里|哪个位置|怎么点|怎么开|怎么找|这是什么|听不懂|听得懂|听到吗|听见吗|在听吗|完成了吗|新建了吗|建好了吗|打开了吗|出来了吗|好了吗|没反应|没动静|没打开|看不到|看不见|没输入|输错|写错|写代码|改代码|跑单测|git\b|open |launch |activate |focus |bring .*front|draw |scroll |click |type |delete |remove |backspace|save\b|calculate |where is|what is on)/i.test(lower)
-  ) {
+  const signal = /(打开|启动|运行|唤起|关闭|退出|最小化|最大化|全屏|前台|后台|置顶|最前|最前面|前面|拿出来|调出来|弹出来|显示出来|切过来|拉出来|放出来|切到|换到|调到|放到(?:前台|最前|最前面|上面|前面|桌面|屏幕|废纸篓|回收站)|点击|点一下|点开|双击|右击|右键|滚动|往下|往上|向下|向上|下滑|上滑|翻页|下一页|上一页|下一个标签|上一个标签|新标签页|新建标签|刷新|后退|返回上一页|网址|网站|地址栏|访问|跳转|百度|必应|谷歌|知乎|b站|github|拖拽|拖动|输入|打字|写字|听写|填写|填入|写上|写一篇|写一段|写一句|再写|接着写|继续写|补充一句|写笔记|写标题|写正文|标题|正文|记一下|记下来|抄下来|添一条|加一条|列一下|整理|翻译|复制|粘贴|剪切|全选|选中|选择|选一下|勾选|回车|换行|退格|回退|撤销|保存|删除|删掉|删了|删一|删这|删那|去掉|抹掉|移除|废纸篓|回收站|第一行|第二行|第三行|第四行|最后一行|这一行|那一行|当前行|某一行|文件|文件夹|搜索|搜一下|查找|查一下|看看|算一下|计算|乘以|除以|加上|减去|等于多少|结果告诉|告诉我|汇报一下|计算器|备忘录|日历|提醒事项|终端|访达|系统设置|音量|亮度|蓝牙|wifi|天气|新建|创建|先建|建一个|建个|来一篇|整一篇|普通笔记|空白笔记|新笔记|建个笔记|写篇笔记|记个笔记|切换|放大|缩小|画个|画一|画圆|画圈|画箭头|圈出|圈点|圈一下|标出|标一下|高亮|擦掉|清除|清空|看屏|识屏|识别|屏幕|画面|桌面|窗口|页面|网页|界面|浏览器|编辑区|按钮|图标|菜单|输入框|搜索框|开关|弹窗|报错|刚才.*(?:画面|屏幕|窗口|页面|内容|软件|应用|标题)|回看|读一下|念一下|总结一下|在哪|在哪里|哪个位置|怎么点|怎么开|怎么找|这是什么|听不懂|听得懂|听到吗|听见吗|在听吗|完成了吗|新建了吗|建好了吗|打开了吗|出来了吗|好了吗|没反应|没动静|没打开|看不到|看不见|没输入|输错|写错|写代码|改代码|跑单测|git\b|open |launch |activate |focus |bring .*front|draw |scroll |click |type |delete |remove |backspace|save\b|calculate |where is|what is on)/i.exec(lower);
+  if (!signal) return false;
+  if (!interrupting) return true;
+
+  // A topic in a partial or a final transcript is weak evidence for
+  // replacing a running plan. Require a question or a direct instruction.
+  if (/(?:哪里|在哪|什么|怎么|多少|哪个|如何|有没有|了吗|[吗呢？?][。！？?]*$|^where is|^what is on)/i.test(lower)) {
     return true;
   }
-
-  return false;
+  const before = lower.slice(0, signal.index).trim();
+  if (!/^(?:请|麻烦|现在|先|再|继续|直接|马上|立刻|赶紧|帮忙|please\s*)*(?:在|对|把|将)?$/.test(before)) {
+    return false;
+  }
+  // A bare subject can precede the verb ("在屏幕上画个圆").
+  if (/^(?:屏幕|画面|桌面|窗口|页面|网页|浏览器|界面|文件夹?|按钮|图标|菜单|标题|正文|音量|亮度|天气|备忘录|输入框|搜索框|编辑区)$/.test(signal[0])) {
+    return /(?:输入|点击|打开|关掉|删除|画个?|标出|圈出|放大|缩小|调高|调低|滚动|切换|看不见|看不到)/.test(lower.slice(signal.index + signal[0].length));
+  }
+  return true;
 };
 
 const isLikelyThirdPartyGossip = (rawText = '') => {
@@ -4063,6 +4079,7 @@ export const createSuperPilotRuntime = ({
     const targetFresh = Boolean(lastGroundedTarget && (Date.now() - lastGroundedTarget.at < 180_000));
     const dictationActive = Date.now() < dictationArmedUntil;
 
+    const busy = Boolean(activeLoopStepText) || inFlightAborts.size > 0;
     if (viaVoice) {
       if (isNoiseOrBackchannelUtterance(clean)) {
         return getStatus();
@@ -4070,13 +4087,14 @@ export const createSuperPilotRuntime = ({
       if (isLikelyTtsSelfEcho(clean)) {
         return getStatus();
       }
-      if (!hasComputerDirectedSignal(clean, { hasFreshTarget: targetFresh, dictationArmed: dictationActive }) && isLikelyThirdPartyGossip(clean)) {
+      if (!hasComputerDirectedSignal(clean, {
+        hasFreshTarget: targetFresh, dictationArmed: dictationActive, interrupting: busy,
+      }) && (busy || isLikelyThirdPartyGossip(clean))) {
         return getStatus();
       }
     }
 
     const stopping = INSTANT_STOP_RE.test(clean);
-    const busy = Boolean(activeLoopStepText) || inFlightAborts.size > 0;
     // Stop must invalidate pending startup, observation and retry work before
     // any daemon round trip. An owned running daemon needs no lifecycle probe.
     if (stopping) abortAllInFlightActivity();
@@ -4773,7 +4791,7 @@ export const createSuperPilotRuntime = ({
         if (voice?.barge_in_epoch === onset && voice.speech_active) {
           const { text, isNonSpeechEvent } = cleanSenseVoiceTranscript(voice.partial_transcript);
           qualified = live.local_engines?.sensevoice_ready === false
-            || (!isNonSpeechEvent && hasComputerDirectedSignal(text) && !isLikelyTtsSelfEcho(text, live));
+            || (!isNonSpeechEvent && hasComputerDirectedSignal(text, { interrupting: true }) && !isLikelyTtsSelfEcho(text, live));
         }
       }
     } finally {

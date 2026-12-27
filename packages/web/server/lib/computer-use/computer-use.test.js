@@ -743,6 +743,17 @@ describe('computer-use config ownership', () => {
     }
     expect(hasComputerDirectedSignal('点一下它，输入今日待办', { hasFreshTarget: true })).toBe(true);
 
+    const active = { interrupting: true };
+    for (const text of ['停止', '暂停', 'Stop', '请打开备忘录', '帮我找文件', '把它调出来',
+      '在屏幕上画个圆', '有道云笔记左上角的搜索框在哪里？', '当前屏幕上有什么？', '打开浏览器', '错了，改成明天']) {
+      expect(hasComputerDirectedSignal(text, active), text).toBe(true);
+    }
+    for (const text of ['客厅的屏幕比以前亮', '屏幕颜色很亮', '他昨天打开了浏览器', '今天外面下了一场雨']) {
+      expect(hasComputerDirectedSignal(text, active), text).toBe(false);
+    }
+    expect(hasComputerDirectedSignal('屏幕颜色很亮')).toBe(true);
+    expect(hasComputerDirectedSignal('今天下午三点开会', { ...active, dictationArmed: true })).toBe(true);
+
     // 3b. Contextual pronoun foregrounding ("把这个应用放到前台", "把它调出来") vs named foregrounding
     expect(extractContextualForegroundIntent('把这个应用放到前台。')).toEqual({
       kind: 'contextual',
@@ -1181,6 +1192,7 @@ describe('computer-use config ownership', () => {
     let currentEpoch = 1;
     let previewFrame = false;
     let hold = false;
+    let released = false;
     const runtime = createComputerUseRuntime({
       openchamberDataDir: path.join(root, 'data'),
       opencodeConfigDir: path.join(root, 'opencode-config'),
@@ -1220,7 +1232,10 @@ describe('computer-use config ownership', () => {
             }
             if (method === 'pilot.mic_control' || method === 'pilot.watch_control' || method === 'pilot.inspect_screen') {
               if (hold && method === 'pilot.inspect_screen') {
-                socket.once('close', () => events.emit('released'));
+                socket.once('close', () => {
+                  released = true;
+                  events.emit('released');
+                });
                 events.emit('held');
               } else {
                 queueMicrotask(() => socket.emit('data', Buffer.from(JSON.stringify({ id, result: {} }) + '\n')));
@@ -1266,9 +1281,16 @@ describe('computer-use config ownership', () => {
       expect(stops).toHaveLength(0);
       if (localReady) {
         for (let i = 0; i < 5; i += 1) await push(750);
-        partial = '嗯';
+        // Hearing an ordinary conversation (even one mentioning a screen)
+        // must not release the held inspection through either voice path.
+        partial = streamed ? '客厅的屏幕比以前亮' : '嗯';
         await new Promise((resolve) => setTimeout(resolve, 240));
         expect(stops).toEqual([]);
+        const state = await runtime.superpilot.sendChat({
+          text: streamed ? partial : '今天外面下了一场雨', viaVoice: true, async: true,
+        });
+        expect(state.feed.some((row) => row.lane === '全双工即时打断')).toBe(false);
+        expect(released).toBe(false);
         for (let i = 0; i < 22; i += 1) await push(50);
         partial = '停止';
       }
