@@ -42,29 +42,46 @@ export const nativeCommand = (act, target, win, goal) => {
   return 'cua_steps ' + JSON.stringify({ pid: win.pid, window_id: win.window_id, steps });
 };
 
-// A foreground recovery belongs to one failed background action in one loop.
-export const createHybridRecovery = (mode, rpc, runId) => {
-  let pending = false;
-  let lastBackgroundClick = false;
-  const report = async () => {
-    if (mode !== 'smart_hybrid' || pending) return;
+const sameWindow = (a, b) => Boolean(a?.pid > 0 && a.window_id > 0 && b &&
+  !a.masked && !b.masked && a.pid === b.pid && a.window_id === b.window_id);
+
+// A verdict belongs to one window and expires after the next planning turn.
+export const createHybridRecovery = (mode, rpc, runId, active = () => true) => {
+  let frame = 0;
+  let target = null;
+  let pending = null;
+  let lastBackgroundClick = null;
+  const report = async (expires) => {
+    if (mode !== 'smart_hybrid' || pending || !active()) return;
     const response = await rpc('pilot.system2_verdict', { suspected_noop: true, recovery_id: runId });
-    pending = response?.ok === true;
+    if (response?.ok === true) pending = { target, expires };
   };
   return {
-    async observe(stalled) {
-      if (lastBackgroundClick && stalled) await report();
-      lastBackgroundClick = false;
+    async observe(stalled, win) {
+      frame += 1;
+      target = win;
+      if (pending && (pending.expires < frame || !sameWindow(pending.target, win))) pending = null;
+      if (stalled && sameWindow(lastBackgroundClick, win)) await report(frame);
+      lastBackgroundClick = null;
     },
     async execute(send, params, { click = false, visible = true } = {}) {
-      const scoped = pending && visible;
-      pending = false;
+      const scoped = visible && pending && sameWindow(pending.target, target);
+      pending = null;
+      if (scoped) {
+        const fresh = await rpc('pilot.inspect_screen', { include_jpeg_b64: false, include_ax: false,
+          prefer_target_window: false }).catch(() => null);
+        const front = fresh?.frontmost_window;
+        if (!active() || !sameWindow(target, front) || fresh.target_pid !== target.pid
+            || ['x', 'y', 'width', 'height'].some((key) => front[key] !== target[key])) {
+          return { needsRecovery: true, outcomes: [{ ok: false, detail: 'stale_ref' }] };
+        }
+      }
       const rep = await send(scoped ? { ...params, recovery_id: runId } : params);
       const out = rep?.outcomes?.[0];
       const background = out?.lane === 'cua_background_ax';
-      lastBackgroundClick = background && click && out.ok;
-      if (background && /\b(background_unavailable|suspected_noop)\b/i.test(out?.detail || '')) {
-        await report();
+      lastBackgroundClick = background && click && out.ok ? target : null;
+      if (background && /^(background_unavailable|suspected_noop)$/i.test(out?.detail || '')) {
+        await report(frame + 1);
         return { ...rep, needsRecovery: true };
       }
       return rep;

@@ -92,6 +92,13 @@ A SmartHybrid verdict for an ineffective background step carries the current
 loop id. Only the next matching execution can consume it. A foreground failure,
 a sparse AX tree or a stale handle does not request foreground input.
 
+### Why check the foreground window again
+
+A person can switch or move windows during planning. A recovery step requires
+the same process and window on the next turn. Just before dispatch a metadata
+read checks the foreground identity and bounds. A mismatch cancels that input.
+Driver diffs are display data and cannot request a foreground step.
+
 The first planner observation requests local OCR. The daemon starts it after
 capture while the native tree and driver read are in flight. The planner gets
 the original capture resolution and the complete numbered table. Only unnamed

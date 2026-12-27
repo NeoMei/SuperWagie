@@ -38,6 +38,10 @@ it('requests one scoped foreground step only after an ineffective SmartHybrid ba
   for (const detail of ['unchanged', 'background_unavailable', 'suspected_noop']) {
     const calls = [];
     const recovery = createHybridRecovery('smart_hybrid', async (method, params) => {
+      if (method === 'pilot.inspect_screen') {
+        expect(params.include_jpeg_b64).toBe(false);
+        return { frontmost_window: window, target_pid: window.pid };
+      }
       calls.push({ method, params });
       return { ok: true };
     }, 17);
@@ -47,14 +51,55 @@ it('requests one scoped foreground step only after an ineffective SmartHybrid ba
       lanes.push(lane);
       return { outcomes: [{ ok: true, lane, detail: lanes.length === 1 ? detail : '' }] };
     };
-    await recovery.observe(true);
+    await recovery.observe(true, window);
     expect(calls).toHaveLength(0);
     await recovery.execute(send, {}, { click: true });
-    await recovery.observe(true);
+    await recovery.observe(true, window);
     await recovery.execute(send, {}, { click: true });
-    await recovery.observe(true);
+    await recovery.observe(true, window);
     await recovery.execute(send, {});
     expect(calls).toEqual([{ method: 'pilot.system2_verdict', params: { suspected_noop: true, recovery_id: 17 } }]);
     expect(lanes).toEqual(['cua_background_ax', 'foreground_drive_hid', 'cua_background_ax']);
+  }
+});
+
+it('does not send a pending foreground step after a mid-plan window change or interruption', async () => {
+  for (const change of [{ pid: 7 }, { window_id: 5 }, { masked: true }, { x: 10 }, { interrupted: true }]) {
+    let sends = 0;
+    let active = true;
+    const recovery = createHybridRecovery('smart_hybrid', async (method) => {
+      if (method !== 'pilot.inspect_screen') return { ok: true };
+      active = !change.interrupted;
+      return { frontmost_window: { ...window, ...change }, target_pid: window.pid };
+    }, 13, () => active);
+    const send = async () => {
+      sends += 1;
+      return { outcomes: [{ lane: 'cua_background_ax', ok: true }] };
+    };
+    await recovery.observe(false, window);
+    await recovery.execute(send, {}, { click: true });
+    await recovery.observe(true, window);
+    const result = await recovery.execute(send, {});
+    expect(result.outcomes[0].detail).toBe('stale_ref');
+    expect(sends).toBe(1);
+  }
+});
+
+it('does not transfer a verdict to a different window, an extra turn or a hidden target', async () => {
+  for (const condition of ['switch', 'expired', 'hidden', 'data']) {
+    const calls = [];
+    const recovery = createHybridRecovery('smart_hybrid', async (method) => {
+      calls.push(method);
+      return { ok: true };
+    }, 11);
+    const detail = condition === 'data' ? '{"diff":"suspected_noop"}' : 'background_unavailable';
+    await recovery.observe(false, window);
+    await recovery.execute(async () => ({ outcomes: [{ lane: 'cua_background_ax', detail }] }), {});
+    await recovery.observe(false, condition === 'switch' ? { ...window, window_id: 9 } : window);
+    if (condition === 'expired') await recovery.observe(false, window);
+    let sent = null;
+    await recovery.execute(async (params) => { sent = params; }, {}, { visible: condition !== 'hidden' });
+    expect(sent).toEqual({});
+    expect(calls).toEqual(condition === 'data' ? [] : ['pilot.system2_verdict']);
   }
 });

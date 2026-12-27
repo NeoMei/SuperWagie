@@ -2651,7 +2651,7 @@ export const createSuperPilotRuntime = ({
       const initStatus = await rpcCall('pilot.status').catch(() => null);
       const currentMode = initStatus?.mode || 'smart_hybrid';
       loopMode = currentMode;
-      const recovery = createHybridRecovery(currentMode, rpcCall, myRunToken);
+      const recovery = createHybridRecovery(currentMode, rpcCall, myRunToken, () => activeLoopToken === myRunToken);
       const initialTakeoverEpoch = Number(initStatus?.human_takeover?.epoch || 0);
       const initialInterruptEpoch = Number(initStatus?.human_takeover?.interrupt_epoch || 0);
       lastSeenInterruptEpoch = Math.max(lastSeenInterruptEpoch, initialInterruptEpoch);
@@ -2831,7 +2831,8 @@ export const createSuperPilotRuntime = ({
             prevClickStalled = false;
           }
         }
-        await recovery.observe(prevClickStalled);
+        await recovery.observe(prevClickStalled, targetWin);
+        if (myRunToken !== activeLoopToken) break;
         prevWindowId = targetWin?.window_id;
         prevOwnerName = activeTargetOwner;
         prevTargetSigs = curSigs;
@@ -3211,7 +3212,7 @@ export const createSuperPilotRuntime = ({
           const native = !protectedAddress && nativeCommand({ ...act, type: actType }, somTarget, targetWin, goal);
           if (native) {
             const rep = await recovery.execute(executeWithPoliteMouseYield,
-              { commands: [native], deterministic_only: true }, { click: prevStepWasClick });
+              { commands: [native], deterministic_only: true }, { click: prevStepWasClick, visible: !usingBgTarget });
             const out = rep?.outcomes?.[0];
             reobserve = true;
             if (out?.ok) {
@@ -3500,7 +3501,10 @@ export const createSuperPilotRuntime = ({
             if (dslCmd) {
               mutatedUiThisTurn = true;
               const rep = await recovery.execute(executeWithPoliteMouseYield,
-                { commands: [dslCmd], deterministic_only: true }, { click: prevStepWasClick, visible: !usingBgTarget });
+                { commands: [dslCmd], deterministic_only: true }, {
+                  click: prevStepWasClick,
+                  visible: !usingBgTarget && ['click', 'double_click', 'triple_click', 'right_click', 'press', 'scroll', 'hover', 'drag'].includes(actType),
+                });
               if (rep?.needsRecovery) {
                 executedHistory.push(`${step}.后台操作未生效，请重新定位`);
                 reobserve = true;
