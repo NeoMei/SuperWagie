@@ -11,6 +11,7 @@ type CommitAction = 'commit' | 'commitAndPush' | null;
 
 interface CommitSectionProps {
   directory: string | null | undefined;
+  runtimeKey: string;
   stagedCount: number;
   onCommitMessageChange: (value: string) => void;
   onInsertHighlights: (highlights: string[]) => void;
@@ -27,6 +28,7 @@ interface CommitSectionProps {
 
 export const CommitSection: React.FC<CommitSectionProps> = ({
   directory,
+  runtimeKey,
   stagedCount,
   onCommitMessageChange,
   onInsertHighlights,
@@ -41,7 +43,7 @@ export const CommitSection: React.FC<CommitSectionProps> = ({
   onOpenGitmojiPicker,
 }) => {
   const { t } = useI18n();
-  const { commitMessage, generatedHighlights } = useCommitDraft(directory);
+  const { commitMessage, generatedHighlights } = useCommitDraft(directory, runtimeKey);
   const hasStagedFiles = stagedCount > 0;
   const canCommit = commitMessage.trim() && hasStagedFiles && commitAction === null && !hasPendingIndexMutation;
   const { isMobile, hasTouchInput } = useDeviceInfo();

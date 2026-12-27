@@ -8,12 +8,12 @@ export type CommitDraft = {
 const COMMIT_DRAFTS_CAP = 20;
 const EMPTY_COMMIT_DRAFT: CommitDraft = { commitMessage: '', generatedHighlights: [] };
 
-const draftsByDirectory = new Map<string, CommitDraft>();
+const draftsByOwner = new Map<string, CommitDraft>();
 const listeners = new Set<() => void>();
 
-const draftKey = (directory: string | null | undefined): string | null => {
+const draftKey = (directory: string | null | undefined, runtimeKey: string): string | null => {
   const trimmed = directory?.trim();
-  return trimmed ? trimmed : null;
+  return trimmed ? JSON.stringify([runtimeKey, trimmed]) : null;
 };
 
 const notify = () => {
@@ -29,10 +29,10 @@ const subscribeCommitDrafts = (listener: () => void) => {
 
 const writeDraft = (key: string, next: CommitDraft) => {
   if (!next.commitMessage && next.generatedHighlights.length === 0) {
-    if (draftsByDirectory.delete(key)) notify();
+    if (draftsByOwner.delete(key)) notify();
     return;
   }
-  const previous = draftsByDirectory.get(key);
+  const previous = draftsByOwner.get(key);
   if (
     previous
     && previous.commitMessage === next.commitMessage
@@ -41,27 +41,28 @@ const writeDraft = (key: string, next: CommitDraft) => {
   ) {
     return;
   }
-  draftsByDirectory.delete(key);
-  draftsByDirectory.set(key, next);
-  if (draftsByDirectory.size > COMMIT_DRAFTS_CAP) {
-    const oldest = draftsByDirectory.keys().next().value;
-    if (oldest !== undefined) draftsByDirectory.delete(oldest);
+  draftsByOwner.delete(key);
+  draftsByOwner.set(key, next);
+  if (draftsByOwner.size > COMMIT_DRAFTS_CAP) {
+    const oldest = draftsByOwner.keys().next().value;
+    if (oldest !== undefined) draftsByOwner.delete(oldest);
   }
   notify();
 };
 
-export const readCommitDraft = (directory: string | null | undefined): CommitDraft => {
-  const key = draftKey(directory);
-  return (key ? draftsByDirectory.get(key) : undefined) ?? EMPTY_COMMIT_DRAFT;
+export const readCommitDraft = (directory: string | null | undefined, runtimeKey: string): CommitDraft => {
+  const key = draftKey(directory, runtimeKey);
+  return (key ? draftsByOwner.get(key) : undefined) ?? EMPTY_COMMIT_DRAFT;
 };
 
 export const setCommitDraftMessage = (
   directory: string | null | undefined,
   next: string | ((current: string) => string),
+  runtimeKey: string,
 ): void => {
-  const key = draftKey(directory);
+  const key = draftKey(directory, runtimeKey);
   if (!key) return;
-  const current = draftsByDirectory.get(key) ?? EMPTY_COMMIT_DRAFT;
+  const current = draftsByOwner.get(key) ?? EMPTY_COMMIT_DRAFT;
   const commitMessage = next instanceof Function ? next(current.commitMessage) : next;
   writeDraft(key, { ...current, commitMessage });
 };
@@ -69,28 +70,29 @@ export const setCommitDraftMessage = (
 export const setCommitDraftHighlights = (
   directory: string | null | undefined,
   generatedHighlights: string[],
+  runtimeKey: string,
 ): void => {
-  const key = draftKey(directory);
+  const key = draftKey(directory, runtimeKey);
   if (!key) return;
-  const current = draftsByDirectory.get(key) ?? EMPTY_COMMIT_DRAFT;
+  const current = draftsByOwner.get(key) ?? EMPTY_COMMIT_DRAFT;
   writeDraft(key, { ...current, generatedHighlights });
 };
 
-export const clearCommitDraft = (directory: string | null | undefined): void => {
-  const key = draftKey(directory);
+export const clearCommitDraft = (directory: string | null | undefined, runtimeKey: string): void => {
+  const key = draftKey(directory, runtimeKey);
   if (!key) return;
-  if (draftsByDirectory.delete(key)) notify();
+  if (draftsByOwner.delete(key)) notify();
 };
 
 export const resetCommitDraftsForTests = (): void => {
-  draftsByDirectory.clear();
+  draftsByOwner.clear();
   notify();
 };
 
-export function useCommitDraft(directory: string | null | undefined): CommitDraft {
+export function useCommitDraft(directory: string | null | undefined, runtimeKey: string): CommitDraft {
   return React.useSyncExternalStore(
     subscribeCommitDrafts,
-    () => readCommitDraft(directory),
+    () => readCommitDraft(directory, runtimeKey),
     () => EMPTY_COMMIT_DRAFT,
   );
 }

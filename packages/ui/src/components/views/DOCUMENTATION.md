@@ -82,7 +82,9 @@ file in `lib/unfinishedComments.ts` until Attach or Cancel, surviving file
 switches, tab closes, unmounts, and path moves. Open edits of saved comments
 register in `components/comments/openCommentEdits.ts` against their composer
 target so unsaved edits stay scoped to their chat and pasted images held by
-unfinished comments are reserved in `heldCommentImageNames`.
+unfinished comments are reserved in `heldCommentImageNames`. When a comment
+input closes, it retires any pending image save so a late completion cannot
+clear another file's unfinished comment.
 
 File tree ownership and request rules are in `files/DOCUMENTATION.md`.
 `DiffView` gates repository discovery, comparisons, per-file reads, viewport
@@ -511,7 +513,9 @@ navigation stops at the current list boundaries.
   modified files side by side once the measured host reaches 1100 px.
 - `git/commitDraftStore.ts` (`useCommitDraft` inside `CommitSection`) isolates
   commit message typing subscriptions to the commit box so typing does not
-  re-render `GitView` or its file rows.
+  re-render `GitView` or its file rows. Both desktop and mobile key messages
+  and generated highlights by runtime and repository directory. Generation
+  and commit callbacks keep the initiating runtime even after a server switch.
 - `sourceBoard/mergeBypass.ts` offers "Merge past branch rules..." at the end
   of the merge method menu in `SourceBoardActions` and `PullRequestView` only
   when `pull.mergeBypass` matches the displayed `headSha` and live state still
