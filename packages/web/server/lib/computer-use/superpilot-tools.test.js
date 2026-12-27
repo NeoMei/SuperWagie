@@ -34,7 +34,8 @@ it('requires a consumed ticket before invoking any tool and checks a new observa
       },
       bsk: async (args) => {
         if (args[0] === 'open') calls.push(['bsk', args[1]]);
-        return { tab_id: 7, url: browser.url, text: '@e2 link "Home"' };
+        if (args[0] === 'tab') return { tabs: [{ tab_id: 7, url: browser.url, scope: 'agent' }] };
+        return { tab_id: 7, text: '@e2 link "Home"' };
       },
       verify: async (snapshot, page) => {
         expect(snapshot?.jpeg_b64 || page?.url).toBe(tool.url || 'fresh');
@@ -49,5 +50,26 @@ it('requires a consumed ticket before invoking any tool and checks a new observa
       ? ['/usr/bin/shortcuts', tool.name] : ['bsk', browser.url]]);
     expect(await runApprovedTool({ ...params, active: () => false })).toBe(false);
     expect(calls).toHaveLength(1);
+  }
+});
+
+it('verifies an approved browser open on the actual 0.6 tab URL and stops on redirects', async () => {
+  for (const url of [browser.url, 'https://example.org/other']) {
+    let checked = 0;
+    const accepted = await runApprovedTool({
+      tool: browser, ticketId: 'browser', active: () => true,
+      rpc: async () => ({ approved: true, idle: true }),
+      bsk: async ([operation]) => {
+        if (operation === 'open') return { tab_id: 17, url: browser.url };
+        if (operation === 'tab') return { tabs: [{ tab_id: 17, scope: 'agent', url }] };
+        return { tab_id: 17, text: '@e1 link "Example"' };
+      },
+      verify: async (_, page) => {
+        checked += 1;
+        return page.tab === 17 && page.url === browser.url;
+      },
+    });
+    expect(accepted).toBe(url === browser.url);
+    expect(checked).toBe(url === browser.url ? 1 : 0);
   }
 });

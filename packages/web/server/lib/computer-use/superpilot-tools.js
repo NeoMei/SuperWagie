@@ -61,11 +61,8 @@ export const runApprovedTool = async ({ tool, ticketId, rpc, execFile, bsk, veri
   }
   if (!active() || !(await waitForUiIdle(rpc, 1800)) || !active()) return false;
   if (tab) {
-    const page = await readBrowserPage(null, tab, async (args) => {
-      const snapshot = await bsk(args, signal);
-      return snapshot?.url && new URL(snapshot.url).href === new URL(tool.url).href ? snapshot : null;
-    });
-    if (!page || !active()) return false;
+    const page = await readBrowserPage(null, tab, (args) => bsk(args, signal));
+    if (!page || !active() || new URL(page.url).href !== new URL(tool.url).href) return false;
     return verify(null, page);
   }
   const snapshot = await rpc('pilot.inspect_screen', { force: true, use_prewarmed: false, include_jpeg_b64: true,

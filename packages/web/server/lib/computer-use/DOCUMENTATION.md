@@ -196,6 +196,7 @@ seconds. The host consumes it through the existing approval card. Only
 fixed System Events focus scripts, an explicitly quoted shortcut name or
 the bundled BrowserSkill open command can run. The process receives separate
 arguments, a timeout and a cancellation signal. Its exit code alone proves
-nothing. The host checks the fresh GUI or the returned agent tab and fails
+nothing. Approved browser opens require the exact approved URL on a fresh
+agent tab read. The host checks the fresh GUI or returned tab and fails
 closed without retry. No shell, script source or executable path comes from
 the planner. Web, VS Code and mobile hosts have no local runner.
