@@ -831,10 +831,11 @@ that runtime authentication still protects the backend and confirms zero request
 to a localhost account fixture. Earlier packages exercise the fixture login.
 Runtime credentials remain in the renderer while the official SDK's requests
 read the engine version and seeded history through the authenticated backend.
-Windows also runs a multiline PowerShell command and checks its exact UTF-8
-output and exit status. The fixture explicitly sets `Console.OutputEncoding`
-before calling .NET console methods. It separately records the original Windows
-code page and whether default PowerShell pipeline output preserves Unicode.
+On Windows, the CLI seeds the history and the app selects its default bundled
+server. The probe checks the original command in shell history and requires
+both `Write-Output` and `Console.WriteLine` to preserve Chinese text before the
+command sets any encoding. It also checks explicit UTF-8 multiline output and
+the exit status.
 The check does not establish Unicode capture for arbitrary legacy-code-page
 programs. Native quit must complete. The receipt excludes cross-version
 migration, installer GUI, automatic recovery and real billing. Windows CI runs
@@ -854,11 +855,16 @@ Managed local Desktop owns one engine and resolves it in this order:
 
 0. `opencodeBinary` in the machine policy file, when an administrator pinned one. It has no fallback: an unusable pin stops startup (see `packages/web/server/lib/enterprise-mode.js`).
 1. `settings.opencodeBinary`, set by the user in Settings → Engine CLI.
-2. The bundled Desktop CLI in `process.resourcesPath/opencode-cli`.
+2. The bundled server in `process.resourcesPath/opencode-server`. Windows stages this server alongside the CLI so that local PowerShell output reaches the app as UTF-8.
+3. In CLI-only packages, the managed or bundled CLI.
 
 Desktop ignores shell-level OpenCode variables and never searches PATH, npm/Bun/Homebrew/Scoop/Chocolatey locations, `where opencode`, or login shells. A missing bundle fails startup with a reinstall/update message instead of running an unrelated system installation. The user's existing OpenCode installations stay untouched.
 
-The packaged CLI is pinned by `opencodeCli.version` and remains the offline fallback. In Desktop, a background updater checks the official npm release at launch and every six hours, downloads the platform package for a compatible OpenCode 2.x release, verifies npm's SHA-512 and the executable's reported version, then atomically installs it under `<data dir>/opencode-runtime/`. The resolver compares that managed runtime with the packaged fallback and starts the newer one. A downloaded update applies after the managed engine restarts; a failed check or download leaves the current engine active. Updating SuperWagie still refreshes the packaged fallback. Only an explicit Settings path or administrator pin leaves the SuperWagie-managed path.
+The bundled server ships with the app. Only CLI-only packages check for
+managed CLI updates in the background. Those packages select the newer of the
+verified managed CLI and the packaged fallback pinned by `opencodeCli.version`.
+Explicit user and administrator pins keep their priority and use the selected
+engine's own shell behavior.
 
 Web and VS Code runtimes have no packaged Desktop resource, so their service-side resolver continues with environment overrides and system discovery after the settings value. The configured path must point to the standalone CLI, not the OpenCode Desktop app executable.
 

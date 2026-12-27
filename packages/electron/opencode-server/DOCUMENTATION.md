@@ -32,6 +32,20 @@ On Windows, deleting a watched project can make Node send its absolute folder na
 
 ## Decisions
 
+### Why the Windows launcher selects UTF-8
+
+The shell reader decodes UTF-8. A local PowerShell writing to code page 437
+can replace Chinese characters before the reader sees any bytes. The Windows
+bundle initializes BOM-free console output for noninteractive PowerShell at
+the local launch site, after permission checks. The command recorded in
+history stays unchanged. For commands with leading declarations such as
+`using namespace` or `param`, PowerShell parses the original text as a
+separate script block so those declarations can still come first. The
+launcher runs the block in the command scope after initializing UTF-8.
+Remote commands, interactive PTYs and other shells
+keep their existing arguments. This does not transcode native programs that
+write their own legacy byte streams.
+
 ### Why a script on Electron's Node and not OpenCode's CLI binary
 
 The CLI binary OpenCode publishes is a Bun executable that also carries its terminal UI, its web app and Bun itself: 213 MB in the app, against 33 to 40 MB, depending on the platform, for this server and its natives, which run on the Node every Electron build already contains. The managed lifecycle stays the same because the script answers the same command line.
