@@ -2,6 +2,7 @@ import { createTrajectory } from './superpilot-trajectory.js';
 import { confirmInputTarget, desktopActions, desktopCommand, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
 import { createHybridRecovery, nativeCommand, resolveTargetRef } from './superpilot-native.js';
 import { checkedBrowserCommand, readBrowserPage, requiresBrowserRef } from './superpilot-browser.js';
+import { createCycleGuard, stepBudget } from './superpilot-budget.js';
 import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -168,6 +169,7 @@ const isLikelyThirdPartyGossip = (rawText = '') => {
 export const isCompoundOrReasoningGoal = (rawText = '') => {
   const s = String(rawText || '').trim();
   if (!s) return false;
+  if (/\b(?:then|afterwards|and (?:click|open|save|type|search|select|enter))\b/i.test(s)) return true;
   // 1. Multi-step sequential connectors, cross-app data flow, or calculation/extraction/summarization reasoning
   if (
     /(?:然后|接着|并且|之后|随后|紧接着|再把|再去|再打开|再点|再写|再输|再按|先去|先打开|先在|先看|先查|最后|顺便|同时|写完后?|输入完|打开后|跳转后|加载后|搜出来后)/.test(s)
@@ -2647,7 +2649,8 @@ export const createSuperPilotRuntime = ({
     const recentClickSpots = [];
     let keepHudAnnotationVisible = false;
     let loopMode = 'smart_hybrid';
-    const effectiveMaxSteps = Math.max(8, Math.min(14, Number(maxSteps) || 12));
+    const effectiveMaxSteps = Math.max(8, Math.min(30, Number(maxSteps) || 12));
+    const cycleDetected = createCycleGuard();
     const isNewDocCreationGoal =
       !/(?:了吗|了没|好了吗|好了没)[？?。！!]*$/.test(goal)
       && /(新建|创建|新写|建一|写一?篇|记一?条).*(?:笔记|备忘录|文稿|文档|文章|页面)/.test(goal);
@@ -2974,6 +2977,12 @@ export const createSuperPilotRuntime = ({
           ? plan.actions.slice(0, 10)
           : (plan.action && typeof plan.action === 'object' ? [plan.action] : [{ type: 'none' }]);
 
+        if (cycleDetected({ window: targetWin, targets: somTargets, page, action: rawActions[0],
+          changedRatio: snap.outcome?.raw_changed_ratio })) {
+          finalSummary = '相同界面和操作反复出现，已停止，尚未确认任务完成。';
+          pushFeedItem({ kind: 'action', role: 'assistant', ok: false, text: finalSummary });
+          break;
+        }
         trajectory.append({ frameId, diff: diffNotes.join(' | ') || curFocusedSig || activeTargetOwner,
           parts: userPromptParts, plan, actions: rawActions });
         let reobserve = false;
@@ -4366,9 +4375,9 @@ export const createSuperPilotRuntime = ({
         void maybeSpeakReply((firstOutcome.detail || replyMsg).replace(/（[^）]*）/g, ''), { viaVoice });
       } else {
         const isCreateGoal = /(新建|创建|写篇|建个|记个).*(?:笔记|文章|文档|页面)/.test(clean);
-        const stepBudget = compoundOrReasoning ? 12 : (isCreateGoal ? 8 : 6);
+        const budget = stepBudget(compoundOrReasoning, isCreateGoal || /\b(?:create|new) (?:a )?(?:note|document)\b/i.test(clean));
         const runLoopAndFinalize = async () => {
-          const loopRes = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: stepBudget });
+          const loopRes = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: budget });
           if (loopRes?.ignoredAmbient) {
             // Keep `userFeedEntry` visible in the recognition chat stream so spoken words are always transcribed!
             return;

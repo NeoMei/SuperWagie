@@ -147,3 +147,10 @@ frames retain their id, AX summary and decision. Only current references can
 authorize actions. The transcript expires with the loop and stays separate
 from MCP history. Older daemons use the four-image default. Only UniHub sees
 model requests, and enterprise mode blocks them.
+
+### Why the round limit depends on the goal
+
+Compound tasks get 24 planner rounds, document creation gets 20 and simple
+tasks keep 8. A third occurrence of the same one, two or three round cycle
+stops the loop before the next input. New snapshot handles alone do not
+count as progress. The separate repeated click guard still applies.
