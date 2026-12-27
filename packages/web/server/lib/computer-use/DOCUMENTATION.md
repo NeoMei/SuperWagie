@@ -137,3 +137,13 @@ also checks that the process and window still match before sending dependent
 input. For known editable controls, one focused AX editor must match the
 observed bounds. An explicit window activation requires the requested
 foreground window. The metadata read captures no image.
+
+### Why the planner keeps a separate transcript for each goal
+
+Each inspection carries compact observation and decision pairs. Rust projects
+them through RollingComputerMemory and returns a pair boundary and image budget.
+The host appends the live observation after up to three prior images. Earlier
+frames retain their id, AX summary and decision. Only current references can
+authorize actions. The transcript expires with the loop and stays separate
+from MCP history. Older daemons use the four-image default. Only UniHub sees
+model requests, and enterprise mode blocks them.

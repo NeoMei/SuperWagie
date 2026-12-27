@@ -1,3 +1,4 @@
+import { createTrajectory } from './superpilot-trajectory.js';
 import { confirmInputTarget, desktopActions, desktopCommand, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
 import { createHybridRecovery, nativeCommand, resolveTargetRef } from './superpilot-native.js';
 import { checkedBrowserCommand, readBrowserPage, requiresBrowserRef } from './superpilot-browser.js';
@@ -1959,6 +1960,7 @@ export const createSuperPilotRuntime = ({
     jsonMode = false,
     useThinkingPlanner = false,
   }) => {
+    if (isEnterpriseMode({ env })) return null;
     if (typeof resolveUniHubBinding !== 'function') return null;
     const binding = await resolveUniHubBinding().catch(() => null);
     if (!binding) return null;
@@ -2237,6 +2239,7 @@ export const createSuperPilotRuntime = ({
   const callUniHubMultimodalJson = async ({
     systemPrompt,
     userParts,
+    history = [],
     maxTokens = 680,
     timeoutMs = 22_000,
     useThinkingPlanner = false,
@@ -2249,6 +2252,7 @@ export const createSuperPilotRuntime = ({
       useThinkingPlanner,
       messages: [
         { role: 'system', content: systemPrompt },
+        ...history,
         { role: 'user', content: userParts },
       ],
     });
@@ -2262,6 +2266,7 @@ export const createSuperPilotRuntime = ({
       useThinkingPlanner,
       messages: [
         { role: 'system', content: systemPrompt },
+        ...history,
         { role: 'user', content: userParts },
       ],
     });
@@ -2614,6 +2619,7 @@ export const createSuperPilotRuntime = ({
   const runSkydiveClosedLoop = async ({ goal, viaVoice = false, maxSteps = 12 } = {}) => {
     const myRunToken = ++activeLoopToken;
     const executedHistory = [];
+    const trajectory = createTrajectory();
     const workingMemoryNotes = [];
     let announcedPlan = false;
     let finalSummary = '';
@@ -2725,6 +2731,7 @@ export const createSuperPilotRuntime = ({
         const snap = await rpcCall('pilot.inspect_screen', {
           force: true,
           use_prewarmed: false,
+          planner_history: trajectory.history(),
           include_jpeg_b64: true,
           include_ax: true,
           // Custom controls and dialogs may be absent from AX on the first observation.
@@ -2871,11 +2878,14 @@ export const createSuperPilotRuntime = ({
           + '   - **删除文件 / 文件夹 / 列表文档**：先定位该文件或列表项 `#target_id`，单步执行 `{"type": "right_click", "target_id": 编号}` 打开右键菜单（`done: false`），下一轮点击弹出菜单中的「移到废纸篓 / 删除 / Move to Trash」（或在访达 Finder 单击选中该文件后执行 `{"type": "press", "keys": "cmd+backspace"}`）。\n'
           + '7. 若 `viaVoice=true` 且明显是与旁人闲聊（非对助手说话），返回 `"intent": "ignore_ambient", "done": true, "actions": [{"type": "none"}]`。严禁未点名向 Antigravity / 犇马 自身窗口输入或删除文字！';
 
+        const history = trajectory.messages(snap.planner_window);
+        const frameId = snap.outcome?.stored?.frame_id ?? step;
         const userPromptParts = [
           {
             type: 'text',
             text:
-              `输入来源: ${viaVoice ? 'viaVoice=true' : 'viaVoice=false'} | 模式: ${currentMode}\n`
+              `[Frame #${frameId}] 历史截图和动作只供参考。操作仅可使用本帧编号，执行结果以当前反馈为准。\n`
+              + `输入来源: ${viaVoice ? 'viaVoice=true' : 'viaVoice=false'} | 模式: ${currentMode}\n`
               + `最近对话: ${conversationTurns.slice(-4).map((t) => `${t.role}:${t.text}`).join(' | ') || '无'}\n`
               + `最近操作应用: ${lastTargetAppName || '无'} | 跨步记忆便签: ${workingMemoryNotes.join(' | ') || '无'}\n`
               + `活跃窗口列表: ${winSummary || '无'}${imageSize ? ` | 截图分辨率: ${imageSize.width}x${imageSize.height}` : ''}\n`
@@ -2885,7 +2895,7 @@ export const createSuperPilotRuntime = ({
               + (menuSummary ? `【当前应用可用原生顶栏菜单（click_menu 100%零误差直达，优先于猜小图标）】:\n${menuSummary}\n` : '')
               + (diffNotes.length > 0 ? `【上一步执行后的界面客观变化反馈】:\n${diffNotes.join('\n')}\n` : '')
               + (somTable ? `【当前画面 Set-of-Mark 控件编号表（含未标注项）】:\n${somTable}\n` : '')
-              + `已执行步骤: ${executedHistory.join(' -> ') || '无（第1步）'}\n`
+              + `已执行步骤: ${executedHistory.slice(-3).join(' -> ') || '无（第1步）'}\n`
               + `用户目标: ${goal}`,
           },
           { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${vlmImageB64}` } },
@@ -2901,6 +2911,7 @@ export const createSuperPilotRuntime = ({
         let rawPlan = await callUniHubMultimodalJson({
           systemPrompt: systemPromptText,
           userParts: userPromptParts,
+          history,
           maxTokens: step === 1 ? 760 : 560,
           timeoutMs: 22_000,
           useThinkingPlanner: useSystem2Thinking,
@@ -2913,6 +2924,7 @@ export const createSuperPilotRuntime = ({
           rawPlan = await callUniHubMultimodalJson({
             systemPrompt: `${systemPromptText}\n⚠️上次输出不是合法 JSON！请严格只输出一个紧凑合法的 JSON 对象（plan_steps 填 []，thought 控制在 50 字内），字符串值内不要出现未转义的英文双引号 "！`,
             userParts: userPromptParts,
+            history,
             maxTokens: 480,
             timeoutMs: 22_000,
             useThinkingPlanner: useSystem2Thinking,
@@ -2962,6 +2974,8 @@ export const createSuperPilotRuntime = ({
           ? plan.actions.slice(0, 10)
           : (plan.action && typeof plan.action === 'object' ? [plan.action] : [{ type: 'none' }]);
 
+        trajectory.append({ frameId, diff: diffNotes.join(' | ') || curFocusedSig || activeTargetOwner,
+          parts: userPromptParts, plan, actions: rawActions });
         let reobserve = false;
         let mutatedUiThisTurn = false;
         let stoppedLoopEarly = false;
