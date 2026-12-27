@@ -1,4 +1,5 @@
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import net from 'node:net';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1168,6 +1169,75 @@ describe('computer-use config ownership', () => {
     expect(dupMatch.count).toBe(2);
   });
 
+  it('cancels a stalled inspection on spoken stop before daemon status and never submits its pixels', async () => {
+    const dir = fileURLToPath(new URL('../../../../electron/resources/superpilot', import.meta.url));
+    if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(path.join(dir, 'superpilot'))) return;
+    const root = makeTempRoot();
+    const held = new Set();
+    const events = new EventEmitter();
+    let blockStatus = false;
+    let modelCalls = 0;
+    const runtime = createComputerUseRuntime({
+      openchamberDataDir: path.join(root, 'data'),
+      opencodeConfigDir: path.join(root, 'opencode-config'),
+      platform: 'darwin',
+      arch: 'arm64',
+      env: {
+        ...process.env, HOME: root, OPENCHAMBER_RUNTIME: 'desktop',
+        SUPERPILOT_HUD_DISABLED: '1', SUPERPILOT_TTS_DISABLED: '1',
+        OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir,
+      },
+      ...makeMcpStore(),
+      superPilotOverrides: {
+        connect: (...args) => {
+          const socket = net.createConnection(...args);
+          const write = socket.write.bind(socket);
+          socket.write = (line, ...rest) => {
+            const method = JSON.parse(line).method;
+            if (method === 'pilot.stop') {
+              blockStatus = false;
+              events.emit('stopped');
+            }
+            if (method === 'pilot.inspect_screen' || (blockStatus && method === 'pilot.status')) {
+              held.add(socket);
+              if (method === 'pilot.inspect_screen') {
+                socket.once('close', () => events.emit('released'));
+                events.emit('inspecting');
+              }
+              return true;
+            }
+            return write(line, ...rest);
+          };
+          return socket;
+        },
+        resolveUniHubBinding: async () => ({ apiKey: 'fixture', baseUrl: 'https://llmrouter.quukk.com/v1' }),
+        fetchImpl: async () => {
+          modelCalls += 1;
+          return new Response('{}');
+        },
+      },
+    });
+    const waitFor = (name, ms) => once(events, name, { signal: AbortSignal.timeout(ms) });
+    try {
+      await runtime.initializeAtStartup();
+      const inspecting = waitFor('inspecting', 5000);
+      const launch = runtime.superpilot.sendChat({ text: '分析当前屏幕所有细节并分六步整理', async: true });
+      await Promise.all([launch, inspecting]);
+      blockStatus = true;
+      const acknowledged = Promise.all([waitFor('stopped', 1200), waitFor('released', 1200)]);
+      const stop = runtime.superpilot.sendChat({ text: '停止', viaVoice: true });
+      await acknowledged;
+      const status = await stop;
+      expect(status.agentLoopStep).toBeNull();
+      expect(status.feed.at(-1).lane).toBe('全双工即时打断');
+      expect(modelCalls).toBe(0);
+    } finally {
+      blockStatus = false;
+      for (const socket of held) socket.destroy();
+      await runtime.stop();
+    }
+  });
+
   it('preempts in-flight VLM thinking immediately in full-duplex when user barges in with stop or a new command', async () => {
     const bundledSuperPilotDir = fileURLToPath(
       new URL('../../../../electron/resources/superpilot', import.meta.url),
@@ -1180,6 +1250,7 @@ describe('computer-use config ownership', () => {
     const root = makeTempRoot();
     const dataDir = path.join(root, 'data');
     const mcp = makeMcpStore();
+    const model = new EventEmitter();
     let vlmCalls = 0;
     let firstCallAborted = false;
 
@@ -1201,12 +1272,18 @@ describe('computer-use config ownership', () => {
         fetchImpl: async (url, opts) => {
           if (String(url).includes('/chat/completions')) {
             vlmCalls += 1;
+            if (vlmCalls === 2) {
+              // Keep the replacement alive across the original 350 ms JSON retry.
+              await new Promise((resolve) => setTimeout(resolve, 450));
+            }
             if (vlmCalls === 1) {
+              model.emit('started');
               await new Promise((resolve, reject) => {
                 const timer = setTimeout(resolve, 10_000);
                 opts?.signal?.addEventListener('abort', () => {
                   clearTimeout(timer);
                   firstCallAborted = true;
+                  model.emit('aborted');
                   reject(new DOMException('Aborted', 'AbortError'));
                 });
               });
@@ -1241,6 +1318,7 @@ describe('computer-use config ownership', () => {
       await runtime.initializeAtStartup();
 
       // 1. Async chat returns immediately (<50ms) while VLM Call #1 is still thinking
+      const started = once(model, 'started', { signal: AbortSignal.timeout(8000) });
       const t0 = Date.now();
       const launchRes = await runtime.handleGuestRequest({
         guest: { id: SUPERPILOT_GUEST_ID },
@@ -1253,20 +1331,23 @@ describe('computer-use config ownership', () => {
       const launchSt = JSON.parse(launchRes.body);
       expect(Boolean(launchSt.agentLoopStep)).toBe(true);
 
-      // Wait until VLM Call #1 is actively blocked inside the 10s network fetch
-      for (let i = 0; i < 30 && vlmCalls < 1; i += 1) {
-        await new Promise((r) => setTimeout(r, 40));
-      }
+      // A cold capture can take several seconds. The cancellation budget begins
+      // at the interrupt, with the first request actually in flight.
+      await started;
       expect(vlmCalls).toBe(1);
       expect(firstCallAborted).toBe(false);
 
       // 2. User barges in mid-thinking with a new spoken command -> immediately aborts Call #1 and completes Call #2!
-      const bargeSt = await runtime.superpilot.sendChat({
+      const aborted = once(model, 'aborted', { signal: AbortSignal.timeout(1200) });
+      const next = runtime.superpilot.sendChat({
         text: '不对，直接回答今天星期几',
         attachScreen: true,
         viaVoice: true,
       });
+      await aborted;
+      const bargeSt = await next;
       expect(firstCallAborted).toBe(true);
+      expect(vlmCalls).toBe(2);
       expect(bargeSt.agentLoopStep).toBeNull();
       expect(bargeSt.feed.some((f) => f.lane === '全双工即时打断')).toBe(true);
       expect(bargeSt.feed[bargeSt.feed.length - 1]?.text).toBe('已切换新指令回答');

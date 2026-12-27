@@ -209,3 +209,17 @@ outside AX and OCR rectangles. They cannot supply a handle, a numbered
 action, a verification result or any automatic input. Missing evidence
 leaves the clean-image path unchanged. The experimental Core ML detector
 remains outside the application.
+
+### Why an interrupt must work before the first screenshot
+
+A cold screen read can outlast speech. An explicit stop invalidates pending
+chat work and closes read-only planner sockets before querying daemon state.
+An action already submitted still needs its receipt. Treat a missing stop
+acknowledgement as unconfirmed. A replacement voice command checks for
+speaker echo, then invalidates the prior loop including its JSON retry.
+
+The signed integration tests cover both phases. One holds the observation
+and status sockets open and checks that a spoken stop releases the read and
+reaches the daemon. The other waits for the first model request to start,
+then measures the 1.2 second cancellation deadline from the interruption.
+Only the replacement may issue another model request.

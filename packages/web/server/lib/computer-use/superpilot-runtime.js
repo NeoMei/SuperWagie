@@ -1021,6 +1021,7 @@ export const createSuperPilotRuntime = ({
   };
   let dictationTargetLabel = '';
   let activeLoopToken = 0;
+  let chatGeneration = 0;
   let activeLoopStepText = '';
   let ttsSpeechEpoch = 0;
   let lastSeenInterruptEpoch = 0;
@@ -1109,6 +1110,7 @@ export const createSuperPilotRuntime = ({
   const abortAllInFlightActivity = () => {
     expireToolProposals();
     activeLoopToken += 1;
+    chatGeneration += 1;
     ttsSpeechEpoch += 1;
     activeLoopStepText = '';
     dictationArmedUntil = 0;
@@ -1208,7 +1210,7 @@ export const createSuperPilotRuntime = ({
     return runtimeEnv;
   };
 
-  const rpcCall = (method, params = {}, timeoutMs = 8_000) => new Promise((resolve, reject) => {
+  const rpcCall = (method, params = {}, timeoutMs = 8_000, signal) => new Promise((resolve, reject) => {
     if (isEnterpriseMode({ env })) {
       const error = new Error('ENTERPRISE_MODE_SUPERPILOT_DISABLED');
       error.statusCode = 403;
@@ -1228,15 +1230,20 @@ export const createSuperPilotRuntime = ({
     let buffer = '';
     let settled = false;
 
-    const timer = setTimeout(() => {
+    const fail = (error) => {
       if (settled) return;
       settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
       client.destroy();
-      reject(new Error(`SuperPilot RPC timeout (${method})`));
-    }, timeoutMs);
+      reject(error);
+    };
+    const abort = () => fail(signal.reason);
+    const timer = setTimeout(() => fail(new Error(`SuperPilot RPC timeout (${method})`)), timeoutMs);
+    signal?.addEventListener('abort', abort, { once: true });
 
     client.on('connect', () => {
-      client.write(payload);
+      if (!settled) client.write(payload);
     });
 
     client.on('data', (chunk) => {
@@ -1245,6 +1252,7 @@ export const createSuperPilotRuntime = ({
       if (nl !== -1 && !settled) {
         settled = true;
         clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
         const line = buffer.slice(0, nl);
         client.end();
         try {
@@ -1270,13 +1278,23 @@ export const createSuperPilotRuntime = ({
       }
     });
 
-    client.on('error', (err) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(err);
+    client.on('error', fail);
+    client.on('close', () => {
+      if (!settled) fail(new Error(`SuperPilot disconnected (${method})`));
     });
   });
+
+  // Only cancel read-only planning work. A disconnected write can have an
+  // unknown effect and must still be allowed to deliver its receipt.
+  const inspectForPlan = async (params) => {
+    const controller = new AbortController();
+    inFlightAborts.add(controller);
+    try {
+      return await rpcCall('pilot.inspect_screen', params, undefined, controller.signal);
+    } finally {
+      inFlightAborts.delete(controller);
+    }
+  };
 
   const captureHttpContext = async ({ req, res } = {}) => {
     if (!req || typeof resolvePlatformIdentity !== 'function') return;
@@ -1978,8 +1996,9 @@ export const createSuperPilotRuntime = ({
   }) => {
     if (isEnterpriseMode({ env })) return null;
     if (typeof resolveUniHubBinding !== 'function') return null;
+    const owner = activeLoopToken;
     const binding = await resolveUniHubBinding().catch(() => null);
-    if (!binding) return null;
+    if (!binding || owner !== activeLoopToken) return null;
     const requestedFast = (!binding.fastModel || /ocr/i.test(binding.fastModel)) ? 'gui-plus' : binding.fastModel;
     const requestedThink = (!binding.verifyModel || /ocr/i.test(binding.verifyModel)) ? 'qwen3.8-max' : binding.verifyModel;
     const model = useThinkingPlanner ? requestedThink : requestedFast;
@@ -2260,6 +2279,7 @@ export const createSuperPilotRuntime = ({
     timeoutMs = 22_000,
     useThinkingPlanner = false,
   }) => {
+    const owner = activeLoopToken;
     const first = await completeUniHubMultimodal({
       maxTokens,
       temperature: 0.12,
@@ -2272,8 +2292,10 @@ export const createSuperPilotRuntime = ({
         { role: 'user', content: userParts },
       ],
     });
+    if (owner !== activeLoopToken) return null;
     if (first) return first;
     await sleep(350);
+    if (owner !== activeLoopToken) return null;
     return completeUniHubMultimodal({
       maxTokens,
       temperature: 0.12,
@@ -2784,7 +2806,7 @@ export const createSuperPilotRuntime = ({
         void syncMascotHudState({ liveStatus: initStatus }).catch(() => null);
 
         const textOnlyPlannerActive = Boolean(cachedAuthorizedPlanner && !cachedAuthorizedPlanner.supportsImage);
-        const snap = await rpcCall('pilot.inspect_screen', {
+        const snap = await inspectForPlan({
           force: true,
           use_prewarmed: false,
           planner_history: trajectory.history(),
@@ -3752,7 +3774,7 @@ export const createSuperPilotRuntime = ({
             break;
           }
           const requiredTab = agentTab || page?.tab;
-          const fresh = requiredTab ? null : await rpcCall('pilot.inspect_screen', {
+          const fresh = requiredTab ? null : await inspectForPlan({
             force: true, use_prewarmed: false, include_jpeg_b64: true, include_ax: true,
             include_som: true, include_ocr: true, prefer_target_window: true,
           }).catch(() => null);
@@ -4029,35 +4051,37 @@ export const createSuperPilotRuntime = ({
       }
     }
 
-    await startDaemon();
+    const stopping = INSTANT_STOP_RE.test(clean);
+    const busy = Boolean(activeLoopStepText) || inFlightAborts.size > 0;
+    // Stop must invalidate pending startup, observation and retry work before
+    // any daemon round trip. An owned running daemon needs no lifecycle probe.
+    if (stopping) abortAllInFlightActivity();
+    let generation = ++chatGeneration;
+    if (!daemonChild || (!stopping && !busy)) await startDaemon();
+    if (generation !== chatGeneration) return getStatus();
 
-    const stCheck = await rpcCall('pilot.status').catch(() => null);
-    if (viaVoice && isLikelyTtsSelfEcho(clean, stCheck)) {
-      return getStatus();
-    }
+    if (!stopping) {
+      const stCheck = await rpcCall('pilot.status', {}, busy ? 150 : undefined).catch(() => null);
+      if (generation !== chatGeneration) return getStatus();
+      if (viaVoice && isLikelyTtsSelfEcho(clean, stCheck)) return getStatus();
+      expireToolProposals();
 
-    expireToolProposals();
-
-    // Full-Duplex Preemptive Barge-In:
-    // Any new valid user utterance or typed message IMMEDIATELY interrupts in-flight VLM thinking,
-    // running closed-loop steps, and active TTS playback so the assistant responds in true full-duplex!
-    const wasBusyThinkingOrSpeaking =
-      Boolean(activeLoopStepText)
-      || inFlightAborts.size > 0
-      || Boolean(stCheck?.live_streams?.tts_speaking);
-    if (wasBusyThinkingOrSpeaking && !INSTANT_STOP_RE.test(clean)) {
       const hadActiveLoop = Boolean(activeLoopStepText);
-      abortAllInFlightActivity();
-      await rpcCall('pilot.tts_control', { stop: true }).catch(() => null);
-      if (hadActiveLoop) {
-        pushFeedItem({
-          kind: 'action',
-          role: 'assistant',
-          lane: '全双工即时打断',
-          tierBadge: '⚡ 毫秒级抢占',
-          ok: true,
-          text: '已打断上一步思考，立即切换执行你的新指令。',
-        });
+      if (busy || hadActiveLoop || inFlightAborts.size > 0 || stCheck?.live_streams?.tts_speaking) {
+        abortAllInFlightActivity();
+        generation = chatGeneration;
+        await rpcCall('pilot.tts_control', { stop: true }).catch(() => null);
+        if (generation !== chatGeneration) return getStatus();
+        if (hadActiveLoop) {
+          pushFeedItem({
+            kind: 'action',
+            role: 'assistant',
+            lane: '全双工即时打断',
+            tierBadge: '⚡ 毫秒级抢占',
+            ok: true,
+            text: '已打断上一步思考，立即切换执行你的新指令。',
+          });
+        }
       }
     }
 
@@ -4077,16 +4101,18 @@ export const createSuperPilotRuntime = ({
     const lower = clean.toLowerCase();
 
     // 0a. Instant voice/text Stop & Cancel ("停", "停止", "别动", "算了", "取消")
-    if (INSTANT_STOP_RE.test(clean)) {
-      abortAllInFlightActivity();
-      await rpcCall('pilot.stop').catch(() => null);
-      const stopReply = '好的，已立即停下所有动作并清空屏幕画笔。';
+    if (stopping) {
+      const ack = await rpcCall('pilot.stop').catch(() => null);
+      if (generation !== chatGeneration) return getStatus();
+      const stopReply = ack?.stopped
+        ? '好的，已立即停下所有动作并清空屏幕画笔。'
+        : '已取消本轮思考，尚未收到引擎停止确认。';
       recordConversationTurn('assistant', stopReply);
       pushFeedItem({
         kind: 'action',
         role: 'assistant',
         lane: '全双工即时打断',
-        ok: true,
+        ok: Boolean(ack?.stopped),
         text: stopReply,
       });
       return getStatus();
@@ -4433,6 +4459,7 @@ export const createSuperPilotRuntime = ({
       : { utterance: clean, deterministic_only: true };
     try {
       const report = compoundOrReasoning ? null : await executeNormalized(execParams);
+      if (generation !== chatGeneration) return getStatus();
       if (report?.blocked_approval_ticket) {
         const ticketId = report.blocked_approval_ticket;
         const approvalNote = (report?.notifications || []).find((n) => n?.event === 'approval_required');
@@ -4488,7 +4515,7 @@ export const createSuperPilotRuntime = ({
         const budget = stepBudget(compoundOrReasoning, isCreateGoal || /\b(?:create|new) (?:a )?(?:note|document)\b/i.test(clean));
         const runLoopAndFinalize = async () => {
           const loopRes = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: budget });
-          if (loopRes?.ignoredAmbient) {
+          if (generation !== chatGeneration || loopRes?.ignoredAmbient) {
             // Keep `userFeedEntry` visible in the recognition chat stream so spoken words are always transcribed!
             return;
           }
