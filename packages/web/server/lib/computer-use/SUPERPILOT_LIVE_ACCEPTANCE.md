@@ -1,5 +1,135 @@
 # SuperPilot live macOS acceptance, 2026-12-27
 
+## Follow-up on interrupt latency and speaker rejection
+
+The signed follow-up pairs host `e6151faf63` on `feat/builtin-superpilot` with
+standalone engine `f02a6ed`. The sections below this follow-up describe
+earlier revisions. All latency figures here use milliseconds.
+
+### When a stop takes effect
+
+Engine `0fc0c9b` publishes speech onset through the existing drain RPC.
+The host cancels an in-flight plan or transcription and requests a stop
+scoped to that speech event. The daemon accepts the event once, releases
+the old task and keeps the new speech. It decodes microphone segments
+off the capture loop. A manual stop or a newer utterance invalidates late
+results. An onset can preempt work before any words are recognized.
+Unrelated speech or a sufficiently loud ambient sound can also preempt it.
+
+The earlier 12-run test on engine `19daeb0` measured 726–2,240 ms from VAD
+onset to sending stop, with five values above 1,200 ms. The new measurement
+starts before injecting the first fixture audio frame, including leading
+silence in the file, and ends at a parsed positive stop response. Each
+fresh instance used isolated data and sockets, local SenseVoice 2024-07-17,
+real screen watch, a waiting local planner fixture, and ten concurrent
+CPU workers on ten logical cores. No network inference was involved.
+For the baseline, 300 ms of calibration silence preceded the fixture.
+The noise series attenuated speech to 0.22 amplitude and mixed it into
+seeded noise for each command. Its timer starts at the beginning of the
+30 ms frame that contains the first speech sample after 1 s of noise.
+
+| Test series | Count | Host abort | Confirmed stop | Final local transcript | Confirmations over 1,200 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 停止, 暂停, Stop, four rounds | 12 | 128.8–279.3 | 129.6–291.4 | 924.8–1,126.4 | 0 |
+| Same commands at −55, −48 and −42 dBFS noise | 9 | 137.0–334.7 | 141.4–342.3 | 949.2–1,226.8 | 0 |
+
+All 21 runs had exactly one waiting planner call, one scoped stop, one
+matching local transcript, no remote ASR request and an idle planner at
+completion. Mean time to acknowledgement was 207.6 ms. The slowest
+transcript (暂停 at −42 dBFS noise) arrived at 1,226.8 ms. That stop was
+acknowledged at 155.2 ms. The synthetic timings exclude microphone capture
+and hardware buffering.
+
+### Physical microphone
+
+On engine `f0bfd8b`, a single authorized external microphone attempt under
+ten workers produced an onset and a confirmed stop 312 ms after opening.
+One segment completed, with no exact local match for the stop command.
+The source of the early sound was undetermined. Input was released after
+11,567 ms. **This is an inconclusive human trial.** Neither the onset nor
+the receipt establishes the requested human speech-to-stop interval.
+The harness dropped unrecognized content and kept only timing and counts.
+
+### Built-in speaker comparison
+
+One 3.51 s synthesized phrase per trial was played at 0.20 per-stream gain
+on a private built-in speaker queue. A 5.7 s built-in microphone stream
+fed the protected signed daemon live, then an unprotected control from the
+same in-memory samples. Neither queue changed default devices or system
+volume. Both closed after each trial. Audio was discarded. The ordinary
+player used a silent WAV of equal duration to signal playback without
+routing the phrase to the headphones. Playback was signaled at 690 ms of
+captured input. The test checked the full capture, including startup,
+plus the playback tail. No output of either run executed as a command.
+
+| Trial | Engine | Protected onset time | Protected commits / queued | Control starts / queued | Envelope correlation | Whole capture |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| 1 | `0fc0c9b` | 240 | 0 / 0 | 1 / 1 | 0.773 | Failed before playback |
+| 2 | interim | 630 | 0 / 0 | 2 / 2 | 0.216 | Early onset and below 0.25 similarity |
+| 3 | interim | 240 | 0 / 0 | 1 / 1 | 0.626 | Failed before playback |
+| 4 | `f0bfd8b` | 600 | 0 / 0 | 2 / 2 | 0.695 | A loud input preceded playback |
+| 5 | `f0bfd8b` under ten workers | none | 0 / 0 | 1 / 1 | 0.663 | Passed |
+
+Trial 4 reached −29 dBFS before playback. The onset preceded the marker
+by 90 ms. In trial 5, the acoustic match peaked at 900 ms into the capture.
+The unprotected stream triggered at 990 ms. With protection, the player
+remained active for at least 4,230 ms after the marker. No protected onset
+occurred during playback or its tail in either trial on `f0bfd8b`.
+These are limited low-volume observations. All five authorized trials
+were used before the subsequent waveform change.
+
+### Offline echo and overlapping speech
+
+Engine `f0bfd8b` learns a fresh floor when a microphone starts, drops
+transient minima across startup gaps and retains early speech. Unit tests
+cover three device-level traces and 160 combinations of floor, startup
+gap and attenuation. A wider offline test then found 60 false starts in
+192 loud echo cases with the level gate alone.
+
+Engine `f02a6ed` additionally compares up to 120 ms of microphone input
+with the actual PCM16 WAV sent to the player. It fits up to four delayed
+copies of the output, including reflections. The gate vetoes interruption
+when these explain at least 80% of the candidate energy. The reference
+is bounded to 60 s of mono or stereo PCM16 at 8–96 kHz and expires with
+the player. Compressed audio, silent or unsupported WAVs and the system
+speech fallback retain level, tail and text checks.
+
+An isolated Rust harness compiled the same playback gate and reference
+code against the tested audio crate. No audio devices were opened.
+
+| Input | Coverage | Result |
+| --- | --- | --- |
+| Echo only | Two delay grids, including sub-millisecond offsets, three room levels, eight gains and two reflections | 0 starts and 0 commits in 384 cases |
+| Independent strong signal after those cases | 384 | 384 starts and 384 commits |
+| Synthesized 停止, 暂停 and Stop over the phrase | Four voice gains, four echo gains, three room levels and four start positions per word | 576/576 onsets and commits, no early starts, latest onset 330 ms |
+
+The mixing test measures detector timing in sample frames. It excludes
+transcription and host scheduling. Physical simultaneous speech, a real
+cloud planner, and a final-build hardware rerun remain unverified.
+
+### Build and regression checks
+
+- The final Rust workspace passed 60/60 with the offscreen icon fixture.
+  The host suite passed 65/65 across nine files. The host changed-file
+  check passed with two existing React hook warnings. The existing Vite
+  deprecations and rust-objcopy libLLVM warning remain.
+- With ten workers, the signed watch probe returned 32 samples with
+  p95 0.89 ms and maximum stop 14.08 ms. A stop during local decode took
+  0.22 ms. The interrupted result was discarded, with zero late commands.
+  A future speech identifier and a duplicate stop both failed as intended.
+- Strict signature verification passed for team `UJ9QW86MZ3`. The staged
+  binary SHA-256 was
+  `1aeba3e1aaf45d1970d5dc215f420c830196691ec5466c4e723b4252cf644742`.
+  Source binary, staged executable, configuration and all packaged files
+  matched the staging manifest.
+- Reproduction commands for the durable host and daemon checks appear
+  [below](#repeating-the-local-checks). The timed and mixed fixture
+  sweeps used temporary harnesses. No human recordings were kept.
+
+---
+
+## Earlier live checks
+
 The starting revisions were host `139f5370a3` and engine `1472834`. Only
 the dedicated host worktree and standalone engine were changed. The tests
 used temporary data roots, private Unix sockets and the bundled Cua driver
