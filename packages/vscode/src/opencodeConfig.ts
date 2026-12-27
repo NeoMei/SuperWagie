@@ -24,7 +24,7 @@ import {
 import { resolveNpmRegistryRequest } from '../../web/server/lib/opencode/npm-registry-config.js';
 import { writeFileAtomic } from '../../web/server/lib/opencode/atomic-write.js';
 import { toLoadablePluginSpec } from '../../web/server/lib/opencode/loadable-plugin-spec.js';
-import { isGitSpec, isPluginControlSpec } from '../../web/server/lib/opencode/plugin-spec.js';
+import { isPathSpec, isPluginControlSpec, parsedKindForSpec, parsePathSpec } from '../../web/server/lib/opencode/plugin-spec.js';
 import { canonicalPluginPath, resolveLocalPluginPath } from '../../web/server/lib/opencode/plugin-paths.js';
 import {
   toAgentEntity,
@@ -1217,27 +1217,6 @@ const serializePluginEntry = (entry: { spec?: unknown; options?: unknown }): str
   return serialized;
 };
 
-const isPluginPathSpec = (spec: string): boolean =>
-  spec.startsWith('/') || spec.startsWith('./') || spec.startsWith('../') || spec.startsWith('~') || path.win32.isAbsolute(spec);
-
-/** How a spec loads, by the server's rule (`plugin-spec.js`): a control entry, a path, a Git package, or npm. */
-const pluginParsedKind = (spec: string): PluginParsedKind => {
-  if (isPluginControlSpec(spec)) return 'control';
-  if (isPluginPathSpec(spec)) return 'path';
-  if (isGitSpec(spec)) return 'git';
-  return 'npm';
-};
-
-const parsePluginPathSpec = (spec: string, workingDirectory?: string | null): { absolutePath: string } => {
-  if (spec === '~') return { absolutePath: path.resolve(os.homedir()) };
-  if (spec.startsWith('~/')) return { absolutePath: path.resolve(os.homedir(), spec.slice(2)) };
-  if (spec.startsWith('./') || spec.startsWith('../')) {
-    return { absolutePath: path.resolve(workingDirectory || os.homedir(), spec) };
-  }
-  if (path.win32.isAbsolute(spec)) return { absolutePath: spec };
-  return { absolutePath: path.resolve(spec) };
-};
-
 const parsePluginNpmSpec = (spec: string): { name: string; version: string | null } | { malformed: true } => {
   if (spec.startsWith('@')) {
     const slashIdx = spec.indexOf('/');
@@ -1400,7 +1379,7 @@ export const listPluginEntries = (workingDirectory?: string): PluginEntry[] => {
         spec: item.entry.package,
         scope: source.scope,
         kind: 'config',
-        parsedKind: pluginParsedKind(item.entry.package),
+        parsedKind: parsedKindForSpec(item.entry.package),
         resolvedPath: resolveLocalPluginPath(item.entry.package, source.path),
       };
       if (item.entry.options) entry.options = item.entry.options;
@@ -1594,7 +1573,7 @@ export const queryPluginRegistry = async (
   const npmJobs = new Map<string, string[]>();
   const malformedSpecs = new Set<string>();
   for (const spec of uniqueSpecs) {
-    if (pluginParsedKind(spec) !== 'npm') continue;
+    if (parsedKindForSpec(spec) !== 'npm') continue;
     const parsed = parsePluginNpmSpec(spec);
     if ('malformed' in parsed) {
       malformedSpecs.add(spec);
@@ -1616,16 +1595,16 @@ export const queryPluginRegistry = async (
     }
 
     // A control entry (`-name`, `*`) names no package or path to look up.
-    if (pluginParsedKind(spec) === 'control') continue;
+    if (parsedKindForSpec(spec) === 'control') continue;
 
     // A Git package never reaches the npm registry; OpenCode resolves it itself.
-    if (pluginParsedKind(spec) === 'git') {
+    if (parsedKindForSpec(spec) === 'git') {
       results.push({ kind: 'git-ok', spec });
       continue;
     }
 
-    if (isPluginPathSpec(spec)) {
-      const { absolutePath } = parsePluginPathSpec(spec, opts.workingDirectory || os.homedir());
+    if (isPathSpec(spec)) {
+      const { absolutePath } = parsePathSpec(spec, { homedir: os.homedir(), cwd: opts.workingDirectory || os.homedir() });
       try {
         fs.statSync(absolutePath);
       } catch {
@@ -2053,6 +2032,7 @@ export const getAgentPermissions = (agentName: string, workingDirectory?: string
   const layers = readConfigLayers(workingDirectory);
   const globalRules = [
     ...readGlobalPermissionRules(layers.userConfig),
+    ...readGlobalPermissionRules(layers.userOverrideConfig),
     ...readGlobalPermissionRules(layers.projectConfig),
     ...readGlobalPermissionRules(layers.customConfig),
   ];

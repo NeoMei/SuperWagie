@@ -131,7 +131,9 @@ import { createOpenCodeWatcherRuntime } from './lib/opencode/watcher.js';
 import { createTurnStartReader } from './lib/opencode/turn-start.js';
 import { createSessionActivityProbe } from './lib/opencode/session-activity.js';
 import { createDesktopActivity } from './lib/desktop-host/work.js';
-import { createSessionAssistRuntime } from './lib/session-assist/runtime.js';
+import { createSessionAssistRuntime, sessionAssistPatch } from './lib/session-assist/runtime.js';
+import { isRecord } from './lib/shared/guards.js';
+import { isString } from './lib/shared/object-guards.js';
 import { createSessionGoalRuntime } from './lib/session-goal/runtime.js';
 import { createContextObligatoryRuntime } from './lib/context-obligatory/runtime.js';
 import { createSessionTodosRuntime } from './lib/session-todos/runtime.js';
@@ -1210,8 +1212,8 @@ const sessionAssistRuntime = createSessionAssistRuntime({
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
   getSmallModelService: async () => import('./lib/small-model/index.js'),
-  persistSessionAssist: (sessionID, directory, assist) =>
-    persistSessionMetadataPatch(sessionID, { openchamber: { assist } }, { directory }),
+  persistSessionAssist: (sessionID, directory, assist, reason) =>
+    updateSessionMetadataWith(sessionID, sessionAssistPatch(assist, reason), { directory }),
   // Declared further down; only ever called after startup.
   isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID),
   // Declared further down; only ever called after startup.
@@ -1667,6 +1669,10 @@ globalMessageStreamHub.subscribeEvent((event) => {
   const directory = typeof event?.directory === 'string' && event.directory && event.directory !== 'global'
     ? event.directory
     : '';
+  const wire = event?.payload;
+  if (isRecord(wire) && wire.type === 'session.revert.committed' && isRecord(wire.data) && isString(wire.data.sessionID)) {
+    sessionAssistRuntime.onRevertCommitted(wire.data.sessionID, directory);
+  }
   // The hub translates v2 wire events into the server's vocabulary once; these
   // consumers were written against it and stay unaware of the wire shape.
   for (const payload of event?.translated?.() ?? []) {

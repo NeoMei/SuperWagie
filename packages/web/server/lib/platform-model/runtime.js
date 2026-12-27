@@ -1140,9 +1140,16 @@ export const createPlatformModelRuntime = async ({ dataDir, instanceDir, env = p
     checkDispatch();
     const directory = path.join(instanceDir, 'unihub-model-plugin');
     await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-    await fs.writeFile(path.join(directory, 'package.json'), JSON.stringify({ name: 'superwagie-unihub-model', version: '0.0.0', type: 'module', exports: { '.': './index.js' } }), { mode: 0o600 });
+    const manifestJson = JSON.stringify({ name: 'superwagie-unihub-model', version: '0.0.0', type: 'module', exports: { '.': './index.js' } });
+    const nextSource = createPluginSource(ipcBootstrap, trustedBoundary && isProductModelConfigured());
     pluginDirectory = directory;
-    await fs.writeFile(path.join(directory, 'index.js'), createPluginSource(ipcBootstrap, trustedBoundary && isProductModelConfigured()), { mode: 0o600 });
+    for (const [name, content] of [['package.json', manifestJson], ['index.js', nextSource]]) {
+      const targetPath = path.join(directory, name);
+      const current = await fs.readFile(targetPath, 'utf8').catch(() => null);
+      if (current !== content) {
+        await fs.writeFile(targetPath, content, { mode: 0o600 });
+      }
+    }
     return directory;
   };
   const suspendNewCalls = () => {

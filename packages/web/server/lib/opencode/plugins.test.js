@@ -64,6 +64,17 @@ describe('opencode plugins data layer', () => {
     expect(() => plugins.parsePluginRaw(123)).toThrow('Plugin spec');
   });
 
+  test('edits and deletes an entry listed after a malformed one, and keeps that one', () => {
+    const file = path.join(projectDir, 'opencode.json');
+    fs.writeFileSync(file, JSON.stringify({ plugins: [123, 'fixture-plugin', 'other-plugin'] }, null, 2), 'utf8');
+    const idOf = (name) => plugins.listPluginEntries(projectDir).find((entry) => entry.spec === name).id;
+
+    plugins.updatePluginEntry(idOf('fixture-plugin'), { spec: 'fixture-plugin@1.0.0' }, projectDir);
+    plugins.deletePluginEntry(idOf('other-plugin'), projectDir);
+
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).plugins).toEqual([123, 'fixture-plugin@1.0.0']);
+  });
+
   test('serializes plugin entries in v2 shape, never a tuple', () => {
     expect(plugins.serializePluginEntry({ spec: 'foo' })).toBe('foo');
     expect(plugins.serializePluginEntry({ spec: 'foo', options: undefined })).toBe('foo');
