@@ -369,6 +369,21 @@ Direct vendor verification confirmed `MiniMax-M4` / `MiniMax-M3` on
 err 0 with `reasoning_effort: "none"`) / `doubao-seed-2-1-lite-260915`
 (1.56–1.86 s, err 1/1) on `https://ark.cn-beijing.volces.com/api/v3`.
 `extractJsonFromText` now strips `<think>...</think>` blocks (observed on
-`MiniMax-M3`) before parsing JSON, and multimodal detection and
-`reasoning_effort` (`none` for fast grounding, `low` for planning) now
-cover `doubao-seed-2*`, `coze-2*`, and `MiniMax-M3/M4`.
+`MiniMax-M3`) before parsing JSON, and only invokes `translateGuiPlusToolCall`
+for recognized GUI action names (so descriptive `"action"` fields are kept
+intact).
+
+### Finalized `uh_live_` toolchain ranking (2026-12-28 benchmark)
+
+Across an 8-task Chinese 1280×800 UI suite (20px close dot, dense sidebar,
+28px gear, SoM planning, save-failure anti-hallucination, single-line safety,
+colloquial cancel intent, and recovery planning) through `uh_live_`:
+
+- **Fast / perception / verification**: `deepseek-flash` (945 ms visual,
+  493 ms text, 1.1/0.7 px, 8/8) → `doubao-seed-2-1-lite-260915` (1.4 px avg
+  err, ¥0.80/¥2.70, 8/8) → `gui-plus-2026-02-26` (1.54 s visual, 498 ms text,
+  8/8) → `doubao-seed-2-2-turbo-261215` (1.77 s, 8/8).
+- **Planning / recovery**: `doubao-seed-2-2-turbo-261215` (`reasoning_effort:
+  "none"`, 1.42 s S2 recovery, 2× faster & 3× cheaper than `qwen4-max`, 8/8)
+  → `qwen4-max` (`low`, 8/8) → `deepseek-flash` → `doubao-seed-2-1-lite-260915`
+  → `gui-plus-2026-02-26`. `glm-5.4` was demoted after failing S2 JSON parsing.

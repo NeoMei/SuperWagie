@@ -2477,9 +2477,16 @@ describe('computer-use config ownership', () => {
       expect(dsBody).toBeTruthy();
       expect(dsBody.thinking).toEqual({ type: 'disabled' });
 
-      // 3. Real malformed outputs captured from `gui-plus-2026-02-26` and `MiniMax-M3` must still parse cleanly.
+      // 3. Real malformed outputs captured from `gui-plus-2026-02-26` and `MiniMax-M3` must still parse cleanly,
+      // and non-GUI JSON objects containing a descriptive `action` string must stay intact.
       expect(extractJsonFromText('```json\n{"found":true,"point":[868, 38]}}\n```')).toEqual({ found: true, point: [868, 38] });
       expect(extractJsonFromText('{"found":true,"point":93, 323]')).toEqual({ found: true, point: [93, 323] });
+      expect(extractJsonFromText('<think>internal reasoning</think>\n{"found":true,"point":[94, 325]}')).toEqual({ found: true, point: [94, 325] });
+      expect(extractJsonFromText('{"safe":true,"scope":"single_line","action":"仅删除第 2 行"}')).toEqual({
+        safe: true,
+        scope: 'single_line',
+        action: '仅删除第 2 行',
+      });
       expect(extractJsonFromText('<think>reasoning with {ignored}</think>\n{"found":true,"point":[867,38]}')).toEqual({ found: true, point: [867, 38] });
     } finally {
       await runtime.stop();

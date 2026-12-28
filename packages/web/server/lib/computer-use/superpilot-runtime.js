@@ -320,9 +320,15 @@ export const translateGuiPlusToolCall = (toolObj, actionThought = '') => {
     }
   }
   if (!args || typeof args !== 'object' || typeof args.intent === 'string') return null;
-  if (!fnName.includes('computer') && typeof args.action !== 'string') return null;
-
   const rawAct = String(args.action || '').toLowerCase();
+  const knownGuiActions = new Set([
+    'terminate', 'finish', 'done', 'left_click', 'click', 'double_click', 'triple_click', 'right_click',
+    'type', 'input_text', 'key', 'hotkey', 'press', 'key_press', 'drag', 'left_click_drag',
+    'hover', 'modifier_click', 'clipboard_get', 'clipboard_set', 'set_value', 'focus_window',
+    'scroll', 'hscroll', 'wait', 'mouse_move', 'move',
+  ]);
+  if (!fnName.includes('computer') && !knownGuiActions.has(rawAct)) return null;
+
   const coord = Array.isArray(args.coordinate) ? args.coordinate : (Array.isArray(args.point) ? args.point : []);
   const thought = String(actionThought || args.thought || rawAct || 'GUI 动作').trim().slice(0, 80);
 
@@ -2010,17 +2016,16 @@ export const createSuperPilotRuntime = ({
     }
   };
 
-  // Stage 1 — Dedicated GUI Perception & Coordinate Grounder (`gui-plus-2026-02-26` first: 622-867ms, normalized 0..1000;
-  // plain `gui-plus` outputs raw pixels so rank it behind verified normalized models):
+  // Stage 1 — Fast Perception, Intent, Verification & Grounding (benchmarked 2026-12-28 on uh_live_ 1280x800 suite):
   const PREFERRED_FAST_CUA_MODELS = [
-    'gui-plus-2026-02-26',
-    'deepseek-flash', // DeepSeek V4.1 Flash (513-884ms visual, err=0-2 with thinking disabled)
+    'deepseek-flash', // Fastest overall: 945ms visual / 493ms text, 1.1px/0.7px, 8/8 pass (thinking disabled)
+    'doubao-seed-2-1-lite-260915', // Sharpest centering: 1.4px avg err, 1.88s visual, ¥0.80/¥2.70, 8/8 pass
+    'gui-plus-2026-02-26', // GUI-specialized: 1.54s visual / 498ms text, ¥1.5/¥4.5, 8/8 pass
+    'doubao-seed-2-2-turbo-261215', // 1.77s visual, 0.9px/0.8px, 8/8 pass (reasoning_effort: none)
     'qwen3-vl-plus',
-    'doubao-seed-2-1-lite-260915', // 1.56-1.86s, err=1/1, ¥0.80/¥2.70
-    'MiniMax-M3', // 1.49-1.83s, err=0/1
+    'MiniMax-M3', // 2.31s visual, 0.9px/1.4px
     'kimi-k3.2-flash',
     'k3.2-flash',
-    'doubao-seed-2-2-turbo-261215', // 2.0-2.4s, dual err=0 (reasoning_effort: none)
     'doubao-1.5-ui-tars',
     'ui-tars-2',
     'ui-tars-1.5',
@@ -2029,16 +2034,17 @@ export const createSuperPilotRuntime = ({
     'glm-5.3-flash',
     'qwen3.6-plus',
   ];
-  // Stage 2 — Dedicated OSWorld-RL Trajectory Planner & State-Drift Recovery:
+  // Stage 2 — Complex Multi-Step Planner & Self-Correction Recovery:
   const PREFERRED_THINKING_CUA_MODELS = [
-    'gui-plus-2026-02-26',
-    'qwen4-max', // 2.2-2.6s, dual 0 error on 1280x800 UI benchmark
-    'doubao-seed-2-2-turbo-261215', // 1.6-3.3s, err=0-1
-    'k3.2-flash',
+    'doubao-seed-2-2-turbo-261215', // 1.77s visual / 1.42s S2 recovery, 2x faster & 3x cheaper than qwen4-max, 8/8 pass
+    'qwen4-max', // Flagship fallback: 0.7px/0.8px, 8/8 pass (¥10/¥30)
+    'deepseek-flash', // Ultra-fast fallback: 945ms visual, 8/8 pass
+    'doubao-seed-2-1-lite-260915', // Ultra-cheap fallback: 1.4px avg err, 8/8 pass
+    'gui-plus-2026-02-26', // GUI-specialized fallback: 8/8 pass
     'kimi-k3.2-flash',
-    'glm-5.4', // 2.1-3.0s, dual 0 error
-    'MiniMax-M4', // 1.9-4.2s, err=0-2
-    'deepseek-flash',
+    'k3.2-flash',
+    'MiniMax-M4', // 4.54s visual, 0.0px gear
+    'glm-5.4', // Demoted after S2 bad_json (3.3-5.3s, ¥8/¥28)
     'qwen3.8-max',
     'kimi-k3.1-pro',
     'k3.1-pro-highspeed',
@@ -2284,7 +2290,7 @@ export const createSuperPilotRuntime = ({
         } else {
           delete reqBody.thinking;
           if (/^(?:doubao-seed-2|coze-2)/i.test(targetModel)) {
-            reqBody.reasoning_effort = useThinkingPlanner ? 'low' : 'none';
+            reqBody.reasoning_effort = (!useThinkingPlanner || /(?:turbo|lite)/i.test(targetModel)) ? 'none' : 'low';
           } else if (/^(?:qwen3\.[6-9]|qwen4)/i.test(targetModel)) {
             reqBody.reasoning_effort = 'low';
           } else {
