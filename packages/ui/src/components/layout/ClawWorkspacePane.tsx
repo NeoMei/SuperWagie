@@ -11,6 +11,7 @@ import { invokeDesktopCommand } from '@/lib/desktopNative';
 import { proxyGuestServiceRequest } from '@/lib/guests/service';
 import { useI18n } from '@/lib/i18n';
 import { useInputStore } from '@/sync/input-store';
+import { applyXiashuoStreamUpdate, parseXiashuoAttachPayload, parseXiashuoStreamUpdate } from '@/lib/xiashuoRelay';
 import { readPlatformIdentitySession, subscribePlatformAccountState } from '@/lib/platformAccount';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { openExternalUrl } from '@/lib/url';
@@ -33,12 +34,15 @@ const MAX_CONSECUTIVE_AUTO_RELOGINS = 2;
 
 const BENMA_ADD_AGENT_REQUEST = '__OC_BENMA_ADD_AGENT__';
 const BENMA_ATTACH_PREFIX = '__OC_BENMA_ATTACH__::';
+const BENMA_STREAM_PREFIX = '__OC_BENMA_STREAM__::';
 const ADD_AGENT_HOOK_SCRIPT = [
   '(() => {',
   '  if (window.__ocBenmaAddAgentHook) return;',
   '  window.__ocBenmaAddAgentHook = true;',
-  '  try { window.sessionStorage.setItem("xiashuo.benmaEmbed", "1"); } catch {}',
-  '  if (!window.sessionStorage.getItem("xiashuo.benmaEmbedReloaded")) {',
+  '  let alreadyEmbed = false;',
+  '  try { alreadyEmbed = window.sessionStorage.getItem("xiashuo.benmaEmbed") === "1"; window.sessionStorage.setItem("xiashuo.benmaEmbed", "1"); } catch {}',
+  '  const atApp = String(window.location.pathname || "").replace(/\\/+$/, "") === "/app";',
+  '  if (atApp && !alreadyEmbed && !window.sessionStorage.getItem("xiashuo.benmaEmbedReloaded")) {',
   '    window.sessionStorage.setItem("xiashuo.benmaEmbedReloaded", "1");',
   '    window.location.reload();',
   '    return;',
@@ -126,12 +130,6 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
   const initialResolvedRef = React.useRef(false);
   const authEpochRef = React.useRef(0);
   const mountedRef = React.useRef(true);
-  // 与被引用的虾说智能体直接对话：附加会话后，工具栏出现转发输入框，
-  // 文本通过注入脚本写进内嵌 webview 的 composer 并发送（消息走虾说 IM 通道）。
-  const [forwardTarget, setForwardTarget] = React.useState<{ conversationId: string; title: string } | null>(null);
-  const [forwardText, setForwardText] = React.useState('');
-  const [forwardBusy, setForwardBusy] = React.useState(false);
-
   React.useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -221,37 +219,6 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
   const handleBackToLauncher = React.useCallback(() => {
     useUIStore.getState().closeClawWorkspace();
   }, []);
-
-  /**
-   * 把文本写进内嵌虾说 webview 的 composer 并触发发送 —— 消息经虾说 IM 通道
-   * 送达被引用会话的智能体。
-   */
-  const handleForward = React.useCallback(async () => {
-    const text = forwardText.trim();
-    if (!text || !forwardTarget || forwardBusy) return;
-    setForwardBusy(true);
-    try {
-      const raw = await host.serviceRequest({
-        method: 'POST',
-        path: '/xiashuo-agent-message',
-        body: JSON.stringify({ to: forwardTarget.id, text }),
-      });
-      const body = asRow(parse(raw.body));
-      if (body.ok === true) {
-        toast.success(`已送达 ${forwardTarget.title}`);
-        setForwardText('');
-      } else {
-        const code = typeof body.code === 'string' ? body.code : '';
-        toast.error(code === 'no-device-secret' || code === 'cli-not-paired'
-          ? '设备凭据缺失，无法转发到虾说智能体'
-          : `转发失败：${typeof body.detail === 'string' ? body.detail : code}`);
-      }
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : '转发失败');
-    } finally {
-      setForwardBusy(false);
-    }
-  }, [forwardText, forwardTarget, forwardBusy]);
 
   const openInBrowserWithCurrentUser = React.useCallback(async () => {
     let target = activeUrlRef.current || workspaceOriginRef.current || DEFAULT_XIASHUO_WEB_URL;
@@ -387,46 +354,35 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
       const detail = readEventPayload<{ message?: string }>(event);
       if (String(detail.message ?? '') === BENMA_ADD_AGENT_REQUEST) openXiashuoAddAgentDialog();
       const message = String(detail.message ?? '');
+      if (message.startsWith(BENMA_STREAM_PREFIX)) {
+        try {
+          const payload = parseXiashuoStreamUpdate(JSON.parse(message.slice(BENMA_STREAM_PREFIX.length)));
+          if (payload?.target) applyXiashuoStreamUpdate(payload);
+        } catch {
+          // Malformed stream payload: ignore.
+        }
+      }
       if (message.startsWith(BENMA_ATTACH_PREFIX)) {
         try {
-          const payload = JSON.parse(message.slice(BENMA_ATTACH_PREFIX.length)) as {
-            kind?: string;
-            id?: string;
-            title?: string;
-            url?: string;
-            text?: string;
-          };
-          if (!payload.id || !payload.title) return;
+          const payload = parseXiashuoAttachPayload(JSON.parse(message.slice(BENMA_ATTACH_PREFIX.length)));
+          if (!payload) return;
           // 记录被引用的会话 id + 通知工具栏启用「发送到虾说」。
           const conversationId = payload.kind === undefined || payload.kind === 'conversation' ? payload.id : null;
           window.dispatchEvent(new CustomEvent('oc:benma-attached', { detail: { conversationId, title: payload.title } }));
-          if (conversationId) {
-            setForwardTarget({ conversationId, title: payload.title });
-          } else {
-            setForwardTarget(null);
-          }
+          // 引用后的消息统一走犇马输入框里的直连转发；不再在面板顶栏另起转发输入框。
           useInputStore.getState().setPendingGuestIssue({
             providerId: CLAW_GUEST_ID,
             id: `${payload.kind ?? 'conversation'}:${payload.id}`,
             title: payload.title,
-            url: payload.url ?? '',
+            url: '',
             text: payload.text,
             kind: 'issue',
             data: { source: 'xiashuo', benmaKind: payload.kind ?? 'conversation' },
           });
-          // 确认引用目标：把内嵌面板导航到被引用的会话，用户当场就能核对
-          // 「引用的是不是这个 agent 的对话」。智能体（kind=agent）没有会话页，
-          // 跳到通讯录。
-          if (payload.url) {
-            try {
-              webview.loadURL(payload.url);
-            } catch {
-              // Not attached yet.
-            }
-          }
-          toast.success(payload.url
-            ? '已引用该会话，请在右侧面板中与该智能体继续对话'
-            : '已引用该智能体；可在左侧「我的智能体」中点开它的会话进行对话');
+          // 引用只把目标放进犇马输入框，不再驱动内嵌 webview 跳转或刷新。
+          toast.success((payload.kind ?? 'conversation') === 'agent'
+            ? '已引用该智能体；直接在犇马输入框发送消息即可对话'
+            : '已引用该会话；直接在犇马输入框发送消息即可');
         } catch {
           // Malformed payload: ignore.
         }
@@ -496,7 +452,7 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
   );
 
   return (
-    <div className={cn('relative h-full w-full min-h-0 min-w-0 bg-background', !visible && 'invisible pointer-events-none')}>
+    <div className={cn('relative flex h-full w-full min-h-0 min-w-0 flex-col bg-background', !visible && 'invisible pointer-events-none')}>
       <ContextPanelHeaderToolbar>
         <div className="flex min-w-0 flex-1 items-center gap-1 pe-1">
           <div className="flex min-w-0 items-center gap-1.5 ps-1.5 pe-1">
@@ -509,42 +465,16 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
           </div>
         </div>
       </ContextPanelHeaderToolbar>
-      {forwardTarget ? (
-        <div className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/40 px-2 py-1.5">
-          <span className="truncate text-[11px] text-muted-foreground" title={forwardTarget.title}>
-            → {forwardTarget.title}
-          </span>
-          <input
-            value={forwardText}
-            onChange={(e) => setForwardText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                void handleForward();
-              }
-            }}
-            placeholder={forwardBusy ? '发送中…' : '发送消息到该智能体（虾说）…'}
-            className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-[var(--interactive-focus-ring)]"
-          />
-          <Button
-            type="button"
-            variant="default"
-            size="xs"
-            disabled={forwardBusy || forwardText.trim() === ''}
-            onClick={() => void handleForward()}
-          >
-            {forwardBusy ? '…' : '发送'}
-          </Button>
-        </div>
-      ) : null}
       {src ? (
-        <webview
-          ref={attachWebview}
-          src={src}
-          partition={BROWSER_PARTITION}
-          allowpopups
-          style={{ width: '100%', height: '100%', border: 'none' }}
-        />
+        <div className="min-h-0 min-w-0 flex-1">
+          <webview
+            ref={attachWebview}
+            src={src}
+            partition={BROWSER_PARTITION}
+            allowpopups
+            style={{ width: '100%', height: '100%', border: 'none' }}
+          />
+        </div>
       ) : null}
     </div>
   );

@@ -36,10 +36,11 @@ const workspaceState = (state: PlatformIdentitySession): PlatformIdentitySession
 // this window's record would otherwise keep refusing the bearer it started
 // with, and the gate could only offer "refresh" forever.
 const RUNTIME_CREDENTIAL_ERROR = 'platform_runtime_auth_required';
-// No answer from the account service: offline, backend still starting, or the
-// gateway is down. None of these is a statement about the signed-in user.
+// No authoritative answer from the account service: offline, backend still
+// starting, gateway down, rate limited, or a refused non-auth refresh action.
+// None of these is a statement that the signed-in user must sign in again.
 const unreachablePlatform = (cause: unknown): boolean => cause instanceof PlatformAccountError
-  && ['platform_unavailable', 'platform_access_unavailable'].includes(cause.code);
+  && ['platform_unavailable', 'platform_access_unavailable', 'rate_limited', 'platform_account_forbidden'].includes(cause.code);
 
 const readIdentity = async (renewCredential: boolean, current: () => boolean): Promise<PlatformIdentitySession> => {
   try {
@@ -202,7 +203,8 @@ export const PlatformAccountGate: React.FC<React.PropsWithChildren<{ bootstrapRu
       if (delay > 0) {
         timer = setTimeout(expire, Math.min(delay, 2_147_483_647));
       } else {
-        setState((current) => current?.status === 'signed-in' && current.expiresAt === expiresAt ? workspaceState(current) : current);
+        // Ask the server to renew the session with its refresh token before
+        // replacing the mounted workspace with the re-authentication overlay.
         void refresh();
       }
     };

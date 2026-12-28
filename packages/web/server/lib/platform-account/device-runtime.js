@@ -17,7 +17,25 @@ const upstreamSession = z.object({
   accessTier: z.enum(['free', 'paid']).default('paid'),
   usageMode: z.enum(['included', 'paid']).default('paid'),
 });
-const credential = z.object({ accessToken: z.string().min(1), expiresAt: z.iso.datetime({ offset: true }) });
+const credential = z.object({
+  accessToken: z.string().min(1),
+  expiresAt: z.iso.datetime({ offset: true }),
+  refreshToken: z.string().min(1).optional(),
+  refreshExpiresAt: z.iso.datetime({ offset: true }).optional(),
+});
+const oauthRefreshResponse = z.object({
+  access_token: z.string().min(1),
+  token_type: z.string().optional(),
+  expires_in: z.number().int().positive().optional(),
+  expires_at: z.iso.datetime({ offset: true }),
+  refresh_token: z.string().min(1),
+  refresh_expires_in: z.number().int().positive().optional(),
+  refresh_expires_at: z.iso.datetime({ offset: true }),
+  user_id: z.string().min(1).optional(),
+  account_id: z.string().min(1).optional(),
+  app_id: z.string().min(1).optional(),
+  scope: z.string().optional(),
+});
 const authorizationId = z.string().min(1).max(128);
 const nativeAccountRequired = z.object({
   status: z.literal('account_required'), authorizationId, user,
@@ -81,7 +99,7 @@ const nativeVerificationChallenge = z.object({
 });
 const nativeRetryAfter = z.number().int().positive().max(86_400);
 const registrationUsername = z.string().regex(/^[a-z][a-z0-9_-]{1,63}$/);
-const loginUsername = z.string().trim().regex(/^[A-Za-z0-9_.-]{1,128}$/);
+const loginUsername = z.string().trim().regex(/^[A-Za-z0-9_.@+-]{1,128}$/);
 const loginEmail = z.string().trim().max(254).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/);
 const loginPhone = z.string().trim().regex(/^[+\d][\d\s\-()]{6,31}$/);
 const passwordLoginInput = z.object({
@@ -214,7 +232,15 @@ const parseResponse = (schema, value) => {
 };
 const signedOut = { status: 'signed-out', deviceAccount: true };
 const freshness = 60_000;
+const REFRESH_LEEWAY_MS = 5 * 60_000;
+const TRANSIENT_REFRESH_RETRY_MS = 5_000;
 const nativeAuthorizationLifetime = 5 * 60_000;
+const retryAfterFrom = (body, header) => {
+  const bodyValue = nativeRetryAfter.safeParse(body?.retry_after);
+  if (bodyValue.success) return bodyValue.data;
+  const headerValue = nativeRetryAfter.safeParse(Number(header));
+  return headerValue.success ? headerValue.data : undefined;
+};
 
 export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchImpl = fetch, now = Date.now }) {
   const origin = new URL(env.OPENCHAMBER_UNIHUB_API_URL || 'https://unihub.quukk.com');
@@ -236,6 +262,15 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     sessions.delete(key);
     store.remove(key);
   };
+  const forgetIfCurrent = (key, session) => {
+    if (sessions.get(key) === session) forget(key);
+  };
+  const authSessionFor = (grant) => createHash('sha256').update(grant.accessToken).digest('hex');
+  const accessValid = (grant) => Date.parse(grant.expiresAt) > now();
+  const refreshUsable = (grant) => Boolean(
+    grant.refreshToken && grant.refreshExpiresAt && Date.parse(grant.refreshExpiresAt) > now(),
+  );
+  const refreshDue = (grant) => refreshUsable(grant) && Date.parse(grant.expiresAt) - now() <= REFRESH_LEEWAY_MS;
   const sessionFor = (key) => {
     let session = sessions.get(key);
     if (!session) {
@@ -252,10 +287,10 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
         forget(key);
         return null;
       }
-      session = { grant: parsed.data };
+      session = { grant: parsed.data, authSession: authSessionFor(parsed.data) };
       sessions.set(key, session);
     }
-    if (Date.parse(session.grant.expiresAt) <= now()) {
+    if (!accessValid(session.grant) && !refreshUsable(session.grant)) {
       forget(key);
       return null;
     }
@@ -277,6 +312,26 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
       throw denied('platform_unavailable', 502);
     }
   }
+  async function oauthRequest(path, body) {
+    try {
+      const res = await fetchImpl(new URL(path, origin), {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        redirect: 'error',
+        signal: AbortSignal.timeout(15000),
+      });
+      let parsed = null;
+      try { parsed = await res.json(); } catch { parsed = null; }
+      return {
+        status: res.status,
+        body: parsed,
+        retryAfter: retryAfterFrom(parsed, res.headers.get('Retry-After')),
+      };
+    } catch {
+      throw denied('platform_unavailable', 502);
+    }
+  }
   const result = (reply) => {
     if (reply.status >= 200 && reply.status < 300) return reply.body;
     const code = z.string().regex(/^[a-z_]{1,64}$/).safeParse(reply.body?.error);
@@ -292,18 +347,140 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     if (sessions.get(key) !== session) throw denied('platform_session_changed', 409);
   };
 
+  function refreshGrant(key, session, { rejectedAccessToken } = {}) {
+    if (rejectedAccessToken && session.grant.accessToken !== rejectedAccessToken) return Promise.resolve(session);
+    if (session.refreshing) return session.refreshing;
+    const task = (async () => {
+      checkCurrent(key, session);
+      const current = session.grant;
+      const accessUsable = accessValid(current);
+      if (!refreshUsable(current)) {
+        if (rejectedAccessToken || !accessUsable) {
+          forgetIfCurrent(key, session);
+          throw denied('platform_session_expired', 401);
+        }
+        return session;
+      }
+      if (!rejectedAccessToken && accessUsable && Date.parse(current.expiresAt) - now() > REFRESH_LEEWAY_MS) {
+        return session;
+      }
+      if (session.refreshRetryAt && session.refreshRetryAt > now()) {
+        if (!rejectedAccessToken && accessUsable) return session;
+        throw session.refreshError ?? denied('platform_unavailable', 502);
+      }
+      let reply;
+      try {
+        reply = await oauthRequest('/oauth/token', {
+          grant_type: 'refresh_token',
+          client_id: appId,
+          refresh_token: current.refreshToken,
+        });
+      } catch (error) {
+        session.refreshRetryAt = now() + TRANSIENT_REFRESH_RETRY_MS;
+        session.refreshError = error;
+        throw error;
+      }
+      checkCurrent(key, session);
+      const failureCode = z.string().regex(/^[a-z_]{1,64}$/).safeParse(reply.body?.error);
+      if (reply.status === 401 || (reply.status === 400 && failureCode.success && failureCode.data === 'invalid_grant')) {
+        forgetIfCurrent(key, session);
+        throw denied('platform_session_expired', 401);
+      }
+      if (reply.status === 429) {
+        const error = new PlatformAccountError('rate_limited', 429, undefined, undefined, reply.retryAfter);
+        session.refreshRetryAt = now() + (reply.retryAfter ?? 15) * 1000;
+        session.refreshError = error;
+        throw error;
+      }
+      if (reply.status === 403) {
+        const error = denied('platform_account_forbidden', 403);
+        session.refreshRetryAt = now() + 15_000;
+        session.refreshError = error;
+        throw error;
+      }
+      if (reply.status < 200 || reply.status >= 300) {
+        const error = reply.status >= 500
+          ? denied('platform_unavailable', 502)
+          : new PlatformAccountError(
+              failureCode.success ? failureCode.data : 'platform_unavailable',
+              reply.status,
+              undefined,
+              undefined,
+              reply.retryAfter,
+            );
+        session.refreshRetryAt = now() + TRANSIENT_REFRESH_RETRY_MS;
+        session.refreshError = error;
+        throw error;
+      }
+      const parsed = parseResponse(oauthRefreshResponse, reply.body);
+      if ((parsed.app_id && parsed.app_id !== appId)
+        || (parsed.user_id && session.verified && parsed.user_id !== session.verified.user.id)) {
+        forgetIfCurrent(key, session);
+        throw denied('platform_response_invalid', 502);
+      }
+      const nextGrant = {
+        accessToken: parsed.access_token,
+        expiresAt: parsed.expires_at,
+        refreshToken: parsed.refresh_token,
+        refreshExpiresAt: parsed.refresh_expires_at,
+      };
+      if (Date.parse(nextGrant.expiresAt) <= now() || Date.parse(nextGrant.refreshExpiresAt) <= now()) {
+        forgetIfCurrent(key, session);
+        throw denied('platform_session_expired', 401);
+      }
+      store.write(key, nextGrant);
+      checkCurrent(key, session);
+      if (session.verified) {
+        session.verified = {
+          ...session.verified,
+          accountId: parsed.account_id ?? session.verified.accountId,
+          expiresAt: parsed.expires_at,
+        };
+      }
+      session.grant = nextGrant;
+      delete session.refreshRetryAt;
+      delete session.refreshError;
+      return session;
+    })();
+    session.refreshing = task;
+    void task.finally(() => { if (session.refreshing === task) delete session.refreshing; }).catch(() => {});
+    return task;
+  }
+
+  async function ensureFreshGrant(key, session) {
+    if (!accessValid(session.grant) && !refreshUsable(session.grant)) {
+      forgetIfCurrent(key, session);
+      throw denied('platform_session_expired', 401);
+    }
+    if (!refreshDue(session.grant)) return;
+    try {
+      await refreshGrant(key, session);
+    } catch (error) {
+      if (accessValid(session.grant) && error instanceof PlatformAccountError
+        && ['platform_unavailable', 'rate_limited', 'platform_account_forbidden'].includes(error.code)) return;
+      throw error;
+    }
+  }
+
   function verify(key, session) {
     if (session.verifying) return session.verifying;
     session.verifying = (async () => {
-      const reply = await request('session?appId=' + appId, 'GET', undefined, session.grant.accessToken);
+      await ensureFreshGrant(key, session);
+      let reply = await request('session?appId=' + appId, 'GET', undefined, session.grant.accessToken);
       checkCurrent(key, session);
+      if (reply.status === 401) {
+        await refreshGrant(key, session, { rejectedAccessToken: session.grant.accessToken });
+        checkCurrent(key, session);
+        reply = await request('session?appId=' + appId, 'GET', undefined, session.grant.accessToken);
+        checkCurrent(key, session);
+      }
       if (reply.status === 401 || reply.status === 403) {
-        forget(key);
+        forgetIfCurrent(key, session);
         throw denied('platform_session_expired', 401);
       }
       const verified = upstreamSession.parse(result(reply));
       if (Date.parse(verified.expiresAt) <= now() || (session.verified && verified.user.id !== session.verified.user.id)) {
-        forget(key);
+        forgetIfCurrent(key, session);
         throw denied('platform_session_expired', 401);
       }
       session.verified = verified;
@@ -343,7 +520,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     return attempt;
   };
   const persistGrant = (key, grant, attempt, expectedAuthorizationId) => {
-    const session = { grant };
+    const session = { grant, authSession: authSessionFor(grant) };
     store.write(key, grant);
     sessions.set(key, session);
     return (async () => {
@@ -364,7 +541,13 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     checkNativeAttempt(key, attempt, expectedAuthorizationId);
     const response = parseResponse(schema, result(reply));
     if (response.status === 'issued') {
-      return persistGrant(key, { accessToken: response.accessToken, expiresAt: response.expiresAt }, attempt, expectedAuthorizationId);
+      const issuedGrant = {
+        accessToken: response.accessToken,
+        expiresAt: response.expiresAt,
+      };
+      if (response.refreshToken) issuedGrant.refreshToken = response.refreshToken;
+      if (response.refreshExpiresAt) issuedGrant.refreshExpiresAt = response.refreshExpiresAt;
+      return persistGrant(key, issuedGrant, attempt, expectedAuthorizationId);
     }
     attempt.authorizationId = response.authorizationId;
     return response;
@@ -472,11 +655,19 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     try {
       return await nativeExchange(key, attempt, null, 'native/login', upstreamBody, nativeLoginResult);
     } catch (error) {
+      let failure = error;
+      if (failure instanceof PlatformAccountError && failure.code === 'invalid_request' && upstreamBody.identifier !== undefined) {
+        try {
+          return await nativeExchange(key, attempt, null, 'native/login', { username: raw, password: parsed.password }, nativeLoginResult);
+        } catch (fallbackError) {
+          failure = fallbackError;
+        }
+      }
       if (attempts.get(key) === attempt) attempts.delete(key);
-      if (error instanceof PlatformAccountError && error.code === 'user_not_found') {
+      if (failure instanceof PlatformAccountError && failure.code === 'user_not_found') {
         throw denied('invalid_credentials', 401);
       }
-      throw error;
+      throw failure;
     }
   }
 
@@ -560,16 +751,29 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
   function actor(identity) {
     const key = keyFor(identity);
     const session = sessions.get(key);
-    if (!session?.verified || Date.parse(session.verified.expiresAt) <= now() || session.checked + 2 * freshness <= now()) {
+    if (!session?.verified) {
       throw denied('platform_session_expired', 401);
     }
-    if (session.checked + freshness <= now() && !session.verifying && (!session.retryAt || session.retryAt <= now())) {
+    const verifiedExpiresAt = Date.parse(session.verified.expiresAt);
+    const refreshExpiresAt = session.grant.refreshToken && session.grant.refreshExpiresAt
+      ? Date.parse(session.grant.refreshExpiresAt)
+      : NaN;
+    const refreshStillValid = Number.isFinite(refreshExpiresAt) && refreshExpiresAt > now();
+    const effectiveExpiresAt = verifiedExpiresAt > now() ? verifiedExpiresAt : (refreshStillValid ? refreshExpiresAt : 0);
+    if (effectiveExpiresAt <= now()) {
+      forgetIfCurrent(key, session);
+      throw denied('platform_session_expired', 401);
+    }
+    if ((session.checked + freshness <= now() || refreshDue(session.grant))
+      && !session.verifying && !session.refreshing
+      && (!session.retryAt || session.retryAt <= now())
+      && (!session.refreshRetryAt || session.refreshRetryAt <= now())) {
       session.retryAt = now() + 5000;
       void verify(key, session).catch(() => {});
     }
     return {
       actingUserId: session.verified.user.id, billingAccountId: session.verified.accountId,
-      authSession: createHash('sha256').update(session.grant.accessToken).digest('hex'), expiresAt: Date.parse(session.verified.expiresAt),
+      authSession: session.authSession ?? authSessionFor(session.grant), expiresAt: effectiveExpiresAt,
       accessTier: session.verified.accessTier, usageMode: session.verified.usageMode,
     };
   }
@@ -577,16 +781,30 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     const key = keyFor(identity);
     const session = sessionFor(key);
     if (!session) throw denied('platform_session_expired', 401);
-    if (force || !session.verified || session.checked + freshness <= now()) await verify(key, session);
+    if (force) await verify(key, session);
+    else {
+      await ensureFreshGrant(key, session);
+      if (!session.verified || session.checked + freshness <= now()) await verify(key, session);
+    }
     return actor(identity);
   }
 
   async function sessionRequest(key, session, endpoint, method, body, readImage) {
-    const reply = await request(endpoint, method, body, session.grant.accessToken, readImage);
+    await ensureFreshGrant(key, session);
+    checkCurrent(key, session);
+    let usedToken = session.grant.accessToken;
+    let reply = await request(endpoint, method, body, usedToken, readImage);
     checkCurrent(key, session);
     if (reply.status === 401) {
-      forget(key);
-      throw denied('platform_session_expired', 401);
+      await refreshGrant(key, session, { rejectedAccessToken: usedToken });
+      checkCurrent(key, session);
+      usedToken = session.grant.accessToken;
+      reply = await request(endpoint, method, body, usedToken, readImage);
+      checkCurrent(key, session);
+      if (reply.status === 401) {
+        forgetIfCurrent(key, session);
+        throw denied('platform_session_expired', 401);
+      }
     }
     return reply;
   }
@@ -630,10 +848,16 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     attempts.delete(key);
     const session = sessionFor(key);
     if (session) {
+      const grant = session.grant;
       // The local client must be able to sign out even while UniHub is offline.
       // This bearer stays on this server. Upstream bounds its remaining lifetime.
       forget(key);
-      await request('logout', 'POST', {}, session.grant.accessToken).catch(() => {});
+      await Promise.all([
+        request('logout', 'POST', {}, grant.accessToken).catch(() => {}),
+        grant.refreshToken
+          ? oauthRequest('/oauth/revoke', { client_id: appId, token: grant.refreshToken }).catch(() => {})
+          : Promise.resolve(),
+      ]);
     }
     return signedOut;
   }
@@ -671,7 +895,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
       return { status: 'signed-out', centralUserId: null, url: directUrl };
     }
     try {
-      if (!session.verified || session.checked + freshness <= now()) {
+      if (!session.verified || session.checked + freshness <= now() || !accessValid(session.grant)) {
         await verify(key, session);
       }
       checkCurrent(key, session);
@@ -720,7 +944,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     const session = sessionFor(key);
     if (!session) return null;
     try {
-      if (!session.verified || session.checked + freshness <= now()) await verify(key, session);
+      if (!session.verified || session.checked + freshness <= now() || !accessValid(session.grant)) await verify(key, session);
       checkCurrent(key, session);
     } catch (error) {
       if (error instanceof PlatformAccountError && (error.code === 'platform_session_expired' || error.code === 'platform_session_changed')) {

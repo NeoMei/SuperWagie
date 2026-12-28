@@ -65,6 +65,11 @@ authorization owns access enforcement independently of these React gates.
 - Runtime switching clears the displayed identity and rejects old responses.
   Confirmed logout and account-expiry responses invalidate the gate immediately;
   session expiry and focus checks also return it to the login screen.
+- A signed-in expiry timer asks the server to renew the session before showing
+  re-authentication. A later server-issued expiry keeps the mounted workspace in
+  place; an expired server identity or explicit `signed-out` / `expired` result
+  shows the overlay or unmounts the application. Refresh tokens and access tokens
+  remain server-side.
 - Session gate asynchronous identity checks require the captured runtime instance
   and endpoint. Switching instances permanently invalidates earlier captures,
   including a return to the same endpoint and runtime key. Same-instance

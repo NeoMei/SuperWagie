@@ -60,6 +60,7 @@ This module owns UniHub browser and JSON login, registration, the global user ga
 - With the platform enabled, the managed server installs `access-gate.js` before bootstrap route registration. Every `/api/*` business request and every host WebSocket upgrade must carry a validated UniHub actor. Identity, runtime pairing, discovery and health metadata remain exact bootstrap exceptions; the GET-only preview, guest-file and guest OAuth callback paths carry their own capability and are validated by their owning routes. Missing configuration, external OpenCode, expired sessions and unsupported runtimes fail closed.
 - `GET /api/platform-account/session` returns only the verified identity status, public user and expiry. Password login returns this same contract. Financial projection has a separate request, so unavailable balances cannot prevent a valid user from entering the app. The renderer defers workspace bootstrap and app mounting until identity is verified or the server authoritatively reports standalone mode.
 - Native password login, account authorization and MFA exchange fixed JSON bodies with `/api/device/native/login`, `/api/device/native/authorize` and `/api/device/native/mfa`. `account_required` and `mfa_required` preserve their public challenge without creating or publishing a session. Only an `issued` grant enters the existing encrypted store and verified-session pipeline. Passwords, MFA codes and access tokens never enter URLs or logs, and access tokens never enter renderer responses.
+- Device grants may also carry an opaque `refreshToken` and absolute `refreshExpiresAt`; those stay only in the encrypted device credential file and never reach the renderer. Before the access token enters its final five minutes, or after an upstream 401, the runtime performs one single-flight public-client `POST /oauth/token` refresh per session, atomically replaces the stored grant and retries the request once. Only `invalid_grant` or an expired refresh deadline clears the session; rate limits, 403 account errors and transient failures keep the refresh token for a later retry. Logout clears local state and additionally calls `POST /oauth/revoke` to revoke the refresh-token family. Account refresh failures never expose tokens to the browser.
 - The access gate admits the exact native authorization and MFA POST continuations before a session exists. Other business APIs still require a verified actor.
 - A native authorization ID belongs to the runtime identity that started password login. Account selection and MFA must continue that same 5 minute attempt. A newer login, an authorization ID returned by MFA, attempt expiry and logout invalidate the previous ID before any issued grant can be persisted. Native registration uses `/api/device/native/register` with the configured app ID and caller's stable idempotency key. Its `UNKNOWN` result remains HTTP 202.
 - Attempt ownership is checked again after asynchronous grant verification. An obsolete grant is removed before it can become the authoritative session or unlock a replacement login.
@@ -145,14 +146,24 @@ A single timer checks active connections once per second against the account run
 ### Why the backend session store is encrypted and bounded
 
 The repository has no shared protected OS credential store, while the managed
-web and desktop backends need the same restart behavior. The session store keeps
- an encrypted access-token session and, for approved clients, its opaque refresh
- token under the existing data directory, keyed by a hash of the validated
- runtime identity. The access token remains bounded to 1 hour; renewal happens
- through UniHub's one-use rotating refresh grant, never by extending an access
- token or storing a provider password. Desktop uses its existing device identity
- to select its independent platform session. Native login uses local JSON forms;
- the system-browser device flow remains available through its compatibility routes.
+web and desktop backends need the same restart behavior. The encrypted stores keep
+an access-token session and, for approved clients, its opaque refresh token under
+the existing data directory, keyed by a hash of the validated runtime identity.
+The access token remains bounded to 1 hour; renewal happens through UniHub's
+one-use rotating refresh grant, never by extending an access token or storing a
+provider password. Desktop uses its existing device identity to select its
+independent platform session. Native login uses local JSON forms; the
+system-browser device flow remains available through its compatibility routes.
+
+### Why device refresh token rotation stays behind the runtime
+
+The renderer receives only public identity and expiry, so one server-side
+single-flight owner performs every refresh-token rotation and request retry.
+Two renderer callers, or a refresh timer racing a business request, therefore
+cannot replay one rotating token and trigger family-wide reuse detection. A
+transient refresh failure keeps the mounted workspace and stored refresh token
+until a later retry; only an authoritative `invalid_grant`, 401 refresh response
+or elapsed refresh deadline returns the user to sign-in.
 
 ### Why native device login shares the existing grant pipeline
 
