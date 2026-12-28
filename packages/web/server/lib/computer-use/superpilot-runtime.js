@@ -3185,7 +3185,7 @@ export const createSuperPilotRuntime = ({
           '你是犇马领航伴侣（SuperPilot）的通用桌面与浏览器视觉规划智能体（Set-of-Mark Multimodal ReAct Agent）。\n'
           + '截图仅对无文字或重名控件作稀疏标注，完整编号见控件表。优先处理 modal 弹窗，再看 main 主区、toolbar 工具栏和 sidebar 侧栏。\n'
           + '请结合用户意图自主推理、拆解动作并在正确位置执行正确操作，只输出严格合法单行或多行 JSON（不要 Markdown 代码块；JSON 字符串内部若需引用词语请一律用单引号 \'\' 或中文书名号/引号「」，严禁在 JSON 字符串值内部裸写未转义的英文双引号 "）：\n'
-          + '{"intent":"execute|answer|ignore_ambient","thought":"简明观察与推理（80字内）","expected_change":"本步执行后预期的界面/数值变化（30字内）","plan_steps":["仅第1步输出完整拆解步骤，第2步起留空数组[]"],"memory_note":"需跨窗口记住的已读信息（无则留空）","done":false,"step_label":"本步简述","actions":[{"type":"click_menu|click|double_click|right_click|type_into|type|delete_line|delete_text|press|scroll|drag|hover|modifier_click|clipboard_get|clipboard_set|focus_window|open_app|activate_app|open_url|web_click|web_fill|web_select|web_press|set_value|select|point|overlay_circle|overlay_clear|wait|none","menu":"","ref_id":"","value":"","window_id":0,"modifiers":[],"to_point":[],"to_target_id":0,"target_id":0,"target_desc":"","point":[],"name":"","url":"","text":"","mode":"chars","count":1,"replace":false,"press_enter":false,"keys":"","direction":"down","amount":5}],"reply":"完成后给用户的自然口语汇报"}\n'
+          + '{"intent":"execute|answer|ignore_ambient","thought":"简明观察与推理（80字内）","expected_change":"本步执行后预期的界面/数值变化（30字内）","plan_steps":["仅第1步输出完整拆解步骤，第2步起留空数组[]"],"memory_note":"需跨窗口记住的已读信息（无则留空）","done":false,"step_label":"本步简述","actions":[{"type":"click_menu|click|double_click|right_click|type_into|type|append_line|delete_line|delete_text|press|scroll|drag|hover|modifier_click|clipboard_get|clipboard_set|focus_window|open_app|activate_app|open_url|web_click|web_fill|web_select|web_press|set_value|select|point|overlay_circle|overlay_clear|wait|none","menu":"","ref_id":"","value":"","window_id":0,"modifiers":[],"to_point":[],"to_target_id":0,"target_id":0,"target_desc":"","point":[],"name":"","url":"","text":"","mode":"chars","count":1,"replace":false,"press_enter":false,"keys":"","direction":"down","amount":5}],"reply":"完成后给用户的自然口语汇报"}\n'
           + (allowLocalTool ? '常规操作无法完成时可单独申请一次人工审批，type 为 local_tool，tool 仅允许 {"kind":"jxa_focus 或 applescript_focus","owner":"用户点名的应用","pid":可见进程号}、{"kind":"shortcut","name":"用户用引号指定的快捷指令名"}、{"kind":"browser_open","url":"用户明确给出的 HTTPS 网址"}。严禁提交代码。\n' : '')
           + 'drag 起点用 target_id 或 point，终点用 to_target_id 或 to_point，均限同一窗口。hover 悬停展开菜单后重新观察。modifier_click 用 modifiers 数组选择 cmd 或 shift。scroll 方向支持 left/right/up/down。切换应用到前台优先用 activate_app(name)；focus_window 仅用于同应用多窗口精确前置（填可见 window_id）。仅用户明确要求时用 clipboard_get 在本机显示，或 clipboard_set(text) 写入。每次只安排一个这类动作。\n'
           + '带 AX 标志的控件优先用 target_id 操作。set_value 仅设置空输入框或按要求替换，select 通过 value 选择下拉项。追加文字用 type_into。\n'
@@ -3206,7 +3206,7 @@ export const createSuperPilotRuntime = ({
           + '   - 必须通过窗口内的新建按钮（如 `+` / 新建图标）或系统通用新建快捷键 `{"type":"press","keys":"cmd+n"}` 创建新页；若窗口侧边栏当前处于搜索框过滤状态（搜索框右侧有「清空」或 `×` 遮住了主列表与新建按钮）或处于单篇子视图而找不到新建按钮，先点击搜索框右侧的「清空 / `×`」编号、点击顶部面包屑上级目录返回主列表、或发送 `cmd+n`！\n'
           + '   - **严禁在未进入空白新页前写字**：在执行任何 `type_into` / `type` 之前，必须核对当前编辑区是否已是全新空白页（标题/正文为空或“无标题/Untitled”）！如果画面上依然显示着此前的旧文档标题与旧正文，说明还没有真正新建成功，绝对禁止往旧文档上写字，必须继续完成新建流程！\n'
           + '   - **通用保存与防重复输入**：在任何桌面或网页文档/笔记软件中执行“保存”时，若界面无明确文字为“保存 / Save”的按钮，统一发送快捷键 `{"type":"press","keys":"cmd+s"}`，**严禁**乱点工具栏上的“插入 / 格式 / 更多”等无关按钮充当保存！一旦截图或控件 `val` 中已出现写好的标题与正文，**严禁**再次向编辑区重复二次写入相同正文（若有误打开的菜单按 `escape` 关闭即可）！\n'
-          + '   - **在已有行末尾追加新行**：点击已有文字行只会把光标落到行中间，直接回车会劈开原文！务必按顺序执行：点击最后一行 → `{"type":"press","keys":"cmd+right"}`（跳到行尾）→ `{"type":"press","keys":"enter"}`（新建一行）→ `{"type":"type","text":"..."}`（**勿用** `type_into` 重新点击旧行编号；点击文字行后画面无像素变化属正常聚焦，勿重复点击同一行！）。\n'
+          + '   - **在已有行末尾追加新行（优先单步原子原语 `append_line`）**：执行 `{"type":"append_line","target_id":最后一行编号或0,"point":[最后一行文字中心x,y],"text":"新行内容"}`（系统自动点击该行 → `cmd+right` 到行尾 → `enter` 新建一行 → 输入新内容，绝不劈开原文！）；若需手动分步，也务必按 `click → cmd+right → enter → type` 顺序执行，点击文字行后无像素变化属正常聚焦，勿重复点击同一行。\n'
           + '5. 【跨窗口记忆与完成视觉校验】：跨软件搬运信息时，看到源信息立即写入 `"memory_note"`；只有当用户要求的**所有子步骤都已执行，且在最新截图中亲眼确认结果已生效**时，才设 `"done": true, "actions": [{"type": "none"}]` 并给出准确 `"reply"`！\n'
           + '6. 【删除一行、删除文字与删除文件的通用操作规范】：当用户明确要求删除时：\n'
           + '   - **删除某一行文字**：执行 `{"type": "delete_line", "target_id": 该行独立编号或0, "point": [该行文字视觉中心x, y]}`（系统自动在该行三击整行选中并单次退格删除整行；注意若目标行位于一个多行大编辑框内部，务必在 `"point"` 填入该行文字自身的视觉坐标而不要落到大编辑框空白处！）；\n'
@@ -3501,7 +3501,7 @@ export const createSuperPilotRuntime = ({
           const hasTargetDesc = Boolean(act.target_desc?.trim && act.target_desc.trim().length >= 2);
           const shouldRefineWithGrounder =
             !viaSom
-            && ['click', 'double_click', 'triple_click', 'right_click', 'type_into', 'delete_line', 'delete_text'].includes(actType)
+            && ['click', 'double_click', 'triple_click', 'right_click', 'type_into', 'append_line', 'delete_line', 'delete_text'].includes(actType)
             && Boolean(snap?.jpeg_b64)
             && (
               (hasTargetDesc && (useSystem2Thinking || hasMissingCoords || hasTargetCrop))
@@ -3534,7 +3534,7 @@ export const createSuperPilotRuntime = ({
             : (grounderRefinedBadge ? `[Grounder@[${nx},${ny}]]` : '');
 
           // Never click screen origin `(0, 0)` when model omitted both `target_id` and meaningful `point`!
-          const requiresPoint = ['click', 'double_click', 'triple_click', 'right_click', 'type_into', 'delete_line', 'point'].includes(actType)
+          const requiresPoint = ['click', 'double_click', 'triple_click', 'right_click', 'type_into', 'append_line', 'delete_line', 'point'].includes(actType)
             || (actType === 'delete_text' && /^(line|word)$/i.test(act.mode));
           if (requiresPoint && !viaSom && nx <= 8 && ny <= 8) {
             executedHistory.push(`${step}.跳过无效原点坐标(0,0)，请指定控件表中的 target_id 或目标行 point`);
@@ -3582,7 +3582,7 @@ export const createSuperPilotRuntime = ({
 
           // Hard guard: never autonomously click, type, or press keys inside Antigravity / SuperWagie unless explicitly named!
           if (
-            ['drag', 'hover', 'modifier_click', 'scroll', 'click_menu', 'click', 'double_click', 'triple_click', 'right_click', 'type', 'type_into', 'set_value', 'select', 'delete_line', 'delete_text', 'press'].includes(actType)
+            ['drag', 'hover', 'modifier_click', 'scroll', 'click_menu', 'click', 'double_click', 'triple_click', 'right_click', 'type', 'type_into', 'append_line', 'set_value', 'select', 'delete_line', 'delete_text', 'press'].includes(actType)
             && isSelfOrProtectedIDE(activeTargetOwner, goal)
           ) {
             finalSummary = `检测到当前目标窗口位于开发环境「${activeTargetOwner}」，为防止误注入消息已停止自动键入；如需在此窗口输入请明确点名。`;
@@ -3598,7 +3598,7 @@ export const createSuperPilotRuntime = ({
           }
 
           // In Guide mode (`画笔教学`), convert mutating GUI actions into visual step-by-step teaching overlays!
-          if (currentMode === 'guide' && ['drag', 'hover', 'modifier_click', 'set_value', 'select', 'scroll', 'click_menu', 'click', 'type_into', 'delete_line', 'delete_text', 'double_click', 'right_click', 'type', 'press'].includes(actType)) {
+          if (currentMode === 'guide' && ['drag', 'hover', 'modifier_click', 'set_value', 'select', 'scroll', 'click_menu', 'click', 'type_into', 'append_line', 'delete_line', 'delete_text', 'double_click', 'right_click', 'type', 'press'].includes(actType)) {
             keepHudAnnotationVisible = true;
             await rpcCall('pilot.hud_draw', {
               op: 'cursor',
@@ -3757,6 +3757,41 @@ export const createSuperPilotRuntime = ({
                 text: `${stepLabel}（已在 ${targetRefTag || `(${px}, ${py})`} ${shouldReplaceSingleLine ? '替换' : '聚焦'}写入「${payloadToType.slice(0, 32)}」${act.press_enter ? ' + 回车' : ''}）`,
               });
             }
+          } else if (actType === 'append_line') {
+            const payloadToAppend = String(act.text ?? '');
+            if (!payloadToAppend) {
+              reobserve = true;
+              break;
+            }
+            mutatedUiThisTurn = true;
+            lastGroundedTarget = { x: px, y: py, nx, ny, label: stepLabel, ownerName: activeTargetOwner, isInputTarget: true, at: Date.now() };
+            if (!suppressBgHudCursor) {
+              await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3400 }).catch(() => null);
+            }
+            const focusRep = await executeWithPoliteMouseYield({ commands: [`click ${px} ${py} left`], deterministic_only: true });
+            if (String(focusRep?.outcomes?.[0]?.detail || '').includes('human_mouse_busy')) {
+              finalSummary = '检测到你正在移动鼠标，小傻犇已自动礼让暂停追加行操作，不与你争抢光标。';
+              pushFeedItem({ kind: 'action', role: 'assistant', lane: '人机鼠标自动礼让', ok: true, text: finalSummary });
+              stoppedLoopEarly = true;
+              break;
+            }
+            if (!(await readyForInput(focusRep, somTarget))) break;
+            const eolRep = await executeNormalized({ commands: ['hotkey command+right'], deterministic_only: true });
+            if (!(await readyForInput(eolRep, somTarget))) break;
+            const nlRep = await executeNormalized({ commands: ['press return'], deterministic_only: true });
+            if (!(await readyForInput(nlRep, somTarget))) break;
+            const typeRep = await typeTextPreservingNewlines(payloadToAppend, { trailingEnter: Boolean(act.press_enter), field: somTarget });
+            if (!typeRep) break;
+            const out = typeRep?.outcomes?.[0];
+            executedHistory.push(`${step}.${stepLabel}${targetRefTag}(append_line:${out?.ok ? 'ok' : 'err'})`);
+            pushFeedItem({
+              kind: 'action',
+              role: 'assistant',
+              lane: `Skydive 闭环执行 · 第 ${step} 步`,
+              tierBadge: `⚡ 原子行尾追加 · ${lastResolvedUniHubMeta?.fastModel || 'deepseek-flash'}`,
+              ok: Boolean(out?.ok ?? true),
+              text: `${stepLabel}（已在 ${targetRefTag || `(${px}, ${py})`} 末尾换行写入「${payloadToAppend.slice(0, 32)}」）`,
+            });
           } else if (actType === 'delete_line') {
             mutatedUiThisTurn = true;
             lastGroundedTarget = { x: px, y: py, nx, ny, label: stepLabel, ownerName: activeTargetOwner, isInputTarget: true, at: Date.now() };

@@ -1259,7 +1259,7 @@ describe('computer-use config ownership', () => {
       platform: 'darwin', arch: 'arm64',
       env: {
         ...process.env, HOME: root, OPENCHAMBER_RUNTIME: 'desktop',
-        SUPERPILOT_HUD_DISABLED: '1', SUPERPILOT_TTS_DISABLED: '1',
+        SUPERPILOT_HUD_DISABLED: '1', SUPERPILOT_TTS_DISABLED: '1', SUPERPILOT_LOCAL_ASR_DISABLED: '1',
         OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir,
       },
       ...makeMcpStore(),
@@ -1451,7 +1451,7 @@ describe('computer-use config ownership', () => {
       platform: 'darwin', arch: 'arm64',
       env: {
         ...process.env, HOME: root, OPENCHAMBER_RUNTIME: 'desktop',
-        SUPERPILOT_HUD_DISABLED: '1', SUPERPILOT_TTS_DISABLED: '1',
+        SUPERPILOT_HUD_DISABLED: '1', SUPERPILOT_TTS_DISABLED: '1', SUPERPILOT_LOCAL_ASR_DISABLED: '1',
         OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir,
       },
       ...makeMcpStore(),
@@ -1541,7 +1541,7 @@ describe('computer-use config ownership', () => {
       arch: 'arm64',
       env: {
         ...process.env, HOME: root, OPENCHAMBER_RUNTIME: 'desktop',
-        SUPERPILOT_HUD_DISABLED: '1', SUPERPILOT_TTS_DISABLED: '1',
+        SUPERPILOT_HUD_DISABLED: '1', SUPERPILOT_TTS_DISABLED: '1', SUPERPILOT_LOCAL_ASR_DISABLED: '1',
         OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir,
       },
       ...makeMcpStore(),
@@ -1633,7 +1633,7 @@ describe('computer-use config ownership', () => {
       arch: 'arm64',
       env: {
         ...process.env, HOME: root, OPENCHAMBER_RUNTIME: 'desktop',
-        SUPERPILOT_HUD_DISABLED: '1', SUPERPILOT_TTS_DISABLED: '1',
+        SUPERPILOT_HUD_DISABLED: '1', SUPERPILOT_TTS_DISABLED: '1', SUPERPILOT_LOCAL_ASR_DISABLED: '1',
         OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir,
       },
       ...makeMcpStore(),
