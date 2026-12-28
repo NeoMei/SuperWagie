@@ -1434,6 +1434,97 @@ describe('computer-use config ownership', () => {
     }
   });
 
+  it('requires a directed stop when SenseVoice is unavailable but stop_words_ready is true', async () => {
+    const dir = fileURLToPath(new URL('../../../../electron/resources/superpilot', import.meta.url));
+    if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(path.join(dir, 'superpilot'))) return;
+    const root = makeTempRoot();
+    const events = new EventEmitter();
+    const stops = [];
+    let partial = '今天天气真不错';
+    let currentEpoch = 1;
+    let hold = false;
+    let released = false;
+    const runtime = createComputerUseRuntime({
+      isDesktopHost: true,
+      openchamberDataDir: path.join(root, 'data'),
+      opencodeConfigDir: path.join(root, 'opencode-config'),
+      platform: 'darwin', arch: 'arm64',
+      env: {
+        ...process.env, HOME: root, OPENCHAMBER_RUNTIME: 'desktop',
+        SUPERPILOT_HUD_DISABLED: '1', SUPERPILOT_TTS_DISABLED: '1',
+        OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir,
+      },
+      ...makeMcpStore(),
+      superPilotOverrides: {
+        connect: (...args) => {
+          const socket = net.createConnection(...args);
+          const write = socket.write.bind(socket);
+          socket.write = (line, ...rest) => {
+            const { id, method, params } = JSON.parse(line);
+            if (hold && method === 'pilot.status') {
+              const result = {
+                ok: true,
+                local_engines: { sensevoice_ready: false, stop_words_ready: true },
+                voice_telemetry: { speech_active: true, barge_in_epoch: currentEpoch, partial_transcript: partial },
+              };
+              queueMicrotask(() => socket.emit('data', Buffer.from(JSON.stringify({ id, result }) + '\n')));
+              return true;
+            }
+            if (method === 'pilot.stop') {
+              stops.push(params.speech_epoch);
+              socket.once('data', (chunk) => events.emit('receipt', JSON.parse(chunk).result));
+            }
+            if (method === 'pilot.mic_control' || method === 'pilot.watch_control' || method === 'pilot.inspect_screen') {
+              if (hold && method === 'pilot.inspect_screen') {
+                socket.once('close', () => {
+                  released = true;
+                  events.emit('released');
+                });
+                events.emit('held');
+              } else {
+                queueMicrotask(() => socket.emit('data', Buffer.from(JSON.stringify({ id, result: {} }) + '\n')));
+              }
+              return true;
+            }
+            return write(line, ...rest);
+          };
+          return socket;
+        },
+        resolveUniHubBinding: async () => ({ apiKey: 'fixture', baseUrl: 'https://llmrouter.quukk.com/v1' }),
+        fetchImpl: async () => new Response('{}'),
+      },
+    });
+    const push = (amplitude) => runtime.superpilot.pushAudioChunk(
+      Buffer.from(new Int16Array(480).fill(amplitude).buffer).toString('base64'),
+    );
+    try {
+      await runtime.initializeAtStartup();
+      await runtime.superpilot.setVoiceSession({ active: true, hideHost: false });
+      const held = once(events, 'held', { signal: AbortSignal.timeout(5000) });
+      hold = true;
+      await runtime.superpilot.sendChat({ text: '分析当前屏幕所有细节并分六步整理', async: true });
+      await held;
+      for (let i = 0; i < 12; i += 1) await push(50);
+      for (let i = 0; i < 5; i += 1) await push(750);
+      await new Promise((resolve) => setTimeout(resolve, 260));
+      expect(stops).toEqual([]);
+      expect(released).toBe(false);
+
+      // Next epoch with a recognized stop keyword must still interrupt promptly.
+      for (let i = 0; i < 22; i += 1) await push(50);
+      currentEpoch = 2;
+      partial = '停止';
+      const signal = AbortSignal.timeout(1200);
+      const interrupted = Promise.all([once(events, 'receipt', { signal }), once(events, 'released', { signal })]);
+      for (let i = 0; i < 4; i += 1) await push(750);
+      const [[receipt]] = await interrupted;
+      expect(receipt).toMatchObject({ stopped: true, speech_epoch: 2 });
+      expect(stops).toEqual([2]);
+    } finally {
+      await runtime.stop();
+    }
+  });
+
   it('prioritizes a locally recognized spoken stop over a pending cloud transcription and its batch', async () => {
     const dir = fileURLToPath(new URL('../../../../electron/resources/superpilot', import.meta.url));
     if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(path.join(dir, 'superpilot'))) return;
@@ -2133,6 +2224,114 @@ describe('computer-use config ownership', () => {
       expect(r2.pid).toBeGreaterThan(0);
       expect(r2.mode).toBe('dry_run');
       expect(r2.ttsEnabled).toBe(false);
+    } finally {
+      await runtime.stop();
+    }
+  });
+
+  it('excludes models returning 403 even when listed in /v1/models and avoids redundant retries on 402/500', async () => {
+    const bundledSuperPilotDir = fileURLToPath(
+      new URL('../../../../electron/resources/superpilot', import.meta.url),
+    );
+    if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(path.join(bundledSuperPilotDir, 'superpilot'))) {
+      return;
+    }
+
+    const root = makeTempRoot();
+    let mode = '403_listed';
+    let apiKeyTag = 'shared';
+    const seenModels = [];
+    const seenSystemPrompts = [];
+    const runtime = createComputerUseRuntime({
+      isDesktopHost: true,
+      openchamberDataDir: path.join(root, 'data'),
+      opencodeConfigDir: path.join(root, 'opencode-config'),
+      platform: 'darwin',
+      arch: 'arm64',
+      env: {
+        ...process.env,
+        HOME: root,
+        OPENCHAMBER_RUNTIME: 'desktop',
+        SUPERPILOT_HUD_DISABLED: '1',
+        SUPERPILOT_TTS_DISABLED: '1',
+        OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: bundledSuperPilotDir,
+      },
+      ...makeMcpStore(),
+      superPilotOverrides: {
+        resolveUniHubBinding: async () => ({
+          baseUrl: 'https://llmrouter-test.quukk.com/v1',
+          apiKey: `uh-test-${apiKeyTag}`,
+          fastModel: 'gui-plus',
+          verifyModel: 'qwen3.8-max',
+        }),
+        fetchImpl: async (url, opts) => {
+          if (String(url).endsWith('/models')) {
+            return new Response(JSON.stringify({
+              data: [
+                // Deliberately still list gui-plus to match real gateways where the key gets 403 model_not_allowed.
+                { id: 'gui-plus', category: 'vision', input_modalities: ['text', 'image'] },
+                { id: 'qwen3-vl-plus', category: 'vision', input_modalities: ['text', 'image'] },
+                { id: 'qwen3.8-max', category: 'chat', operations: ['chat'] },
+              ],
+            }), { status: 200, headers: { 'content-type': 'application/json' } });
+          }
+          if (String(url).includes('/chat/completions')) {
+            const body = JSON.parse(opts?.body || '{}');
+            seenModels.push(body.model);
+            seenSystemPrompts.push(String(body?.messages?.[0]?.content || ''));
+            if (mode === '403_listed') {
+              if (body.model === 'gui-plus') {
+                return new Response(JSON.stringify({ error: 'model_not_allowed' }), { status: 403 });
+              }
+              return new Response(JSON.stringify({
+                choices: [{ message: { content: '{"intent":"execute","done":false,"actions":[{"type":"click_menu","menu":"文件 > 新建"}]}' } }],
+              }), { status: 200, headers: { 'content-type': 'application/json' } });
+            }
+            if (mode === '402_billing') {
+              return new Response(JSON.stringify({ error: 'insufficient_credits' }), { status: 402 });
+            }
+            return new Response(JSON.stringify({ error: 'upstream_error' }), { status: 500 });
+          }
+          return new Response('{}', { status: 200 });
+        },
+      },
+    });
+
+    try {
+      await runtime.initializeAtStartup();
+      await runtime.superpilot.setMode('dry_run');
+
+      // 1. gui-plus returns 403 despite appearing in /v1/models: must skip it once and succeed on qwen3-vl-plus.
+      const s1 = await runtime.superpilot.sendChat({ text: '点击新建', attachScreen: true, viaVoice: false });
+      expect(seenModels.filter((m) => m === 'gui-plus')).toHaveLength(1);
+      expect(seenModels).toContain('qwen3-vl-plus');
+      expect(s1.fastModel).toBe('qwen3-vl-plus');
+
+      // Second call with the same key must reuse cached fallback without hitting denied gui-plus again.
+      seenModels.length = 0;
+      await runtime.superpilot.sendChat({ text: '点击编辑', attachScreen: true, viaVoice: false });
+      expect(seenModels.filter((m) => m === 'gui-plus')).toHaveLength(0);
+      expect(seenModels).toContain('qwen3-vl-plus');
+
+      // 2. HTTP 500: must not emit the "上次输出不是合法 JSON" repair prompt when rawPlan is null.
+      mode = '500_fail';
+      apiKeyTag = '500_fail';
+      seenModels.length = 0;
+      seenSystemPrompts.length = 0;
+      await runtime.superpilot.sendChat({ text: '点击保存', attachScreen: true, viaVoice: false });
+      expect(seenSystemPrompts.some((p) => p.includes('上次输出不是合法 JSON'))).toBe(false);
+      // 2 calls from callUniHubMultimodalJson + 1 from recognizeScreen fallback (down from 5 with JSON repair loop).
+      expect(seenModels).toHaveLength(3);
+
+      // 3. HTTP 402: must stop after token reduction without a second outer callUniHubMultimodalJson retry.
+      mode = '402_billing';
+      apiKeyTag = '402_billing';
+      seenModels.length = 0;
+      seenSystemPrompts.length = 0;
+      await runtime.superpilot.sendChat({ text: '点击撤销', attachScreen: true, viaVoice: false });
+      expect(seenSystemPrompts.some((p) => p.includes('上次输出不是合法 JSON'))).toBe(false);
+      // Single outer attempt with reduced token ladder (480, 360, 220, 140), no duplicated ladder.
+      expect(seenModels.length).toBeLessThanOrEqual(5);
     } finally {
       await runtime.stop();
     }

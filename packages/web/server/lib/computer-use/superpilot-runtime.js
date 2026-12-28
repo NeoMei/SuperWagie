@@ -1002,6 +1002,7 @@ export const createSuperPilotRuntime = ({
   let lastResolvedUniHubMeta = null;
   let lastUniHubBillingError = null;
   let cachedAuthorizedPlanner = null;
+  const deniedPlannerModelsByKey = new Map();
   let routingPolicy = 'local_first'; // 'local_first' (default: Local AX/ANE-OCR/Sherpa -> UniHub fallback) | 'cloud_only'
   let localTtsWorker = null;
   let kokoroDownloading = false;
@@ -2106,7 +2107,24 @@ export const createSuperPilotRuntime = ({
           return { ...m, content: textOnly };
         });
 
-      const discoverAuthorizedChatPlanner = async () => {
+      const getDeniedModelsForKey = (sig) => {
+        const entry = deniedPlannerModelsByKey.get(sig);
+        if (!entry || (Date.now() - entry.at >= 300_000)) {
+          if (entry) deniedPlannerModelsByKey.delete(sig);
+          return new Set();
+        }
+        return entry.models;
+      };
+      const markModelDeniedForKey = (sig, modelId) => {
+        const normalized = String(modelId || '').toLowerCase();
+        if (!normalized) return getDeniedModelsForKey(sig);
+        const models = getDeniedModelsForKey(sig);
+        models.add(normalized);
+        deniedPlannerModelsByKey.set(sig, { models, at: Date.now() });
+        return models;
+      };
+
+      const discoverAuthorizedChatPlanner = async (deniedSet = new Set()) => {
         try {
           const mRes = await fetchImpl(`${cleanBase}/models`, {
             method: 'GET',
@@ -2119,6 +2137,7 @@ export const createSuperPilotRuntime = ({
           const chatModels = list.filter((m) => {
             if (
               !m?.id
+              || deniedSet.has(String(m.id).toLowerCase())
               || m.category === 'embedding'
               || m.category === 'rerank'
               || m.category === 'tts'
@@ -2135,7 +2154,10 @@ export const createSuperPilotRuntime = ({
             }
             return true;
           });
-          if (chatModels.length === 0) return null;
+          if (chatModels.length === 0) {
+            if (cachedAuthorizedPlanner?.keySig === keySig) cachedAuthorizedPlanner = null;
+            return null;
+          }
 
           const byLower = new Map(chatModels.map((m) => [String(m.id).toLowerCase(), m]));
           const pickByRank = (prefList) => {
@@ -2169,36 +2191,52 @@ export const createSuperPilotRuntime = ({
         }
       };
 
-      const activeCached =
+      const deniedModels = getDeniedModelsForKey(keySig);
+      const rawCached =
         cachedAuthorizedPlanner && cachedAuthorizedPlanner.keySig === keySig && (Date.now() - cachedAuthorizedPlanner.at < 300_000)
           ? cachedAuthorizedPlanner
           : null;
+      const cachedCandidate = rawCached
+        ? (useThinkingPlanner ? (rawCached.thinkingModel || rawCached.model) : rawCached.model)
+        : '';
+      const activeCached = rawCached && cachedCandidate && !deniedModels.has(String(cachedCandidate).toLowerCase())
+        ? rawCached
+        : null;
 
       let activeModel = activeCached
-        ? (useThinkingPlanner ? (activeCached.thinkingModel || activeCached.model) : activeCached.model)
+        ? cachedCandidate
         : model;
       let activeSupportsImage = activeCached
         ? (useThinkingPlanner ? Boolean(activeCached.thinkingSupportsImage ?? activeCached.supportsImage) : activeCached.supportsImage)
         : true;
-      const needsReasoningBudget = /qwen3\.[5-9]|thinking|gui-plus-2026/i.test(activeModel);
-      const effectiveMaxTokens = !activeSupportsImage
-        ? Math.max(maxTokens, 960)
-        : needsReasoningBudget
+      const applyModelToRequest = (targetModel, supportsImage) => {
+        const needsReasoning = /qwen3\.[5-9]|thinking|gui-plus-2026/i.test(targetModel);
+        reqBody.model = targetModel;
+        if (/^qwen3\.[6-9]/i.test(targetModel)) {
+          reqBody.reasoning_effort = 'low';
+        } else {
+          delete reqBody.reasoning_effort;
+        }
+        reqBody.max_tokens = !supportsImage
           ? Math.max(maxTokens, 960)
-          : maxTokens;
-
-      const supportsReasoningEffort = /^qwen3\.[6-9]/i.test(activeModel);
+          : needsReasoning
+            ? Math.max(maxTokens, 960)
+            : maxTokens;
+        reqBody.messages = supportsImage ? messages : stripImagesForTextPlanner(messages);
+        if (jsonMode && !supportsImage) {
+          reqBody.response_format = { type: 'json_object' };
+        } else {
+          delete reqBody.response_format;
+        }
+      };
       const reqBody = {
         model: activeModel,
-        max_tokens: effectiveMaxTokens,
+        max_tokens: maxTokens,
         temperature,
-        ...(supportsReasoningEffort ? { reasoning_effort: 'low' } : {}),
-        messages: activeSupportsImage ? messages : stripImagesForTextPlanner(messages),
+        messages,
       };
-      if (jsonMode && !activeSupportsImage) {
-        reqBody.response_format = { type: 'json_object' };
-      }
-      let res = await fetchImpl(url, {
+      applyModelToRequest(activeModel, activeSupportsImage);
+      const postChat = () => fetchImpl(url, {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
@@ -2207,68 +2245,38 @@ export const createSuperPilotRuntime = ({
         signal: controller.signal,
         body: JSON.stringify(reqBody),
       });
+      let res = await postChat();
 
-      // Zero-downtime CUA model negotiation: if `gui-plus` is not yet published on this UniHub key (HTTP 403/404),
-      // auto-discover the highest-ranked authorized CUA/multimodal pair (`gui-plus` -> `qwen3-vl-plus` + `qwen3.6-plus`)!
-      if ((res.status === 403 || res.status === 404) && !activeCached) {
-        const discovered = await discoverAuthorizedChatPlanner();
-        if (discovered && discovered.model) {
-          activeModel = useThinkingPlanner ? (discovered.thinkingModel || discovered.model) : discovered.model;
-          activeSupportsImage = useThinkingPlanner
-            ? Boolean(discovered.thinkingSupportsImage ?? discovered.supportsImage)
-            : discovered.supportsImage;
-          const retryNeedsReasoning = /qwen3\.[5-9]|thinking|gui-plus-2026/i.test(activeModel);
-          reqBody.model = activeModel;
-          if (/^qwen3\.[6-9]/i.test(activeModel)) {
-            reqBody.reasoning_effort = 'low';
-          } else {
-            delete reqBody.reasoning_effort;
-          }
-          reqBody.max_tokens = !activeSupportsImage
-            ? Math.max(maxTokens, 960)
-            : retryNeedsReasoning
-              ? Math.max(maxTokens, 960)
-              : maxTokens;
-          reqBody.messages = activeSupportsImage ? messages : stripImagesForTextPlanner(messages);
-          res = await fetchImpl(url, {
-            method: 'POST',
-            headers: {
-              'content-type': 'application/json',
-              authorization: `Bearer ${binding.apiKey}`,
-            },
-            signal: controller.signal,
-            body: JSON.stringify(reqBody),
-          });
-        }
+      // Zero-downtime CUA model negotiation: if a model returns HTTP 403/404 (including models listed
+      // in `/v1/models` that reject this key with `model_not_allowed`), exclude it and negotiate the
+      // highest-ranked authorized fallback without caching the denied model.
+      const triedModels = new Set([String(activeModel).toLowerCase()]);
+      for (let hop = 0; hop < 2 && (res.status === 403 || res.status === 404); hop += 1) {
+        const deniedAfterFail = markModelDeniedForKey(keySig, activeModel);
+        const discovered = await discoverAuthorizedChatPlanner(deniedAfterFail);
+        if (!discovered || !discovered.model) break;
+        const nextModel = useThinkingPlanner ? (discovered.thinkingModel || discovered.model) : discovered.model;
+        if (!nextModel || triedModels.has(String(nextModel).toLowerCase())) break;
+        activeModel = nextModel;
+        activeSupportsImage = useThinkingPlanner
+          ? Boolean(discovered.thinkingSupportsImage ?? discovered.supportsImage)
+          : discovered.supportsImage;
+        triedModels.add(String(activeModel).toLowerCase());
+        applyModelToRequest(activeModel, activeSupportsImage);
+        res = await postChat();
       }
 
       if (res.status === 402) {
         for (const reducedTokens of [480, 360, 220, 140]) {
           if (reqBody.max_tokens <= reducedTokens) continue;
           reqBody.max_tokens = reducedTokens;
-          res = await fetchImpl(url, {
-            method: 'POST',
-            headers: {
-              'content-type': 'application/json',
-              authorization: `Bearer ${binding.apiKey}`,
-            },
-            signal: controller.signal,
-            body: JSON.stringify(reqBody),
-          });
+          res = await postChat();
           if (res.status !== 402) break;
         }
       }
-      if (!res.ok && res.status !== 402 && jsonMode) {
+      if (reqBody.response_format && (res.status === 400 || res.status === 422)) {
         delete reqBody.response_format;
-        res = await fetchImpl(url, {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            authorization: `Bearer ${binding.apiKey}`,
-          },
-          signal: controller.signal,
-          body: JSON.stringify(reqBody),
-        });
+        res = await postChat();
       }
       if (res.status === 402) {
         lastUniHubBillingError = 'UniHub 视觉模型积分余额不足（HTTP 402），请前往犇马账户/模型中心补充额度后再试。';
@@ -2317,6 +2325,7 @@ export const createSuperPilotRuntime = ({
     });
     if (owner !== activeLoopToken) return null;
     if (first) return first;
+    if (lastUniHubBillingError) return null;
     await sleep(350);
     if (owner !== activeLoopToken) return null;
     return completeUniHubMultimodal({
@@ -3029,7 +3038,7 @@ export const createSuperPilotRuntime = ({
         if (myRunToken !== activeLoopToken) break;
         let plan = continuation || extractJsonFromText(rawPlan);
         if (!plan || typeof plan !== 'object') {
-          if (lastUniHubBillingError) break;
+          if (lastUniHubBillingError || !String(rawPlan ?? '').trim()) break;
           rawPlan = await callUniHubMultimodalJson({
             systemPrompt: `${systemPromptText}\n⚠️上次输出不是合法 JSON！请严格只输出一个紧凑合法的 JSON 对象（plan_steps 填 []，thought 控制在 50 字内），字符串值内不要出现未转义的英文双引号 "！`,
             userParts: userPromptParts,
@@ -4805,7 +4814,9 @@ export const createSuperPilotRuntime = ({
           const { text, isNonSpeechEvent } = cleanSenseVoiceTranscript(voice.partial_transcript);
           const directed = !isNonSpeechEvent && hasComputerDirectedSignal(text, { interrupting: true })
             && !isLikelyTtsSelfEcho(text, live);
-          qualified = live.local_engines?.sensevoice_ready === false || directed;
+          const hasLocalRecognizer = live.local_engines?.sensevoice_ready !== false
+            || live.local_engines?.stop_words_ready === true;
+          qualified = !hasLocalRecognizer || directed;
           if (directed && INSTANT_STOP_RE.test(text)) previewStop = text;
         }
       }

@@ -294,3 +294,20 @@ both within 1.2 seconds before providing any trailing silence. It then
 checks that the intact utterance completes and generates only one stop.
 With local recognition it also sends an unrelated sound, a filler and a
 partial from an older epoch before allowing the matching stop.
+
+### No-SenseVoice keyword fallback and UniHub negotiation hygiene
+
+When SenseVoice weights are absent (`sensevoice_ready === false`) but the
+bundled Zipformer stop-word model is ready (`stop_words_ready === true`),
+live preemption still requires a directed stop signal instead of letting
+ambient room speech cancel a running plan. Acoustic fallback stays active
+only when neither local recognizer is available.
+
+During UniHub model negotiation, HTTP 403/404 responses record the denied
+model for that key signature and exclude it from `/v1/models` selection
+for five minutes, allowing fallback even when a denied model remains in
+the catalog (such as `gui-plus` returning `model_not_allowed`). Empty
+`response_format` retries run only when `response_format` was actually
+sent and the gateway returned 400/422. HTTP 402 billing failures bypass
+the outer 350 ms retry, and null planner responses bypass the invalid-JSON
+repair retry.
