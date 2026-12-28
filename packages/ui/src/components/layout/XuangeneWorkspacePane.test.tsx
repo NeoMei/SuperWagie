@@ -1016,3 +1016,153 @@ test('Electron mention hash navigations insert once, clear the hash in-page and 
     expect(handoffCalls.at(-1)?.returnTo).toBe('/kf-collab?issueId=i1&workspaceId=w1');
   });
 });
+
+test('Electron duplicate mention hash events insert once and clear the hash once', async () => {
+  await withPaneHarness({ electron: true }, async ({ headerSlot, container, handoffCalls }) => {
+    const platformTab = headerSlot.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1]!;
+    await act(async () => {
+      platformTab.click();
+      await wait(60);
+    });
+    const webview = container.querySelector('webview')!;
+    expect(webview).not.toBeNull();
+    const scripts: string[] = [];
+    const cleanUrl = `${ORIGIN}/kf-collab?issueId=i1&workspaceId=w1`;
+    const hashUrl = `${cleanUrl}#xuangene-mention?nodeId=node-1&nodeName=${encodeURIComponent('研发工程师')}`;
+    let currentUrl = hashUrl;
+    Object.assign(webview, {
+      getURL: () => currentUrl,
+      getTitle: () => 'xuangene',
+      canGoBack: () => false,
+      canGoForward: () => false,
+      executeJavaScript: async (code: string) => {
+        scripts.push(code);
+        return true;
+      },
+    });
+
+    useXuangeneWorkspaceStore.getState().setCollabOrigin({ sessionId: 'ses_origin', directory: '/repo/origin', issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1', projectGroup: null });
+    useSessionUIStore.setState({ currentSessionId: 'ses_origin' });
+
+    const dispatchInPage = async (url: string) => {
+      const event = new Event('did-navigate-in-page');
+      Object.assign(event, { url });
+      await act(async () => {
+        webview.dispatchEvent(event);
+        await wait(20);
+      });
+    };
+    const dispatchStopLoading = async () => {
+      await act(async () => {
+        webview.dispatchEvent(new Event('did-stop-loading'));
+        await wait(20);
+      });
+    };
+
+    // did-navigate-in-page and did-stop-loading both see the same hash URL while the guest is busy.
+    await dispatchInPage(hashUrl);
+    await dispatchStopLoading();
+    await dispatchInPage(hashUrl);
+    expect(useInputStore.getState().pendingInputText).toBe('@研发工程师 ');
+    expect(useInputStore.getState().getPendingSyntheticParts(null) ?? []).toHaveLength(1);
+    expect(scripts.filter((code) => code === 'history.replaceState(null, "", location.pathname + location.search)')).toHaveLength(1);
+
+    // Manual reload hands activeUrlRef to handoff as returnTo: the mention hash must be gone.
+    currentUrl = cleanUrl;
+    const reloadButton = headerSlot.querySelector<HTMLButtonElement>('[data-action="reload"]')!;
+    await act(async () => {
+      reloadButton.click();
+      await wait(40);
+    });
+    expect(handoffCalls.at(-1)?.returnTo).toBe('/kf-collab?issueId=i1&workspaceId=w1');
+  });
+});
+
+test('Electron mention hash inserts again after a clean URL resets the guard', async () => {
+  await withPaneHarness({ electron: true }, async ({ headerSlot, container }) => {
+    const platformTab = headerSlot.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1]!;
+    await act(async () => {
+      platformTab.click();
+      await wait(60);
+    });
+    const webview = container.querySelector('webview')!;
+    expect(webview).not.toBeNull();
+    const scripts: string[] = [];
+    const cleanUrl = `${ORIGIN}/kf-collab?issueId=i1&workspaceId=w1`;
+    const hashUrl = `${cleanUrl}#xuangene-mention?nodeId=node-1&nodeName=${encodeURIComponent('研发工程师')}`;
+    const currentUrl = cleanUrl;
+    Object.assign(webview, {
+      getURL: () => currentUrl,
+      getTitle: () => 'xuangene',
+      canGoBack: () => false,
+      canGoForward: () => false,
+      executeJavaScript: async (code: string) => {
+        scripts.push(code);
+        return true;
+      },
+    });
+
+    useXuangeneWorkspaceStore.getState().setCollabOrigin({ sessionId: 'ses_origin', directory: '/repo/origin', issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1', projectGroup: null });
+    useSessionUIStore.setState({ currentSessionId: 'ses_origin' });
+
+    const dispatchInPage = async (url: string) => {
+      const event = new Event('did-navigate-in-page');
+      Object.assign(event, { url });
+      await act(async () => {
+        webview.dispatchEvent(event);
+        await wait(20);
+      });
+    };
+
+    await dispatchInPage(hashUrl);
+    expect(useInputStore.getState().pendingInputText).toBe('@研发工程师 ');
+    await dispatchInPage(cleanUrl);
+    useInputStore.getState().setPendingInputText(null);
+    useInputStore.getState().setPendingSyntheticParts(null);
+
+    await dispatchInPage(hashUrl);
+    expect(useInputStore.getState().pendingInputText).toBe('@研发工程师 ');
+    expect(useInputStore.getState().getPendingSyntheticParts(null) ?? []).toHaveLength(1);
+    expect(scripts.filter((code) => code === 'history.replaceState(null, "", location.pathname + location.search)')).toHaveLength(2);
+  });
+});
+
+test('Electron different mention hashes insert separately after a clean URL', async () => {
+  await withPaneHarness({ electron: true }, async ({ headerSlot, container }) => {
+    const platformTab = headerSlot.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1]!;
+    await act(async () => {
+      platformTab.click();
+      await wait(60);
+    });
+    const webview = container.querySelector('webview')!;
+    expect(webview).not.toBeNull();
+    Object.assign(webview, {
+      executeJavaScript: async () => true,
+    });
+
+    useXuangeneWorkspaceStore.getState().setCollabOrigin({ sessionId: 'ses_origin', directory: '/repo/origin', issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1', projectGroup: null });
+    useSessionUIStore.setState({ currentSessionId: 'ses_origin' });
+
+    const cleanUrl = `${ORIGIN}/kf-collab?issueId=i1&workspaceId=w1`;
+    const hashA = `${cleanUrl}#xuangene-mention?nodeId=node-1&nodeName=${encodeURIComponent('前端工程师')}`;
+    const hashB = `${cleanUrl}#xuangene-mention?nodeId=node-2&nodeName=${encodeURIComponent('后端工程师')}`;
+    const dispatchInPage = async (url: string) => {
+      const event = new Event('did-navigate-in-page');
+      Object.assign(event, { url });
+      await act(async () => {
+        webview.dispatchEvent(event);
+        await wait(20);
+      });
+    };
+
+    await dispatchInPage(hashA);
+    expect(useInputStore.getState().pendingInputText).toBe('@前端工程师 ');
+    await dispatchInPage(cleanUrl);
+    useInputStore.getState().setPendingInputText(null);
+    useInputStore.getState().setPendingSyntheticParts(null);
+
+    await dispatchInPage(hashB);
+    expect(useInputStore.getState().pendingInputText).toBe('@后端工程师 ');
+    expect(useInputStore.getState().getPendingSyntheticParts(null) ?? []).toHaveLength(1);
+  });
+});
