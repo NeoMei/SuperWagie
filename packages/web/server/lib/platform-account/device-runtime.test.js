@@ -1084,6 +1084,162 @@ describe('UniHub device runtime', () => {
     });
   });
 
+  it('blocks sending a non-production UniHub token to default production AgentWiki and returns environment_mismatch', async () => {
+    const forwardedBearers = [];
+    const testOrigin = 'https://unihub-test.quukk.com';
+    const testEnv = {
+      ...env,
+      OPENCHAMBER_UNIHUB_API_URL: testOrigin,
+      OPENCHAMBER_AGENTWIKI_WEB_ORIGIN: undefined,
+    };
+    const mismatchRuntime = createDeviceAccountRuntime({
+      dataDir: await mkdtemp(path.join(os.tmpdir(), 'agentwiki-env-mismatch-')),
+      env: testEnv,
+      now: () => clock,
+      fetchImpl: async (url) => {
+        if (url.pathname === '/api/auth/unihub/seamless/device-handoff') {
+          forwardedBearers.push(url.origin);
+          return Response.json({ status: 'ready', handoffCode: 'h'.repeat(43), expiresIn: 90 });
+        }
+        if (url.pathname === '/api/device/start') {
+          return Response.json({
+            deviceCode: 'fixture-device-code-never-in-renderer',
+            userCode: 'ABCD1234',
+            interval: 1,
+            expiresIn: 300,
+            verificationUrl: `${testOrigin}/device/verify/12345678-1234-4567-89ab-123456789abc`,
+          });
+        }
+        if (url.pathname === '/api/device/token') {
+          return Response.json(grant);
+        }
+        return Response.json(session);
+      },
+    });
+    const app = express();
+    registerDeviceAccountRoutes(app, {
+      runtime: mismatchRuntime,
+      resolveIdentity: async () => owner,
+      isRequestOriginAllowed: async () => true,
+    });
+    await mismatchRuntime.begin(owner, 'register');
+    clock += 1500;
+    await mismatchRuntime.poll(owner);
+
+    const res = await request(app)
+      .post('/api/platform-account/agentwiki/web-handoff')
+      .send({ origin: 'https://agentwiki.quukk.com', returnTo: '/dashboard' })
+      .expect(200);
+    expect(res.body).toEqual({
+      status: 'direct',
+      centralUserId: 'actor',
+      url: 'https://agentwiki.quukk.com/dashboard',
+      reason: 'environment_mismatch',
+      diagnostic: {
+        code: 'environment_mismatch',
+        authorityOrigin: 'https://unihub-test.quukk.com',
+        targetOrigin: 'https://agentwiki.quukk.com',
+      },
+    });
+    expect(forwardedBearers).toHaveLength(0);
+  });
+
+  it('refreshes and retries AgentWiki device-handoff once after a 401 and surfaces diagnostic on persistent failure', async () => {
+    const handoffTokens = [];
+    let handoffCalls = 0;
+    let refreshCalls = 0;
+    const rotatedToken = 'r'.repeat(43);
+    const refreshEnv = {
+      ...env,
+      OPENCHAMBER_AGENTWIKI_WEB_ORIGIN: 'https://agentwiki.quukk.com',
+    };
+    const refreshRuntime = createDeviceAccountRuntime({
+      dataDir: await mkdtemp(path.join(os.tmpdir(), 'agentwiki-handoff-refresh-')),
+      env: refreshEnv,
+      now: () => clock,
+      fetchImpl: async (url, init) => {
+        if (url.pathname === '/api/device/start') {
+          return Response.json({
+            deviceCode: 'fixture-device-code-never-in-renderer',
+            userCode: 'ABCD1234',
+            interval: 1,
+            expiresIn: 300,
+            verificationUrl: `${env.OPENCHAMBER_UNIHUB_API_URL}/device/verify/12345678-1234-4567-89ab-123456789abc`,
+          });
+        }
+        if (url.pathname === '/api/device/token') {
+          return Response.json({
+            ...grant,
+            accessToken: 'stale-token-before-rotate',
+            expiresAt: new Date(clock + 3600_000).toISOString(),
+            refreshToken: 'refresh-token-1',
+            refreshExpiresAt: new Date(clock + 86400_000).toISOString(),
+          });
+        }
+        if (url.pathname === '/oauth/token') {
+          refreshCalls += 1;
+          return Response.json({
+            access_token: rotatedToken,
+            expires_at: new Date(clock + 3600_000).toISOString(),
+            refresh_token: 'refresh-token-2',
+            refresh_expires_at: new Date(clock + 86400_000).toISOString(),
+          });
+        }
+        if (url.pathname === '/api/auth/unihub/seamless/device-handoff') {
+          handoffCalls += 1;
+          const parsed = JSON.parse(init.body);
+          handoffTokens.push(parsed.accessToken);
+          if (handoffCalls === 1) {
+            return Response.json(
+              { code: 'UNAUTHENTICATED', requestId: 'req-401-a', message: 'expired' },
+              { status: 401 },
+            );
+          }
+          if (handoffCalls === 2) {
+            return Response.json({ status: 'ready', handoffCode: 'h'.repeat(43), expiresIn: 90 });
+          }
+          return Response.json(
+            { code: 'CONFLICT', requestId: 'req-409-b', message: 'binding conflict' },
+            { status: 409 },
+          );
+        }
+        return Response.json(session);
+      },
+    });
+    const app = express();
+    registerDeviceAccountRoutes(app, {
+      runtime: refreshRuntime,
+      resolveIdentity: async () => owner,
+      isRequestOriginAllowed: async () => true,
+    });
+    await refreshRuntime.begin(owner, 'register');
+    clock += 1500;
+    await refreshRuntime.poll(owner);
+
+    const okRes = await request(app)
+      .post('/api/platform-account/agentwiki/web-handoff')
+      .send({ origin: 'https://agentwiki.quukk.com', returnTo: '/dashboard' })
+      .expect(200);
+    expect(okRes.body.status).toBe('handoff');
+    expect(refreshCalls).toBe(1);
+    expect(handoffTokens).toEqual(['stale-token-before-rotate', rotatedToken]);
+
+    const failRes = await request(app)
+      .post('/api/platform-account/agentwiki/web-handoff')
+      .send({ origin: 'https://agentwiki.quukk.com', returnTo: '/dashboard' })
+      .expect(200);
+    expect(failRes.body).toEqual({
+      status: 'direct',
+      centralUserId: 'actor',
+      url: 'https://agentwiki.quukk.com/dashboard',
+      diagnostic: {
+        httpStatus: 409,
+        code: 'CONFLICT',
+        requestId: 'req-409-b',
+      },
+    });
+  });
+
   it('forwards optional referralCode during native registration and propagates invalid_referral_code', async () => {
     const sentPayloads = [];
     const verifyPayloads = [];

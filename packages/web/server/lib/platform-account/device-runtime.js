@@ -172,7 +172,9 @@ const agentwikiHandoffReady = z.object({
 const agentwikiLegacyPasswordRequired = z.object({
   status: z.literal('legacy_password_required'),
 });
+const DEFAULT_UNIHUB_ORIGIN = 'https://unihub.quukk.com';
 const DEFAULT_AGENTWIKI_WEB_ORIGIN = 'https://agentwiki.quukk.com';
+const isLoopbackHost = (hostname) => ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
 const sanitizeAgentWikiReturnTo = (raw) => {
   const parsed = optionalTrimmedString.safeParse(raw);
   if (!parsed.success) return '/dashboard';
@@ -871,20 +873,64 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     return signedOut;
   }
 
+  const isCrossEnvironmentAgentWikiHandoff = (targetOrigin) => (
+    targetOrigin === DEFAULT_AGENTWIKI_WEB_ORIGIN
+    && !optionalTrimmedString.safeParse(env.OPENCHAMBER_AGENTWIKI_WEB_ORIGIN).success
+    && origin.origin !== DEFAULT_UNIHUB_ORIGIN
+    && !isLoopbackHost(origin.hostname)
+  );
+  const extractSafeHandoffDiagnostic = (response, payload) => {
+    const rawCode = typeof payload?.code === 'string'
+      ? payload.code
+      : (typeof payload?.error === 'string' ? payload.error : undefined);
+    const code = rawCode && /^[A-Za-z0-9_.:-]{1,64}$/.test(rawCode) ? rawCode : undefined;
+    const rawRequestId = response?.headers?.get?.('x-request-id')
+      ?? (typeof payload?.requestId === 'string' ? payload.requestId : undefined);
+    const requestId = typeof rawRequestId === 'string' && /^[A-Za-z0-9_-]{4,128}$/.test(rawRequestId)
+      ? rawRequestId
+      : undefined;
+    const diagnostic = {};
+    if (typeof response?.status === 'number') diagnostic.httpStatus = response.status;
+    if (code) diagnostic.code = code;
+    if (requestId) diagnostic.requestId = requestId;
+    return diagnostic;
+  };
   const handoffEndpoint = (targetOrigin) => new URL('/api/auth/unihub/seamless/device-handoff', targetOrigin);
   async function seamlessHandoffOutcome(session, targetOrigin) {
-    const response = await fetchImpl(handoffEndpoint(targetOrigin), {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ accessToken: session.grant.accessToken }),
-      redirect: 'error',
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!response.ok) return { kind: 'unavailable' };
+    let response;
+    try {
+      response = await fetchImpl(handoffEndpoint(targetOrigin), {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ accessToken: session.grant.accessToken }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000),
+      });
+    } catch (error) {
+      const isTimeout = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+      const code = isTimeout ? 'timeout' : 'network_error';
+      console.warn('[platform-account] seamless handoff request failed', {
+        targetOrigin,
+        code,
+        errorName: typeof error?.name === 'string' ? error.name : 'Error',
+      });
+      return { kind: 'unavailable', diagnostic: { code } };
+    }
     const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+      const diagnostic = extractSafeHandoffDiagnostic(response, payload);
+      console.warn('[platform-account] seamless handoff rejected', {
+        targetOrigin,
+        ...diagnostic,
+      });
+      return {
+        kind: 'unavailable',
+        ...(response.status === 404 ? {} : { diagnostic }),
+      };
+    }
     const parsedReady = agentwikiHandoffReady.safeParse(payload);
     if (parsedReady.success) {
       return { kind: 'ready', handoffCode: parsedReady.data.handoffCode };
@@ -892,10 +938,15 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     if (agentwikiLegacyPasswordRequired.safeParse(payload).success) {
       return { kind: 'legacy_password_required' };
     }
-    return { kind: 'unavailable' };
+    const diagnostic = { code: 'invalid_response' };
+    console.warn('[platform-account] seamless handoff returned invalid payload', {
+      targetOrigin,
+      ...diagnostic,
+    });
+    return { kind: 'unavailable', diagnostic };
   }
 
-  async function seamlessWebHandoff(identity, targetOrigin, safeReturnTo) {
+  async function seamlessWebHandoff(identity, targetOrigin, safeReturnTo, { checkDefaultAgentWikiEnvironment = false } = {}) {
     const key = keyFor(identity);
     const directUrl = `${targetOrigin}${safeReturnTo}`;
 
@@ -904,6 +955,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
       return { status: 'signed-out', centralUserId: null, url: directUrl };
     }
     try {
+      await ensureFreshGrant(key, session);
       if (!session.verified || session.checked + freshness <= now() || !accessValid(session.grant)) {
         await verify(key, session);
       }
@@ -916,7 +968,35 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     }
 
     const centralUserId = session.verified.user.id;
-    const outcome = await seamlessHandoffOutcome(session, targetOrigin).catch(() => ({ kind: 'unavailable' }));
+    if (checkDefaultAgentWikiEnvironment && isCrossEnvironmentAgentWikiHandoff(targetOrigin)) {
+      const diagnostic = {
+        code: 'environment_mismatch',
+        authorityOrigin: origin.origin,
+        targetOrigin,
+      };
+      console.warn('[platform-account] skipped seamless handoff due to UniHub environment mismatch', diagnostic);
+      return {
+        status: 'direct',
+        centralUserId,
+        url: directUrl,
+        reason: 'environment_mismatch',
+        diagnostic,
+      };
+    }
+
+    const usedToken = session.grant.accessToken;
+    let outcome = await seamlessHandoffOutcome(session, targetOrigin);
+    if (outcome.kind === 'unavailable' && outcome.diagnostic?.httpStatus === 401 && refreshUsable(session.grant)) {
+      try {
+        await refreshGrant(key, session, { rejectedAccessToken: usedToken });
+        checkCurrent(key, session);
+        outcome = await seamlessHandoffOutcome(session, targetOrigin);
+      } catch (error) {
+        if (error instanceof PlatformAccountError && (error.code === 'platform_session_expired' || error.code === 'platform_session_changed')) {
+          return { status: 'signed-out', centralUserId: null, url: directUrl };
+        }
+      }
+    }
     if (outcome.kind === 'ready') {
       return {
         status: 'handoff',
@@ -938,6 +1018,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
       status: 'direct',
       centralUserId,
       url: directUrl,
+      ...(outcome.diagnostic ? { diagnostic: outcome.diagnostic } : {}),
     };
   }
 
@@ -945,7 +1026,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     const body = parseInput(agentwikiHandoffInput, input ?? {});
     const targetOrigin = resolveTrustedAgentWikiOrigin(body.origin, env.OPENCHAMBER_AGENTWIKI_WEB_ORIGIN);
     const safeReturnTo = sanitizeAgentWikiReturnTo(body.returnTo);
-    return seamlessWebHandoff(identity, targetOrigin, safeReturnTo);
+    return seamlessWebHandoff(identity, targetOrigin, safeReturnTo, { checkDefaultAgentWikiEnvironment: true });
   }
 
   async function verifiedPlatformSession(identity) {
