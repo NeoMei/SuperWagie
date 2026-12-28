@@ -1348,7 +1348,7 @@ export const createSuperPilotRuntime = ({
         };
       }
       await rpcCall('pilot.configure_unihub', {
-        base_url: resolved?.baseUrl || 'https://llmrouter.quukk.com/v1',
+        base_url: resolved?.baseUrl || env.OPENCHAMBER_LLMROUTER_API_URL || 'https://llmrouter.quukk.com/v1',
         api_key: resolved?.apiKey || null,
         fast_model: cachedAuthorizedPlanner?.model || resolved?.fastModel || 'gui-plus',
         verify_model: cachedAuthorizedPlanner?.thinkingModel || resolved?.verifyModel || 'qwen3.8-max',

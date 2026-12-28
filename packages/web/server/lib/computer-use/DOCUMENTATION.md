@@ -318,3 +318,7 @@ model request while reporting the error clearly.
 `BSK_HOME`/`BSK_SCOPE` environment as `runLocalTool` (up from 1500 ms) so
 transient BrowserSkill 0.6 snapshot latency under load does not drop
 browser tasks back to pixel clicking.
+
+Default UniHub `base_url` fallback now honors `OPENCHAMBER_LLMROUTER_API_URL`
+before falling back to `https://llmrouter.quukk.com/v1`, preventing test
+environments from sending unbound requests to production.

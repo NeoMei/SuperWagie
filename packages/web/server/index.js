@@ -3032,7 +3032,7 @@ async function main(options = {}) {
 
         if (!base && !productModelProxy && !sttBinding && !ttsBinding) return null;
         return {
-          baseUrl: base?.baseUrl || 'https://llmrouter.quukk.com/v1',
+          baseUrl: base?.baseUrl || process.env.OPENCHAMBER_LLMROUTER_API_URL || 'https://llmrouter.quukk.com/v1',
           apiKey: base?.apiKey || null,
           unihubMode: productModelProxy ? 'product_credits' : (base?.apiKey ? 'account_key' : 'unconfigured'),
           fastModel: grounderModel,
