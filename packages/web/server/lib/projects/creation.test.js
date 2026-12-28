@@ -64,6 +64,25 @@ describe('createCreationProject', () => {
     expect(await fs.readdir(path.join(home, 'Documents', 'SuperWagie', '视频'))).toEqual([]);
   });
 
+  it('creates the category folder without 需求.md when brief is omitted', async () => {
+    const { home, activate } = await setup();
+    const result = await createCreationProject({
+      fsPromises: fs, homedir: () => home, activate,
+      kind: 'doc', title: '项目说明', now: new Date(2026, 9, 21),
+    });
+    expect(result.path).toBe(path.join(home, 'Documents', 'SuperWagie', '文档', '项目说明 2026-10-21'));
+    expect(await fs.readdir(result.path)).toEqual([]);
+    expect(activate).toHaveBeenCalledWith(result.path);
+  });
+
+  it('refuses an explicitly empty brief', async () => {
+    const { home, activate } = await setup();
+    await expect(createCreationProject({
+      fsPromises: fs, homedir: () => home, activate,
+      kind: 'doc', title: '空需求', brief: '', now: new Date(2026, 9, 21),
+    })).rejects.toThrow('brief-required');
+  });
+
   it('removes the new folder when writing the brief fails', async () => {
     const { home } = await setup();
     const failingFs = {

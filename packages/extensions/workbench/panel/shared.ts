@@ -51,10 +51,13 @@ button,input,textarea,select{font:inherit;color:inherit}
 .soup-logo{display:inline-block;width:18px;height:18px;margin-left:5px;object-fit:contain;border-radius:4px;vertical-align:middle}
 .composer{background:var(--wb-surface);border:1px solid var(--wb-border);border-radius:var(--wb-radius);padding:16px 18px;display:flex;flex-direction:column;gap:12px;min-height:140px}
 .composer-label{font-size:12px;font-weight:600;color:var(--wb-muted);letter-spacing:.01em}
-.composer input{width:100%;flex:1 1 auto;min-height:44px;border:1px solid var(--wb-border);border-radius:10px;padding:0 14px;font-size:15px;background:var(--wb-panel);outline:none}
-.composer input:hover{border-color:var(--wb-faint)}
-.composer input:focus{border-color:var(--wb-accent);background:var(--wb-surface)}
-.composer input::placeholder{color:var(--wb-muted)}
+.composer textarea{display:block;width:100%;min-height:60px;max-height:75vh;border:1px solid var(--wb-border);border-radius:10px;padding:10px 14px;font-size:15px;line-height:1.5;background:var(--wb-panel);outline:none;resize:vertical;overflow-x:hidden;overflow-y:auto;overflow-wrap:anywhere;white-space:pre-wrap;scrollbar-width:thin}
+.composer textarea:hover{border-color:var(--wb-faint)}
+.composer textarea:focus{border-color:var(--wb-accent);background:var(--wb-surface)}
+.composer textarea::placeholder{color:var(--wb-muted)}
+.composer textarea::-webkit-scrollbar{width:8px}
+.composer textarea::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--oc-fg) 18%,transparent);border-radius:999px}
+.composer textarea::-webkit-scrollbar-track{background:transparent}
 .composer-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
 .primary{background:var(--wb-accent);color:var(--oc-primary-fg,var(--oc-bg));border:0;border-radius:10px;padding:9px 18px;font-size:13px;font-weight:600;cursor:pointer}
 .primary:hover{filter:brightness(1.06)}

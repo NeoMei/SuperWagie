@@ -20,8 +20,10 @@ panel. It builds paths only under
 `~/Documents/SuperWagie/<category>/<title> <date>`, where the category is the
 `kind` it was given (`doc`, `deck`, `video`, `page`), the title is sanitized to
 a leaf name, and a duplicate on the same day gets a `-2`, `-3` suffix up to 99.
-It writes the user's brief as `需求.md` and activates the folder through the
-same helper. When activation fails it removes the folder it just created, so a
+It optionally writes a wizard brief as `需求.md` (when provided by the
+multi-field creation wizard) and activates the folder through the same helper.
+Direct chat/workbench creation omits `brief`, so no duplicate `需求.md` file is
+written. When activation fails it removes the folder it just created, so a
 failed creation leaves no half-made project behind.
 
 ### Why the server owns the creation folder
@@ -122,7 +124,7 @@ UI (`packages/ui/src/lib/sharedTrustConfirmation.ts`).
 
 ## Invariants
 
-- **The creation panel never names a path.** `createCreationProject` derives the folder from the validated `kind` and a sanitized title under `~/Documents/SuperWagie/<category>/`, so a crafted title can change only the leaf name. An unknown kind or an empty brief is refused before anything is written, and a folder whose activation fails is removed again. `需求.md` holds the user's brief unchanged.
+- **The creation panel never names a path.** `createCreationProject` derives the folder from the validated `kind` and a sanitized title under `~/Documents/SuperWagie/<category>/`, so a crafted title can change only the leaf name. An unknown kind or an explicitly passed empty brief is refused before anything is written; omitting `brief` creates the folder without `需求.md`. A folder whose activation fails is removed again. When provided, `需求.md` holds the wizard brief unchanged.
 - **Every write is a locked read-modify-write of the whole document.** Keys the writer does not own, and keys from newer builds, come back out unchanged. A setup update and a scheduled-task update never clobber each other.
 - **A wrongly shaped key is a 400, not a silent drop.** `projectSetupPatchToStored` throws; the file is untouched. Values inside a well-shaped key are sanitized (trimmed, capped, deduplicated) rather than rejected.
 - **The file name is bounded, and so is the folder beside it.** The file is `<projectId>.json` and the per-project folder is `<projectId>/` while the id is at most 200 characters. A `path_<base64url>` id grows with the checkout path, so a deeply nested project (a path of roughly 150 characters or more) would otherwise get a name beyond the 255-byte limit and every write, lock, and temp file would fail with ENAMETOOLONG. Such an id is stored as `path_sha256_<hex digest of the id>.json` instead, with the folder `path_sha256_<digest>/` beside it (`projectConfigFileStemOf`; every composer of either path goes through it: `project-config.js`, `project-context/runtime.js`, `agent-memory/runtime.js`, and the id migration and orphan recovery in `opencode/settings-runtime.js`). The digest keeps the `path_` prefix so orphan recovery skips it. A file an older build managed to write under the long name is still read when the bounded file is missing and is moved to the bounded name by the next write; a malformed one is a read failure, not an empty project. A folder an older build created under the raw id (possible only for ids of 201 to 255 characters; longer names never got one) is moved into the bounded folder once at startup, by the project id migration in `opencode/settings-runtime.js`, with `context.json` merged by entry identity when both exist. The VS Code extension host mirrors both the naming rule and the legacy read-then-move for the file (`bridge-project-setup-runtime.ts`), because a VS Code-only user has no server to do it; it never touches the folder.

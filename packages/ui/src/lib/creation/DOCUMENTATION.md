@@ -20,6 +20,13 @@
   skill policy and records the skill in the new session before sending the
   opening prompt or opening the chat. Failed activation stops the start.
   A failed first prompt after activation leaves the user in the prepared chat.
+- The first visible user message carries the user's own request directly when
+  provided (or a concise intent opening when empty), without boilerplate
+  workflow wrappers. Skill workflow guidance (step-by-step questioning without
+  re-asking already stated facts, and `superweb start --dir .` initialization
+  for websites) travels as hidden host-side synthetic context
+  (`<system-reminder>`). Direct creation starts do not write a duplicate
+  `需求.md` file; the server creates the category folder and activates it.
 
 ## Decisions
 

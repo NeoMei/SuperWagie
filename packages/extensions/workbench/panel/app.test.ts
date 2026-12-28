@@ -121,7 +121,7 @@ describe('built-in workbench language updates', () => {
     await tick();
     expect(messages.filter((message) => message.type === 'open-project-dialog')).toHaveLength(1);
     expect(messages.some((message) => message.type === 'start-session' || message.type === 'file-write')).toBe(false);
-    expect(document.querySelector<HTMLInputElement>('#wb-composer')?.value).toBe('');
+    expect(document.querySelector<HTMLTextAreaElement>('#wb-composer')?.value).toBe('');
     expect(document.body.textContent).toContain('用户任务');
     expect(document.querySelector('.greeting button')).toBeNull();
     expect(document.body.textContent).not.toContain('使用助手');
@@ -137,7 +137,7 @@ describe('built-in workbench language updates', () => {
     clockTick();
     expect(clock.getAttribute('datetime')).not.toBe('2000-01-01T00:00:00.000Z');
     document.querySelector<HTMLElement>('.task')?.click();
-    const composer = document.querySelector<HTMLInputElement>('#wb-composer');
+    const composer = document.querySelector<HTMLTextAreaElement>('#wb-composer');
     const note = document.querySelector<HTMLTextAreaElement>('.note-composer textarea');
     const title = document.querySelector<HTMLInputElement>('.editor input');
     if (!composer || !note || !title) throw new Error('Missing workbench draft fields');
@@ -158,7 +158,7 @@ describe('built-in workbench language updates', () => {
     englishProjectButton.click();
     await tick();
     expect(messages.filter((message) => message.type === 'open-project-dialog')).toHaveLength(2);
-    expect(document.querySelector<HTMLInputElement>('#wb-composer')?.value).toBe('Keep my prompt');
+    expect(document.querySelector<HTMLTextAreaElement>('#wb-composer')?.value).toBe('Keep my prompt');
     expect(document.querySelector('.greeting button')).toBeNull();
     expect(document.body.textContent).not.toContain('Product help');
     expect(document.body.textContent).toContain('Create a presentation');
@@ -170,7 +170,7 @@ describe('built-in workbench language updates', () => {
     expect(document.querySelector('.greeting-summary .workbench-weather')?.textContent).toBe(weatherAvailable ? 'Cloudy 18°' : '');
     expect(document.querySelector('.soup-quote')?.textContent).not.toBe(quote);
     expect(/\p{Script=Han}/u.test(document.querySelector('.soup-quote')?.textContent ?? '')).toBe(false);
-    expect(document.querySelector<HTMLInputElement>('#wb-composer')?.value).toBe('Keep my prompt');
+    expect(document.querySelector<HTMLTextAreaElement>('#wb-composer')?.value).toBe('Keep my prompt');
     expect(document.querySelector<HTMLTextAreaElement>('.note-composer textarea')?.value).toBe('客户 note');
     const restored = document.querySelector<HTMLInputElement>('.editor input');
     expect(restored?.value).toBe('Unsaved task title');
@@ -200,7 +200,7 @@ describe('built-in workbench language updates', () => {
     expect(messages.filter((message) => message.type === 'workspace-subscribe' && message.payload.query.kind === 'projects')).toHaveLength(catalogReads + 1);
     expect(messages.find((message) => message.type === 'workspace-subscribe' && message.payload.query.kind === 'sessions')).toMatchObject({ payload: { query: { kind: 'sessions', projectId: 'new-project' } } });
     expect(messages.filter((message) => message.type === 'workspace-read' && message.payload.kind === 'worktrees')).toHaveLength(0);
-    const nextComposer = document.querySelector<HTMLInputElement>('#wb-composer');
+    const nextComposer = document.querySelector<HTMLTextAreaElement>('#wb-composer');
     if (!nextComposer) throw new Error('Missing composer after directory change');
     nextComposer.value = 'Work in the new project';
     [...document.querySelectorAll('button')].find((button) => button.textContent === 'Start')?.click();
@@ -220,7 +220,7 @@ describe('built-in workbench language updates', () => {
       payload: { query: { kind: 'projects', directory } },
     });
     expect(document.querySelector('.sessions')?.textContent).not.toContain('Recent in');
-    const input = document.querySelector<HTMLInputElement>('#wb-composer');
+    const input = document.querySelector<HTMLTextAreaElement>('#wb-composer');
     if (!input) throw new Error('Missing composer during discovery');
     input.value = 'Start in the worktree';
     input.dispatchEvent(new window.Event('input', { bubbles: true }));
