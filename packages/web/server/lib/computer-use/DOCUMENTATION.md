@@ -345,3 +345,19 @@ revealed two client compatibility issues:
   (`DeepSeek V4.1 Flash`, 657–884 ms, err 0–1 with thinking disabled) for
   fast grounding and `k3.2-flash` / `kimi-k3.2-flash` (both err 0 on the
   two-target UI fixture) ahead of `qwen3.8-max` for planning.
+
+### Newly published Bailian models (`gui-plus-2026-02-26`, `qwen4-max`, `glm-5.4`)
+
+After configuring official Bailian USD/7.3 pricing and enabling the four
+passing upstream models on `llmrouter-test` Channel #3 (`gui-plus`,
+`gui-plus-2026-02-26`, `qwen4-max`, `glm-5.4`):
+
+- `gui-plus-2026-02-26` (622–867 ms, normalized 0..1000) leads the fast
+  grounding rank, and `extractJsonFromText` now repairs two malformed
+  formats observed live: an extra trailing `}` and an omitted `[` / `}`
+  around `"point":93, 323]`. Plain `gui-plus` emits pixel coordinates even
+  when normalized coordinates are requested, so it ranks behind verified
+  normalized grounders.
+- `qwen4-max` (`reasoning_effort: "low"`, 2.2–2.6 s, dual err 0) and
+  `glm-5.4` (2.1–3.0 s, dual err 0) are recognized as multimodal reasoning
+  models and lead the planning rank alongside `k3.2-flash`.

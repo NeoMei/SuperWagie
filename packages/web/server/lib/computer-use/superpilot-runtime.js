@@ -393,35 +393,68 @@ export const extractJsonFromText = (raw) => {
       // Qwen3-VL / GUI-Plus occasionally emits `"nx":450,250` (omitting `"ny":`) when outputting 2D coordinates
       .replace(/"nx"\s*:\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?=\s*[,}])/g, '"nx":$1,"ny":$2')
       .replace(/"x"\s*:\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?=\s*[,}])/g, '"x":$1,"y":$2')
+      // `gui-plus-2026-02-26` occasionally omits `[` before a coordinate pair: `"point":93, 323]`
+      .replace(/"(point|point_2d|coordinate|box_2d|bbox)"\s*:\s*(-?\d+(?:\.\d+)?(?:\s*,\s*-?\d+(?:\.\d+)?)+)\s*\]/g, '"$1":[$2]')
       .replace(/,\s*([}\]])/g, '$1');
+
+  const tryParseObject = (text) => {
+    try {
+      const parsed = JSON.parse(text);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  };
 
   // 1. Native Alibaba Bailian `gui-plus` `<tool_call>...</tool_call>` XML wrapper support
   const toolCallMatch = raw.match(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/i);
   if (toolCallMatch?.[1]) {
     const actionHdr = raw.slice(0, toolCallMatch.index).replace(/^Action\s*:\s*/i, '').trim();
-    try {
-      const tcObj = JSON.parse(repairVlmQuirks(toolCallMatch[1].trim()));
+    const tcObj = tryParseObject(repairVlmQuirks(toolCallMatch[1].trim()));
+    if (tcObj) {
       const translated = translateGuiPlusToolCall(tcObj, actionHdr);
       if (translated) return translated;
-    } catch {}
+    }
   }
 
   const cleaned = repairVlmQuirks(raw.replace(/```json|```/gi, '').trim());
-  try {
-    const direct = JSON.parse(cleaned);
-    if (direct && typeof direct === 'object' && !Array.isArray(direct)) {
-      return translateGuiPlusToolCall(direct) || direct;
-    }
-  } catch {}
+  const direct = tryParseObject(cleaned);
+  if (direct) return translateGuiPlusToolCall(direct) || direct;
   const start = cleaned.indexOf('{');
-  const end = cleaned.lastIndexOf('}');
-  if (start !== -1 && end > start) {
-    try {
-      const sub = JSON.parse(repairVlmQuirks(cleaned.slice(start, end + 1)));
-      if (sub && typeof sub === 'object' && !Array.isArray(sub)) {
-        return translateGuiPlusToolCall(sub) || sub;
+  if (start !== -1) {
+    // Try balanced closing brace first (handles extra trailing `}` from `gui-plus-2026-02-26`:
+    // e.g. `{"found":true,"point":[868, 38]}}`), then fall back to last brace or appending `}`.
+    let depth = 0;
+    let inStr = false;
+    let escaped = false;
+    for (let i = start; i < cleaned.length; i += 1) {
+      const ch = cleaned[i];
+      if (inStr) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inStr = false;
+        continue;
       }
-    } catch {}
+      if (ch === '"') inStr = true;
+      else if (ch === '{') depth += 1;
+      else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          const balanced = tryParseObject(cleaned.slice(start, i + 1));
+          if (balanced) return translateGuiPlusToolCall(balanced) || balanced;
+          break;
+        }
+      }
+    }
+    const end = cleaned.lastIndexOf('}');
+    if (end > start) {
+      const sub = tryParseObject(cleaned.slice(start, end + 1));
+      if (sub) return translateGuiPlusToolCall(sub) || sub;
+    }
+    if (depth > 0) {
+      const closed = tryParseObject(`${cleaned.slice(start)}${'}'.repeat(depth)}`);
+      if (closed) return translateGuiPlusToolCall(closed) || closed;
+    }
   }
   return null;
 };
@@ -1977,17 +2010,18 @@ export const createSuperPilotRuntime = ({
     }
   };
 
-  // Stage 1 — Dedicated GUI Perception & Coordinate Grounder (`ScreenSpot-Pro` first, then fastest verified domestic VL):
+  // Stage 1 — Dedicated GUI Perception & Coordinate Grounder (`gui-plus-2026-02-26` first: 622-867ms, normalized 0..1000;
+  // plain `gui-plus` outputs raw pixels so rank it behind verified normalized models):
   const PREFERRED_FAST_CUA_MODELS = [
     'gui-plus-2026-02-26',
-    'gui-plus',
+    'deepseek-flash', // DeepSeek V4.1 Flash (513-884ms visual, err=0-2 with thinking disabled)
+    'qwen3-vl-plus',
+    'kimi-k3.2-flash',
+    'k3.2-flash',
     'doubao-1.5-ui-tars',
     'ui-tars-2',
     'ui-tars-1.5',
-    'deepseek-flash', // DeepSeek V4.1 Flash (657-884ms visual, err=0-1 with thinking disabled)
-    'kimi-k3.2-flash',
-    'k3.2-flash',
-    'qwen3-vl-plus',
+    'gui-plus',
     'kimi-k2.5',
     'glm-5.3-flash',
     'qwen3.6-plus',
@@ -1995,8 +2029,10 @@ export const createSuperPilotRuntime = ({
   // Stage 2 — Dedicated OSWorld-RL Trajectory Planner & State-Drift Recovery:
   const PREFERRED_THINKING_CUA_MODELS = [
     'gui-plus-2026-02-26',
+    'qwen4-max', // 2.2-2.6s, dual 0 error on 1280x800 UI benchmark
     'k3.2-flash',
     'kimi-k3.2-flash',
+    'glm-5.4', // 2.1-3.0s, dual 0 error
     'deepseek-flash',
     'qwen3.8-max',
     'kimi-k3.1-pro',
@@ -2017,9 +2053,9 @@ export const createSuperPilotRuntime = ({
     if (Array.isArray(m?.input_modalities) && m.input_modalities.includes('image')) {
       return true;
     }
-    // GUI-specialized, VL/Omni, Qwen 3.5+, DeepSeek Flash, Kimi K2.5/K3, GLM-5.3-Flash, MiniMax-M2.5
+    // GUI-specialized, VL/Omni, Qwen 3.5+/4, DeepSeek Flash, Kimi K2.5/K3, GLM-5.3-Flash / GLM-5.4+
     // were verified to accept `image_url` on LLMRouter (while `glm-5.3` is text-only).
-    return /(?:^gui-plus|ui-tars|vl|vision|omni|gemini|gpt-4o|gpt-5|claude|^qwen3\.[5-9]|^deepseek-flash|^kimi-k2\.5|^kimi-k3|^k3(?:\.\d|-|$)|^kimi-for-coding|^glm-5\.\d+-flash)/i.test(id);
+    return /(?:^gui-plus|ui-tars|vl|vision|omni|gemini|gpt-4o|gpt-5|claude|^qwen3\.[5-9]|^qwen4|^deepseek-flash|^kimi-k2\.5|^kimi-k3|^k3(?:\.\d|-|$)|^kimi-for-coding|^glm-5\.\d+-flash|^glm-5\.[4-9])/i.test(id);
   };
   const modelRequiresDefaultTemperature = (id) =>
     /^(?:k3(?:\.\d|-|$)|kimi-k3|kimi-k2\.7|kimi-for-coding)/i.test(String(id || ''));
@@ -2230,7 +2266,7 @@ export const createSuperPilotRuntime = ({
       const applyModelToRequest = (targetModel, supportsImage) => {
         const disableThinking = !useThinkingPlanner && modelSupportsDisabledThinking(targetModel);
         const needsReasoning = !disableThinking
-          && /qwen3\.[5-9]|thinking|gui-plus-2026|^deepseek-flash|^kimi-k3|^k3(?:\.\d|-|$)|^kimi-for-coding|^glm-5|^minimax-m2/i.test(targetModel);
+          && /qwen3\.[5-9]|^qwen4|thinking|gui-plus-2026|^deepseek-flash|^kimi-k3|^k3(?:\.\d|-|$)|^kimi-for-coding|^glm-5|^minimax-m2/i.test(targetModel);
         reqBody.model = targetModel;
         if (modelRequiresDefaultTemperature(targetModel)) {
           delete reqBody.temperature;
@@ -2242,7 +2278,7 @@ export const createSuperPilotRuntime = ({
           delete reqBody.reasoning_effort;
         } else {
           delete reqBody.thinking;
-          if (/^qwen3\.[6-9]/i.test(targetModel)) {
+          if (/^(?:qwen3\.[6-9]|qwen4)/i.test(targetModel)) {
             reqBody.reasoning_effort = 'low';
           } else {
             delete reqBody.reasoning_effort;

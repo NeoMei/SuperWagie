@@ -2414,6 +2414,10 @@ describe('computer-use config ownership', () => {
       const dsBody = sentBodies.find((b) => b.model === 'deepseek-flash');
       expect(dsBody).toBeTruthy();
       expect(dsBody.thinking).toEqual({ type: 'disabled' });
+
+      // 3. Real malformed outputs captured from `gui-plus-2026-02-26` must still parse cleanly.
+      expect(extractJsonFromText('```json\n{"found":true,"point":[868, 38]}}\n```')).toEqual({ found: true, point: [868, 38] });
+      expect(extractJsonFromText('{"found":true,"point":93, 323]')).toEqual({ found: true, point: [93, 323] });
     } finally {
       await runtime.stop();
     }
