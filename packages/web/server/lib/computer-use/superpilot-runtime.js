@@ -1977,37 +1977,53 @@ export const createSuperPilotRuntime = ({
     }
   };
 
-  // Stage 1 — Dedicated GUI Perception & Coordinate Grounder (`ScreenSpot-Pro` optimized, ~1.0-1.3s):
+  // Stage 1 — Dedicated GUI Perception & Coordinate Grounder (`ScreenSpot-Pro` first, then fastest verified domestic VL):
   const PREFERRED_FAST_CUA_MODELS = [
     'gui-plus-2026-02-26',
     'gui-plus',
     'doubao-1.5-ui-tars',
     'ui-tars-2',
     'ui-tars-1.5',
+    'kimi-k3.2-flash',
+    'deepseek-flash',
+    'kimi-k2.5',
     'qwen3-vl-plus',
+    'k3.2-flash',
+    'glm-5.3-flash',
     'qwen3.6-plus',
   ];
-  // Stage 2 — Dedicated OSWorld-RL Trajectory Planner & State-Drift Recovery (`OSWorld` RLVR optimized):
+  // Stage 2 — Dedicated OSWorld-RL Trajectory Planner & State-Drift Recovery:
   const PREFERRED_THINKING_CUA_MODELS = [
     'gui-plus-2026-02-26',
     'qwen3.8-max',
+    'kimi-k3.2-flash',
+    'kimi-k3.1-pro',
+    'k3.1-pro-highspeed',
+    'deepseek-flash',
     'doubao-1.5-ui-tars',
     'ui-tars-2',
     'ui-tars-1.5',
     'gui-plus',
     'qwen3.6-plus',
     'qwen3-vl-plus',
+    'glm-5.3-flash',
   ];
 
   const isMultimodalCapableModelEntry = (m) => {
     const id = String(m?.id || '');
     if (!id) return false;
+    if (/^glm-5(?:\.3)?$/i.test(id)) return false;
     if (Array.isArray(m?.input_modalities) && m.input_modalities.includes('image')) {
       return true;
     }
-    // Qwen 3.5+ / Kimi K2.5+ / GUI-Plus / UI-TARS / VL / Omni models accept `image_url` natively
-    return /(?:^gui-plus|ui-tars|vl|vision|omni|gemini|gpt-4o|gpt-5|claude|^qwen3\.[5-9]|^kimi-k2\.5)/i.test(id);
+    // GUI-specialized, VL/Omni, Qwen 3.5+, DeepSeek Flash, Kimi K2.5/K3, GLM-5.3-Flash, MiniMax-M2.5
+    // were verified to accept `image_url` on LLMRouter (while `glm-5.3` is text-only).
+    return /(?:^gui-plus|ui-tars|vl|vision|omni|gemini|gpt-4o|gpt-5|claude|^qwen3\.[5-9]|^deepseek-flash|^kimi-k2\.5|^kimi-k3|^k3(?:\.\d|-|$)|^kimi-for-coding|^glm-5\.\d+-flash)/i.test(id);
   };
+  const modelRequiresDefaultTemperature = (id) =>
+    /^(?:k3(?:\.\d|-|$)|kimi-k3|kimi-k2\.7|kimi-for-coding)/i.test(String(id || ''));
+  const modelSupportsDisabledThinking = (id) =>
+    /^(?:deepseek-flash|glm-5\.\d+-flash)/i.test(String(id || ''));
 
   let lastPlannerModelUsed = 'gui-plus';
 
@@ -2211,12 +2227,25 @@ export const createSuperPilotRuntime = ({
         ? (useThinkingPlanner ? Boolean(activeCached.thinkingSupportsImage ?? activeCached.supportsImage) : activeCached.supportsImage)
         : true;
       const applyModelToRequest = (targetModel, supportsImage) => {
-        const needsReasoning = /qwen3\.[5-9]|thinking|gui-plus-2026/i.test(targetModel);
+        const disableThinking = !useThinkingPlanner && modelSupportsDisabledThinking(targetModel);
+        const needsReasoning = !disableThinking
+          && /qwen3\.[5-9]|thinking|gui-plus-2026|^deepseek-flash|^kimi-k3|^k3(?:\.\d|-|$)|^kimi-for-coding|^glm-5|^minimax-m2/i.test(targetModel);
         reqBody.model = targetModel;
-        if (/^qwen3\.[6-9]/i.test(targetModel)) {
-          reqBody.reasoning_effort = 'low';
+        if (modelRequiresDefaultTemperature(targetModel)) {
+          delete reqBody.temperature;
         } else {
+          reqBody.temperature = temperature;
+        }
+        if (disableThinking) {
+          reqBody.thinking = { type: 'disabled' };
           delete reqBody.reasoning_effort;
+        } else {
+          delete reqBody.thinking;
+          if (/^qwen3\.[6-9]/i.test(targetModel)) {
+            reqBody.reasoning_effort = 'low';
+          } else {
+            delete reqBody.reasoning_effort;
+          }
         }
         reqBody.max_tokens = !supportsImage
           ? Math.max(maxTokens, 960)
@@ -2273,6 +2302,22 @@ export const createSuperPilotRuntime = ({
           reqBody.max_tokens = reducedTokens;
           res = await postChat();
           if (res.status !== 402) break;
+        }
+      }
+      if (res.status === 400 && (reqBody.temperature !== undefined || reqBody.thinking !== undefined)) {
+        const errSnippet = await res.clone().text().catch(() => '');
+        let patched = false;
+        if (reqBody.temperature !== undefined && /temperature/i.test(errSnippet)) {
+          delete reqBody.temperature;
+          patched = true;
+        }
+        if (reqBody.thinking !== undefined && /thinking/i.test(errSnippet)) {
+          delete reqBody.thinking;
+          reqBody.max_tokens = Math.max(reqBody.max_tokens, 960);
+          patched = true;
+        }
+        if (patched) {
+          res = await postChat();
         }
       }
       if (reqBody.response_format && (res.status === 400 || res.status === 422)) {

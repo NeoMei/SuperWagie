@@ -2337,4 +2337,85 @@ describe('computer-use config ownership', () => {
       await runtime.stop();
     }
   });
+
+  it('adapts temperature and thinking flags for Kimi K3 and DeepSeek Flash domestic models', async () => {
+    const bundledSuperPilotDir = fileURLToPath(
+      new URL('../../../../electron/resources/superpilot', import.meta.url),
+    );
+    if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(path.join(bundledSuperPilotDir, 'superpilot'))) {
+      return;
+    }
+
+    const root = makeTempRoot();
+    const sentBodies = [];
+    let catalog = ['kimi-k3.2-flash', 'glm-5.3'];
+    let bindingModel = 'kimi-k3.2-flash';
+    let apiKeyTag = 'kimi';
+    const runtime = createComputerUseRuntime({
+      isDesktopHost: true,
+      openchamberDataDir: path.join(root, 'data'),
+      opencodeConfigDir: path.join(root, 'opencode-config'),
+      platform: 'darwin',
+      arch: 'arm64',
+      env: {
+        ...process.env,
+        HOME: root,
+        OPENCHAMBER_RUNTIME: 'desktop',
+        SUPERPILOT_HUD_DISABLED: '1',
+        SUPERPILOT_TTS_DISABLED: '1',
+        OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: bundledSuperPilotDir,
+      },
+      ...makeMcpStore(),
+      superPilotOverrides: {
+        resolveUniHubBinding: async () => ({
+          baseUrl: 'https://llmrouter-test.quukk.com/v1',
+          apiKey: `uh-test-${apiKeyTag}`,
+          fastModel: bindingModel,
+          verifyModel: bindingModel,
+        }),
+        fetchImpl: async (url, opts) => {
+          if (String(url).endsWith('/models')) {
+            return new Response(JSON.stringify({
+              data: catalog.map((id) => ({ id, category: 'chat', operations: ['chat'] })),
+            }), { status: 200, headers: { 'content-type': 'application/json' } });
+          }
+          if (String(url).includes('/chat/completions')) {
+            const body = JSON.parse(opts?.body || '{}');
+            sentBodies.push(body);
+            if (body.model === 'kimi-k3.2-flash' && body.temperature !== undefined && body.temperature !== 1) {
+              return new Response(JSON.stringify({ error: { message: 'invalid temperature: only 1 is allowed for this model' } }), { status: 400 });
+            }
+            return new Response(JSON.stringify({
+              choices: [{ message: { content: '{"intent":"execute","done":false,"actions":[{"type":"click_menu","menu":"文件 > 新建"}]}' } }],
+            }), { status: 200, headers: { 'content-type': 'application/json' } });
+          }
+          return new Response('{}', { status: 200 });
+        },
+      },
+    });
+
+    try {
+      await runtime.initializeAtStartup();
+      await runtime.superpilot.setMode('dry_run');
+
+      // 1. Kimi K3.2 Flash must omit low temperature and bump max_tokens for reasoning models.
+      await runtime.superpilot.sendChat({ text: '新建文档', attachScreen: true, viaVoice: false });
+      const kimiBody = sentBodies.find((b) => b.model === 'kimi-k3.2-flash');
+      expect(kimiBody).toBeTruthy();
+      expect(kimiBody.temperature).toBeUndefined();
+      expect(kimiBody.max_tokens).toBeGreaterThanOrEqual(960);
+
+      // 2. DeepSeek Flash fast calls disable thinking to cut latency/reasoning token burn.
+      sentBodies.length = 0;
+      catalog = ['deepseek-flash'];
+      bindingModel = 'deepseek-flash';
+      apiKeyTag = 'ds';
+      await runtime.superpilot.sendChat({ text: '点击新建', attachScreen: true, viaVoice: false });
+      const dsBody = sentBodies.find((b) => b.model === 'deepseek-flash');
+      expect(dsBody).toBeTruthy();
+      expect(dsBody.thinking).toEqual({ type: 'disabled' });
+    } finally {
+      await runtime.stop();
+    }
+  });
 });

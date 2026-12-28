@@ -322,3 +322,23 @@ browser tasks back to pixel clicking.
 Default UniHub `base_url` fallback now honors `OPENCHAMBER_LLMROUTER_API_URL`
 before falling back to `https://llmrouter.quukk.com/v1`, preventing test
 environments from sending unbound requests to production.
+
+### Domestic model compatibility and fast vision ranking
+
+Testing all 18 domestic chat/vision models on `llmrouter-test.quukk.com`
+revealed two client compatibility issues:
+
+- `k3`, `k3.1-pro-highspeed`, `k3.2-flash`, `kimi-k3.1-pro`,
+  `kimi-k3.2-flash`, `kimi-for-coding-highspeed`, and `kimi-k2.7-code`
+  reject `temperature: 0.12` with HTTP 400 (`only 1 is allowed`). The
+  runtime now omits `temperature` for those families and retries once
+  without `temperature` if any other model returns a temperature 400.
+- `deepseek-flash` and `glm-5.3-flash` accept `image_url` natively and
+  run reasoning by default; fast non-thinking calls now send
+  `thinking: { type: "disabled" }` (with a one-time retry if rejected),
+  and reasoning-capable domestic models receive at least 960 `max_tokens`
+  when thinking is active.
+- Multimodal detection now recognizes `deepseek-flash`, `kimi-k3*`, `k3*`,
+  `kimi-for-coding*`, and `glm-5.*-flash`, while excluding text-only
+  `glm-5.3` and poorly grounded `glm-5`. GUI-specialized models remain
+  ranked first once published by the gateway.
