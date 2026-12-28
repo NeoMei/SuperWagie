@@ -3206,6 +3206,7 @@ export const createSuperPilotRuntime = ({
           + '   - 必须通过窗口内的新建按钮（如 `+` / 新建图标）或系统通用新建快捷键 `{"type":"press","keys":"cmd+n"}` 创建新页；若窗口侧边栏当前处于搜索框过滤状态（搜索框右侧有「清空」或 `×` 遮住了主列表与新建按钮）或处于单篇子视图而找不到新建按钮，先点击搜索框右侧的「清空 / `×`」编号、点击顶部面包屑上级目录返回主列表、或发送 `cmd+n`！\n'
           + '   - **严禁在未进入空白新页前写字**：在执行任何 `type_into` / `type` 之前，必须核对当前编辑区是否已是全新空白页（标题/正文为空或“无标题/Untitled”）！如果画面上依然显示着此前的旧文档标题与旧正文，说明还没有真正新建成功，绝对禁止往旧文档上写字，必须继续完成新建流程！\n'
           + '   - **通用保存与防重复输入**：在任何桌面或网页文档/笔记软件中执行“保存”时，若界面无明确文字为“保存 / Save”的按钮，统一发送快捷键 `{"type":"press","keys":"cmd+s"}`，**严禁**乱点工具栏上的“插入 / 格式 / 更多”等无关按钮充当保存！一旦截图或控件 `val` 中已出现写好的标题与正文，**严禁**再次向编辑区重复二次写入相同正文（若有误打开的菜单按 `escape` 关闭即可）！\n'
+          + '   - **在已有行末尾追加新行**：点击已有文字行只会把光标落到行中间，直接回车会劈开原文！务必按顺序执行：点击最后一行 → `{"type":"press","keys":"cmd+right"}`（跳到行尾）→ `{"type":"press","keys":"enter"}`（新建一行）→ `{"type":"type","text":"..."}`（**勿用** `type_into` 重新点击旧行编号！）。\n'
           + '5. 【跨窗口记忆与完成视觉校验】：跨软件搬运信息时，看到源信息立即写入 `"memory_note"`；只有当用户要求的**所有子步骤都已执行，且在最新截图中亲眼确认结果已生效**时，才设 `"done": true, "actions": [{"type": "none"}]` 并给出准确 `"reply"`！\n'
           + '6. 【删除一行、删除文字与删除文件的通用操作规范】：当用户明确要求删除时：\n'
           + '   - **删除某一行文字**：执行 `{"type": "delete_line", "target_id": 该行独立编号或0, "point": [该行文字视觉中心x, y]}`（系统自动在该行三击整行选中并单次退格删除整行；注意若目标行位于一个多行大编辑框内部，务必在 `"point"` 填入该行文字自身的视觉坐标而不要落到大编辑框空白处！）；\n'
@@ -3473,24 +3474,25 @@ export const createSuperPilotRuntime = ({
           // When the heavy OSWorld CUA Planner (`qwen3.8-max`) emits an unnumbered visual action (`!viaSom`) with a
           // semantic `target_desc` (or omitted coordinates), invoke the fast dedicated GUI Grounder (`gui-plus` / `qwen3-vl-plus`)
           // on the clean un-annotated screenshot to lock onto the exact sub-element pixel center!
-          const activeFastGrounder = cachedAuthorizedPlanner?.model || lastResolvedUniHubMeta?.fastModel || 'gui-plus';
+          const hasTargetCrop = Boolean(
+            snap?.target_crop_jpeg_b64
+            && snap?.target_crop_bounds?.width > 0
+            && snap?.target_crop_bounds?.height > 0,
+          );
+          const activeGrounderModel = cachedAuthorizedPlanner?.grounderModel || cachedAuthorizedPlanner?.model || lastResolvedUniHubMeta?.fastModel || 'gui-plus';
           const hasMissingCoords = !resolvedPt.found || (!viaSom && nx <= 8 && ny <= 8);
+          const hasTargetDesc = Boolean(act.target_desc?.trim && act.target_desc.trim().length >= 2);
           const shouldRefineWithGrounder =
             !viaSom
             && ['click', 'double_click', 'triple_click', 'right_click', 'type_into', 'delete_line', 'delete_text'].includes(actType)
             && Boolean(snap?.jpeg_b64)
             && (
-              (typeof act.target_desc === 'string' && act.target_desc.trim().length >= 2 && (useSystem2Thinking || hasMissingCoords))
+              (hasTargetDesc && (useSystem2Thinking || hasMissingCoords || hasTargetCrop))
               || (hasMissingCoords && stepLabel.length >= 2)
             )
-            && (hasMissingCoords || plannerModelThisTurn !== activeFastGrounder);
+            && (hasMissingCoords || plannerModelThisTurn !== activeGrounderModel);
 
           if (shouldRefineWithGrounder) {
-            const hasTargetCrop = Boolean(
-              snap?.target_crop_jpeg_b64
-              && snap?.target_crop_bounds?.width > 0
-              && snap?.target_crop_bounds?.height > 0,
-            );
             const refined = await groundUnnumberedTargetWithGuiGrounder({
               targetDesc: String(act.target_desc || stepLabel).trim(),
               cleanJpegB64: hasTargetCrop ? snap.target_crop_jpeg_b64 : snap.jpeg_b64,
