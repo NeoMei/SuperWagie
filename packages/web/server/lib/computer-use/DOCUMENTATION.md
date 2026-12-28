@@ -401,3 +401,20 @@ window is smaller than ~96% of the display. `recognizeScreen` and
 and map normalized `0..1000` points back to global desktop coordinates.
 `hotkey command+BackSpace` was verified to be intentionally gated by
 `SafetyGate` (`approval_required`), not a bug.
+
+### Three-slot L1 routing with text-only intent pre-warm
+
+SuperPilot now separates user intent routing from visual planning and pixel
+grounding while keeping all macOS native L0 paths first (`AXUIElement`,
+`AXMenuBar`, `Vision.framework` OCR, `icons.rs`, `BrowserSkill` DOM,
+`Silero VAD` + `Zipformer` stop words):
+
+- **`intentModel`** (text-only, no screenshot): `deepseek-flash` (~493 ms)
+  handles ambiguous/conversational turns (`answer` / `cancel` /
+  `ignore_ambient`) in parallel with metadata pre-warm, skipping image upload
+  and visual planners completely.
+- **`grounderModel`** (cropped target-window pixels):
+  `doubao-seed-2-1-lite-260915` (1.4 px avg err, ¥0.80/¥2.70) →
+  `gui-plus-2026-02-26` → `deepseek-flash`.
+- **`plannerModel`** (multi-step planning & recovery):
+  `doubao-seed-2-2-turbo-261215` (`reasoning_effort: "none"`) → `qwen4-max`.

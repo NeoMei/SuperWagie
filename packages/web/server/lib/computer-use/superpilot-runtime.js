@@ -2016,7 +2016,35 @@ export const createSuperPilotRuntime = ({
     }
   };
 
-  // Stage 1 — Fast Perception, Intent, Verification & Grounding (benchmarked 2026-12-28 on uh_live_ 1280x800 suite):
+  // Three-slot L1 UniHub model routing (benchmarked 2026-12-28 on uh_live_ 1280x800 suite):
+  // - Intent (text-only, no screenshot): `deepseek-flash` (493ms, cheapest conversational/intent router)
+  // - Grounder (cropped target-window pixels): `doubao-seed-2-1-lite-260915` (1.4px avg err, ¥0.80/¥2.70)
+  // - Planner (multi-step & recovery): `doubao-seed-2-2-turbo-261215` (1.42s S2 recovery, 2x faster & 3x cheaper than qwen4-max)
+  const PREFERRED_INTENT_MODELS = [
+    'deepseek-flash',
+    'gui-plus-2026-02-26',
+    'doubao-seed-2-1-lite-260915',
+    'doubao-seed-2-2-turbo-261215',
+    'qwen4-max',
+  ];
+  const PREFERRED_GROUNDER_MODELS = [
+    'doubao-seed-2-1-lite-260915', // Sharpest centering: 1.4px avg err, 1.88s visual, ¥0.80/¥2.70, 8/8 pass
+    'gui-plus-2026-02-26', // GUI-specialized: 1.54s visual / 498ms text, ¥1.5/¥4.5, 8/8 pass
+    'deepseek-flash', // Fastest overall: 945ms visual / 493ms text, 1.1px/0.7px, 8/8 pass
+    'doubao-seed-2-2-turbo-261215', // 1.77s visual, 0.9px/0.8px, 8/8 pass
+    'qwen3-vl-plus',
+    'MiniMax-M3',
+    'kimi-k3.2-flash',
+    'k3.2-flash',
+    'doubao-1.5-ui-tars',
+    'ui-tars-2',
+    'ui-tars-1.5',
+    'gui-plus',
+    'kimi-k2.5',
+    'glm-5.3-flash',
+    'qwen3.6-plus',
+  ];
+  // Stage 1 — Fast Perception, Intent, Verification & Grounding:
   const PREFERRED_FAST_CUA_MODELS = [
     'deepseek-flash', // Fastest overall: 945ms visual / 493ms text, 1.1px/0.7px, 8/8 pass (thinking disabled)
     'doubao-seed-2-1-lite-260915', // Sharpest centering: 1.4px avg err, 1.88s visual, ¥0.80/¥2.70, 8/8 pass
@@ -2082,7 +2110,11 @@ export const createSuperPilotRuntime = ({
     timeoutMs = 22_000,
     jsonMode = false,
     useThinkingPlanner = false,
+    slot = null,
+    textOnly = false,
   }) => {
+    const resolvedSlot = slot || (useThinkingPlanner ? 'planner' : 'fast');
+    const isThinkingSlot = resolvedSlot === 'planner' || useThinkingPlanner;
     if (isEnterpriseMode({ env })) return null;
     if (typeof resolveUniHubBinding !== 'function') return null;
     const owner = activeLoopToken;
@@ -2090,7 +2122,7 @@ export const createSuperPilotRuntime = ({
     if (!binding || owner !== activeLoopToken) return null;
     const requestedFast = (!binding.fastModel || /ocr/i.test(binding.fastModel)) ? 'gui-plus' : binding.fastModel;
     const requestedThink = (!binding.verifyModel || /ocr/i.test(binding.verifyModel)) ? 'qwen3.8-max' : binding.verifyModel;
-    const model = useThinkingPlanner ? requestedThink : requestedFast;
+    const model = isThinkingSlot ? requestedThink : requestedFast;
     const controller = new AbortController();
     inFlightAborts.add(controller);
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -2233,21 +2265,36 @@ export const createSuperPilotRuntime = ({
             return chatModels.find(isMultimodalCapableModelEntry) || chatModels[0];
           };
 
+          const pickTextByRank = (prefList) => {
+            for (const pref of prefList) {
+              const hit = byLower.get(pref.toLowerCase());
+              if (hit) return hit;
+            }
+            return chatModels[0];
+          };
           const fastPicked = pickByRank(PREFERRED_FAST_CUA_MODELS);
+          const grounderPicked = pickByRank(PREFERRED_GROUNDER_MODELS);
+          const intentPicked = pickTextByRank(PREFERRED_INTENT_MODELS);
           const thinkingPicked = pickByRank(PREFERRED_THINKING_CUA_MODELS);
           const supportsImage = isMultimodalCapableModelEntry(fastPicked);
+          const grounderSupportsImage = isMultimodalCapableModelEntry(grounderPicked);
           const thinkingSupportsImage = isMultimodalCapableModelEntry(thinkingPicked);
 
           cachedAuthorizedPlanner = {
             keySig,
             model: fastPicked.id,
+            grounderModel: grounderPicked.id,
+            intentModel: intentPicked.id,
             thinkingModel: thinkingPicked.id,
             supportsImage,
+            grounderSupportsImage,
             thinkingSupportsImage,
             at: Date.now(),
           };
           if (lastResolvedUniHubMeta) {
             lastResolvedUniHubMeta.fastModel = fastPicked.id;
+            lastResolvedUniHubMeta.grounderModel = grounderPicked.id;
+            lastResolvedUniHubMeta.intentModel = intentPicked.id;
             lastResolvedUniHubMeta.verifyModel = thinkingPicked.id;
           }
           return cachedAuthorizedPlanner;
@@ -2256,14 +2303,30 @@ export const createSuperPilotRuntime = ({
         }
       };
 
+      const pickSlotModel = (entry) => {
+        if (!entry) return '';
+        if (resolvedSlot === 'intent') return entry.intentModel || entry.model;
+        if (resolvedSlot === 'grounder') return entry.grounderModel || entry.model;
+        if (isThinkingSlot) return entry.thinkingModel || entry.model;
+        return entry.model;
+      };
+      const pickSlotSupportsImage = (entry) => {
+        if (textOnly || resolvedSlot === 'intent') return false;
+        if (!entry) return true;
+        if (resolvedSlot === 'grounder') return Boolean(entry.grounderSupportsImage ?? entry.supportsImage);
+        if (isThinkingSlot) return Boolean(entry.thinkingSupportsImage ?? entry.supportsImage);
+        return Boolean(entry.supportsImage);
+      };
+
       const deniedModels = getDeniedModelsForKey(keySig);
-      const rawCached =
+      let rawCached =
         cachedAuthorizedPlanner && cachedAuthorizedPlanner.keySig === keySig && (Date.now() - cachedAuthorizedPlanner.at < 300_000)
           ? cachedAuthorizedPlanner
           : null;
-      const cachedCandidate = rawCached
-        ? (useThinkingPlanner ? (rawCached.thinkingModel || rawCached.model) : rawCached.model)
-        : '';
+      if (!rawCached && (resolvedSlot === 'intent' || resolvedSlot === 'grounder')) {
+        rawCached = await discoverAuthorizedChatPlanner(deniedModels);
+      }
+      const cachedCandidate = pickSlotModel(rawCached);
       const activeCached = rawCached && cachedCandidate && !deniedModels.has(String(cachedCandidate).toLowerCase())
         ? rawCached
         : null;
@@ -2272,11 +2335,11 @@ export const createSuperPilotRuntime = ({
         ? cachedCandidate
         : model;
       let activeSupportsImage = activeCached
-        ? (useThinkingPlanner ? Boolean(activeCached.thinkingSupportsImage ?? activeCached.supportsImage) : activeCached.supportsImage)
-        : true;
+        ? pickSlotSupportsImage(activeCached)
+        : !textOnly;
       const applyModelToRequest = (targetModel, supportsImage) => {
-        const disableThinking = !useThinkingPlanner && modelSupportsDisabledThinking(targetModel);
-        const needsReasoning = !disableThinking
+        const disableThinking = !isThinkingSlot && modelSupportsDisabledThinking(targetModel);
+        const needsReasoning = !disableThinking && !textOnly
           && /qwen3\.[5-9]|^qwen4|thinking|gui-plus-2026|^deepseek-flash|^kimi-k3|^k3(?:\.\d|-|$)|^kimi-for-coding|^glm-5|^minimax-m2/i.test(targetModel);
         reqBody.model = targetModel;
         if (modelRequiresDefaultTemperature(targetModel)) {
@@ -2290,18 +2353,20 @@ export const createSuperPilotRuntime = ({
         } else {
           delete reqBody.thinking;
           if (/^(?:doubao-seed-2|coze-2)/i.test(targetModel)) {
-            reqBody.reasoning_effort = (!useThinkingPlanner || /(?:turbo|lite)/i.test(targetModel)) ? 'none' : 'low';
+            reqBody.reasoning_effort = (!isThinkingSlot || /(?:turbo|lite)/i.test(targetModel)) ? 'none' : 'low';
           } else if (/^(?:qwen3\.[6-9]|qwen4)/i.test(targetModel)) {
             reqBody.reasoning_effort = 'low';
           } else {
             delete reqBody.reasoning_effort;
           }
         }
-        reqBody.max_tokens = !supportsImage
-          ? Math.max(maxTokens, 960)
-          : needsReasoning
+        reqBody.max_tokens = textOnly
+          ? maxTokens
+          : !supportsImage
             ? Math.max(maxTokens, 960)
-            : maxTokens;
+            : needsReasoning
+              ? Math.max(maxTokens, 960)
+              : maxTokens;
         reqBody.messages = supportsImage ? messages : stripImagesForTextPlanner(messages);
         if (jsonMode && !supportsImage) {
           reqBody.response_format = { type: 'json_object' };
@@ -2335,12 +2400,10 @@ export const createSuperPilotRuntime = ({
         const deniedAfterFail = markModelDeniedForKey(keySig, activeModel);
         const discovered = await discoverAuthorizedChatPlanner(deniedAfterFail);
         if (!discovered || !discovered.model) break;
-        const nextModel = useThinkingPlanner ? (discovered.thinkingModel || discovered.model) : discovered.model;
+        const nextModel = pickSlotModel(discovered);
         if (!nextModel || triedModels.has(String(nextModel).toLowerCase())) break;
         activeModel = nextModel;
-        activeSupportsImage = useThinkingPlanner
-          ? Boolean(discovered.thinkingSupportsImage ?? discovered.supportsImage)
-          : discovered.supportsImage;
+        activeSupportsImage = pickSlotSupportsImage(discovered);
         triedModels.add(String(activeModel).toLowerCase());
         applyModelToRequest(activeModel, activeSupportsImage);
         res = await postChat();
@@ -2411,6 +2474,8 @@ export const createSuperPilotRuntime = ({
     maxTokens = 680,
     timeoutMs = 22_000,
     useThinkingPlanner = false,
+    slot = null,
+    textOnly = false,
   }) => {
     const owner = activeLoopToken;
     const first = await completeUniHubMultimodal({
@@ -2419,6 +2484,8 @@ export const createSuperPilotRuntime = ({
       timeoutMs,
       jsonMode: true,
       useThinkingPlanner,
+      slot,
+      textOnly,
       messages: [
         { role: 'system', content: systemPrompt },
         ...history,
@@ -2436,12 +2503,55 @@ export const createSuperPilotRuntime = ({
       timeoutMs,
       jsonMode: true,
       useThinkingPlanner,
+      slot,
+      textOnly,
       messages: [
         { role: 'system', content: systemPrompt },
         ...history,
         { role: 'user', content: userParts },
       ],
     });
+  };
+
+  // Text-only intent router (`intentModel`, e.g. `deepseek-flash` ~493ms): handles ambiguous
+  // chat/QA/cancel/ambient turns without uploading a screenshot or invoking visual models.
+  const isObviousScreenActionGoal = (text) =>
+    /(打开|启动|点击|点一下|点开|双击|右击|右键|输入|打字|填写|填入|写上|写标题|写正文|新建|创建|保存|删除|删掉|删这|删那|去掉|切换|切到|放到前台|滚动|往下|往上|向下|向上|翻页|关闭|退出|截屏|截图|看屏|识屏|圈出|标出|高亮|搜索|搜一下|访问|跳转|网址|地址栏|浏览器|笔记|备忘录|窗口|菜单|按钮|图标|输入框|编辑区|第[一二三四五六七八九十\d]+行|open |launch |click |type |delete |remove |save\b|scroll |screenshot|window|button|menu)/i.test(String(text || ''));
+
+  const classifyIntentTextOnly = async ({ text, viaVoice = false }) => {
+    const raw = await completeUniHubMultimodal({
+      slot: 'intent',
+      textOnly: true,
+      maxTokens: 160,
+      temperature: 0.1,
+      timeoutMs: 6_000,
+      jsonMode: true,
+      messages: [
+        {
+          role: 'system',
+          content:
+            '你是桌面语音助手的纯文本意图路由器。不依赖截图，仅根据用户话语与上下文判断意图，严格只输出 JSON：'
+            + '{"intent":"execute"|"answer"|"cancel"|"ignore_ambient","reply":"简短口语中文回复（不超过40字；execute时留空）"}。\n'
+            + '- 需要操作电脑、打开应用、点击/输入/删除或查看屏幕画面时，返回 "execute"；\n'
+            + '- 纯常识问答、算术、闲聊、打招呼或确认能力时，返回 "answer" 并直接给出自然中文 reply；\n'
+            + '- 用户说算了/停下/不用了/取消时，返回 "cancel"；\n'
+            + '- 仅当 viaVoice=true 且明显是与旁人闲聊时返回 "ignore_ambient"。',
+        },
+        {
+          role: 'user',
+          content: `viaVoice=${viaVoice ? 'true' : 'false'} | 最近对话=${conversationTurns.slice(-2).map((t) => `${t.role}:${t.text}`).join(' | ') || '无'} | 最近应用=${lastTargetAppName || '无'}\n用户说：${text}`,
+        },
+      ],
+    });
+    const parsed = extractJsonFromText(raw);
+    if (!parsed || Array.isArray(parsed) || Object(parsed) !== parsed) return null;
+    const intent = String(parsed.intent || '').toLowerCase();
+    if (!['execute', 'answer', 'cancel', 'ignore_ambient'].includes(intent)) return null;
+    return {
+      intent,
+      reply: parsed.reply?.trim ? parsed.reply.trim().slice(0, 120) : '',
+      model: lastPlannerModelUsed,
+    };
   };
 
   const locateElementOnScreenWithVlm = async ({
@@ -2569,6 +2679,7 @@ export const createSuperPilotRuntime = ({
       : '{"found":true,"target_id":0,"point":[],"label":"控件简短名称"}；若不存在则输出 {"found":false}。直出JSON，无需解释。';
 
     const raw = await callUniHubMultimodalJson({
+      slot: 'grounder',
       systemPrompt:
         '你是犇马领航伴侣（SuperPilot）的 Set-of-Mark（无障碍树 AX + 神经引擎 OCR + 屏幕视觉）融合定位引擎。请在画面中精确定位用户询问或要求操作的 UI 控件。'
         + '若目标控件出现在【Set-of-Mark 控件编号表】中，直接填入对应的整数 "target_id"（将获得操作系统级零误差坐标！）；仅当不在控件表中时设 "target_id":0 并给出 0..1000 归一化坐标 "point":[x, y]。'
@@ -2638,6 +2749,7 @@ export const createSuperPilotRuntime = ({
     const desc = String(targetDesc || '').trim();
     if (!desc || !cleanJpegB64) return null;
     const raw = await callUniHubMultimodalJson({
+      slot: 'grounder',
       useThinkingPlanner: false,
       maxTokens: 120,
       timeoutMs: 10_000,
@@ -4677,6 +4789,50 @@ export const createSuperPilotRuntime = ({
         const isCreateGoal = /(新建|创建|写篇|建个|记个).*(?:笔记|文章|文档|页面)/.test(clean);
         const budget = stepBudget(compoundOrReasoning, isCreateGoal || /\b(?:create|new) (?:a )?(?:note|document)\b/i.test(clean));
         const runLoopAndFinalize = async () => {
+          // Three-slot fast path: for non-obvious/ambiguous turns without screen attachment, run
+          // text-only `intentModel` in parallel with metadata pre-warm so QA/chat/cancel turns
+          // return in ~0.5s with zero image upload or visual model calls.
+          if (!attachScreen && !isEarlyDslLine && !isObviousScreenActionGoal(clean) && !isEnterpriseMode({ env })) {
+            const prewarm = rpcCall('pilot.inspect_screen', {
+              force: false,
+              include_jpeg_b64: false,
+              prefer_target_window: true,
+            }).catch(() => null);
+            const routed = await classifyIntentTextOnly({ text: clean, viaVoice });
+            if (generation !== chatGeneration) return;
+            if (routed?.intent === 'ignore_ambient' && viaVoice) {
+              return;
+            }
+            if (routed?.intent === 'cancel') {
+              const cancelMsg = routed.reply || '好的，已取消。';
+              recordConversationTurn('assistant', cancelMsg);
+              pushFeedItem({
+                kind: 'action',
+                role: 'assistant',
+                lane: '极速意图路由',
+                tierBadge: `⚡ 纯文本分流 · ${routed.model}`,
+                ok: true,
+                text: cancelMsg,
+              });
+              void maybeSpeakReply(cancelMsg, { viaVoice });
+              return;
+            }
+            if (routed?.intent === 'answer' && routed.reply) {
+              recordConversationTurn('assistant', routed.reply);
+              pushFeedItem({
+                kind: 'action',
+                role: 'assistant',
+                lane: '极速口语问答',
+                tierBadge: `⚡ 纯文本直答 · ${routed.model}`,
+                ok: true,
+                text: routed.reply,
+              });
+              void maybeSpeakReply(routed.reply, { viaVoice });
+              return;
+            }
+            await prewarm;
+          }
+
           const loopRes = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: budget });
           if (generation !== chatGeneration || loopRes?.ignoredAmbient) {
             // Keep `userFeedEntry` visible in the recognition chat stream so spoken words are always transcribed!

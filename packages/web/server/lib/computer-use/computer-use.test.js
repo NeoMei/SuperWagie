@@ -2601,4 +2601,120 @@ describe('computer-use config ownership', () => {
       await runtime.stop();
     }
   });
+
+  it('routes ambiguous text-only turns through intentModel without uploading screenshots and splits grounder/planner slots', async () => {
+    const bundledSuperPilotDir = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../../../../electron/resources/superpilot',
+    );
+    if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(path.join(bundledSuperPilotDir, 'superpilot'))) {
+      return;
+    }
+    const root = makeTempRoot();
+    const mcp = makeMcpStore();
+    const calls = [];
+    const runtime = createComputerUseRuntime({
+      isDesktopHost: true,
+      openchamberDataDir: path.join(root, 'data'),
+      opencodeConfigDir: path.join(root, 'opencode-config'),
+      platform: 'darwin',
+      arch: 'arm64',
+      env: {
+        ...process.env,
+        HOME: root,
+        OPENCHAMBER_RUNTIME: 'desktop',
+        SUPERPILOT_HUD_DISABLED: '1',
+        SUPERPILOT_TTS_DISABLED: '1',
+        OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: bundledSuperPilotDir,
+      },
+      ...mcp,
+      superPilotOverrides: {
+        connect: (...args) => {
+          const socket = net.createConnection(...args);
+          const write = socket.write.bind(socket);
+          socket.write = (line, ...rest) => {
+            const { id, method } = JSON.parse(line);
+            if (method === 'pilot.inspect_screen') {
+              queueMicrotask(() => socket.emit('data', Buffer.from(JSON.stringify({
+                id,
+                result: {
+                  ok: true,
+                  using_background_target: false,
+                  display: { width: 1280, height: 800 },
+                  image_size: { width: 1280, height: 800 },
+                  capture_bounds: { x: 0, y: 0, width: 1280, height: 800 },
+                  jpeg_b64: Buffer.from('fixture-full').toString('base64'),
+                  frontmost_window: { pid: 99999, window_id: 1, owner_name: 'Demo', window_title: 'Home', masked: false, x: 0, y: 0, width: 1280, height: 800 },
+                  target_window: { pid: 99999, window_id: 1, owner_name: 'Demo', window_title: 'Home', masked: false, x: 0, y: 0, width: 1280, height: 800 },
+                  active_windows: [{ pid: 99999, window_id: 1, owner_name: 'Demo', window_title: 'Home', masked: false, x: 0, y: 0, width: 1280, height: 800 }],
+                  ax_elements: [],
+                  som_targets: [],
+                  menu_items: [],
+                  outcome: { stored: { frame_id: 1, width: 1280, height: 800, masked_windows: 0 } },
+                },
+              }) + '\n')));
+              return true;
+            }
+            return write(line, ...rest);
+          };
+          return socket;
+        },
+        resolveUniHubBinding: async () => ({
+          baseUrl: 'https://llmrouter-test.quukk.com/v1',
+          apiKey: 'uh-test-3slot',
+          fastModel: 'deepseek-flash',
+          verifyModel: 'doubao-seed-2-2-turbo-261215',
+        }),
+        fetchImpl: async (url, opts) => {
+          if (String(url).endsWith('/models')) {
+            return new Response(JSON.stringify({
+              data: [
+                { id: 'deepseek-flash', category: 'vision', input_modalities: ['text', 'image'] },
+                { id: 'doubao-seed-2-1-lite-260915', category: 'vision', input_modalities: ['text', 'image'] },
+                { id: 'doubao-seed-2-2-turbo-261215', category: 'vision', input_modalities: ['text', 'image'] },
+                { id: 'gui-plus-2026-02-26', category: 'vision', input_modalities: ['text', 'image'] },
+              ],
+            }), { status: 200 });
+          }
+          const body = JSON.parse(opts?.body || '{}');
+          const sys = String(body.messages?.[0]?.content || '');
+          const hasImage = (body.messages || []).some((m) => Array.isArray(m.content) && m.content.some((p) => p?.type === 'image_url'));
+          calls.push({ model: body.model, hasImage, isIntent: sys.includes('纯文本意图路由器'), isGrounder: sys.includes('ScreenSpot-Pro GUI Grounder') });
+          if (sys.includes('纯文本意图路由器')) {
+            return new Response(JSON.stringify({
+              choices: [{ message: { content: '{"intent":"answer","reply":"我在线呢，随时可以帮你。"}' } }],
+            }), { status: 200, headers: { 'content-type': 'application/json' } });
+          }
+          if (sys.includes('ScreenSpot-Pro GUI Grounder')) {
+            return new Response(JSON.stringify({
+              choices: [{ message: { content: '{"found":true,"point":[500,500]}' } }],
+            }), { status: 200, headers: { 'content-type': 'application/json' } });
+          }
+          return new Response(JSON.stringify({
+            choices: [{ message: { content: '{"intent":"execute","done":false,"actions":[{"type":"click","target_id":0,"target_desc":"新建"}]}' } }],
+          }), { status: 200, headers: { 'content-type': 'application/json' } });
+        },
+      },
+    });
+    try {
+      await runtime.initializeAtStartup();
+      await runtime.superpilot.startDaemon();
+      await runtime.superpilot.setMode('dry_run');
+
+      // 1. Ambiguous conversational turn -> text-only intentModel, zero images uploaded.
+      await runtime.superpilot.sendChat({ text: '你还在吗？', attachScreen: false, viaVoice: false });
+      expect(calls.filter((c) => c.hasImage)).toHaveLength(0);
+      expect(calls[0]?.isIntent).toBe(true);
+      expect(calls[0]?.model).toBe('deepseek-flash');
+
+      // 2. Obvious screen action -> skips intentModel, uses planner (doubao-seed-2-2-turbo-261215) + grounder (doubao-seed-2-1-lite-260915).
+      calls.length = 0;
+      await runtime.superpilot.sendChat({ text: '点击新建按钮', attachScreen: true, viaVoice: false });
+      expect(calls.some((c) => c.isIntent)).toBe(false);
+      expect(calls.find((c) => !c.isGrounder)?.model).toBe('doubao-seed-2-2-turbo-261215');
+      expect(calls.find((c) => c.isGrounder)?.model).toBe('doubao-seed-2-1-lite-260915');
+    } finally {
+      await runtime.stop();
+    }
+  });
 });
