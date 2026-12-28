@@ -341,4 +341,7 @@ revealed two client compatibility issues:
 - Multimodal detection now recognizes `deepseek-flash`, `kimi-k3*`, `k3*`,
   `kimi-for-coding*`, and `glm-5.*-flash`, while excluding text-only
   `glm-5.3` and poorly grounded `glm-5`. GUI-specialized models remain
-  ranked first once published by the gateway.
+  ranked first once published by the gateway, followed by `deepseek-flash`
+  (`DeepSeek V4.1 Flash`, 657–884 ms, err 0–1 with thinking disabled) for
+  fast grounding and `k3.2-flash` / `kimi-k3.2-flash` (both err 0 on the
+  two-target UI fixture) ahead of `qwen3.8-max` for planning.

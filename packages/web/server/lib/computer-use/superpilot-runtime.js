@@ -1984,22 +1984,23 @@ export const createSuperPilotRuntime = ({
     'doubao-1.5-ui-tars',
     'ui-tars-2',
     'ui-tars-1.5',
+    'deepseek-flash', // DeepSeek V4.1 Flash (657-884ms visual, err=0-1 with thinking disabled)
     'kimi-k3.2-flash',
-    'deepseek-flash',
-    'kimi-k2.5',
-    'qwen3-vl-plus',
     'k3.2-flash',
+    'qwen3-vl-plus',
+    'kimi-k2.5',
     'glm-5.3-flash',
     'qwen3.6-plus',
   ];
   // Stage 2 — Dedicated OSWorld-RL Trajectory Planner & State-Drift Recovery:
   const PREFERRED_THINKING_CUA_MODELS = [
     'gui-plus-2026-02-26',
-    'qwen3.8-max',
+    'k3.2-flash',
     'kimi-k3.2-flash',
+    'deepseek-flash',
+    'qwen3.8-max',
     'kimi-k3.1-pro',
     'k3.1-pro-highspeed',
-    'deepseek-flash',
     'doubao-1.5-ui-tars',
     'ui-tars-2',
     'ui-tars-1.5',
