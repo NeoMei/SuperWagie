@@ -2538,15 +2538,22 @@ export const createSuperPilotRuntime = ({
       include_som: true,
       prefer_target_window: preferTargetWindow,
     }).catch(() => null);
-    const jpegB64 = snap?.som_jpeg_b64 || snap?.jpeg_b64;
+    const hasTargetCrop = Boolean(
+      preferTargetWindow
+      && snap?.target_crop_jpeg_b64
+      && snap?.target_crop_bounds?.width > 0
+      && snap?.target_crop_bounds?.height > 0,
+    );
+    const jpegB64 = hasTargetCrop ? snap.target_crop_jpeg_b64 : (snap?.som_jpeg_b64 || snap?.jpeg_b64);
     if (!jpegB64) return null;
 
     const screenW = Number(snap?.display?.width || 1440);
     const screenH = Number(snap?.display?.height || 900);
-    const capX = Number(snap?.capture_bounds?.x || 0);
-    const capY = Number(snap?.capture_bounds?.y || 0);
-    const capW = Number(snap?.capture_bounds?.width || screenW);
-    const capH = Number(snap?.capture_bounds?.height || screenH);
+    const capX = Number(hasTargetCrop ? snap.target_crop_bounds.x : (snap?.capture_bounds?.x || 0));
+    const capY = Number(hasTargetCrop ? snap.target_crop_bounds.y : (snap?.capture_bounds?.y || 0));
+    const capW = Number(hasTargetCrop ? snap.target_crop_bounds.width : (snap?.capture_bounds?.width || screenW));
+    const capH = Number(hasTargetCrop ? snap.target_crop_bounds.height : (snap?.capture_bounds?.height || screenH));
+    const effectiveImgSize = hasTargetCrop ? (snap?.target_crop_image_size || null) : (snap?.image_size || null);
     const usingBg = Boolean(snap?.using_background_target);
     const wins = Array.isArray(snap?.active_windows) ? snap.active_windows : [];
     const axElements = Array.isArray(snap?.ax_elements) ? snap.ax_elements : [];
@@ -2584,7 +2591,7 @@ export const createSuperPilotRuntime = ({
     const parsed = extractJsonFromText(raw);
     if (!parsed || typeof parsed !== 'object') return null;
     const resolved = parsed.found
-      ? resolveSomTargetOrPoint(parsed, somTargets, axElements, capW, capH, capX, capY, snap?.image_size || null)
+      ? resolveSomTargetOrPoint(parsed, somTargets, axElements, capW, capH, capX, capY, effectiveImgSize)
       : null;
     if (!parsed.found || !resolved?.found) {
       return {
@@ -3367,15 +3374,20 @@ export const createSuperPilotRuntime = ({
             && (hasMissingCoords || plannerModelThisTurn !== activeFastGrounder);
 
           if (shouldRefineWithGrounder) {
+            const hasTargetCrop = Boolean(
+              snap?.target_crop_jpeg_b64
+              && snap?.target_crop_bounds?.width > 0
+              && snap?.target_crop_bounds?.height > 0,
+            );
             const refined = await groundUnnumberedTargetWithGuiGrounder({
               targetDesc: String(act.target_desc || stepLabel).trim(),
-              cleanJpegB64: snap.jpeg_b64,
-              iconHints: snap.icon_hints ?? [],
-              capW,
-              capH,
-              capX,
-              capY,
-              imageSize,
+              cleanJpegB64: hasTargetCrop ? snap.target_crop_jpeg_b64 : snap.jpeg_b64,
+              iconHints: hasTargetCrop ? [] : (snap.icon_hints ?? []),
+              capW: hasTargetCrop ? Number(snap.target_crop_bounds.width) : capW,
+              capH: hasTargetCrop ? Number(snap.target_crop_bounds.height) : capH,
+              capX: hasTargetCrop ? Number(snap.target_crop_bounds.x) : capX,
+              capY: hasTargetCrop ? Number(snap.target_crop_bounds.y) : capY,
+              imageSize: hasTargetCrop ? (snap.target_crop_image_size || null) : imageSize,
             });
             if (myRunToken !== activeLoopToken) break;
             if (refined) {

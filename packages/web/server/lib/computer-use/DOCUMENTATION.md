@@ -387,3 +387,17 @@ colloquial cancel intent, and recovery planning) through `uh_live_`:
   "none"`, 1.42 s S2 recovery, 2× faster & 3× cheaper than `qwen4-max`, 8/8)
   → `qwen4-max` (`low`, 8/8) → `deepseek-flash` → `doubao-seed-2-1-lite-260915`
   → `gui-plus-2026-02-26`. `glm-5.4` was demoted after failing S2 JSON parsing.
+
+### Target-window cropping for visual grounding
+
+On partial-screen desktop apps (e.g. YoudaoNote at `[250,98 1210x800]` on a
+`1710x1107` display), sending the full desktop screenshot caused all four
+finalized models to latch onto a background window's `"新建对话"` button at
+`(48,90)`. `superpilot-capture` now provides `crop_target_window_jpeg`, and
+`pilot.inspect_screen` attaches optional `target_crop_jpeg_b64`,
+`target_crop_bounds`, and `target_crop_image_size` when a frontmost target
+window is smaller than ~96% of the display. `recognizeScreen` and
+`groundUnnumberedTargetWithGuiGrounder` now ground on the cropped window image
+and map normalized `0..1000` points back to global desktop coordinates.
+`hotkey command+BackSpace` was verified to be intentionally gated by
+`SafetyGate` (`approval_required`), not a bug.

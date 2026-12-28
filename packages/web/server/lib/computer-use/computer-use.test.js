@@ -2492,4 +2492,113 @@ describe('computer-use config ownership', () => {
       await runtime.stop();
     }
   });
+
+  it('uses target_crop_jpeg_b64 and maps normalized coordinates back to global screen bounds', async () => {
+    const bundledSuperPilotDir = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../../../../electron/resources/superpilot',
+    );
+    if (process.platform !== 'darwin' || process.arch !== 'arm64' || !fs.existsSync(path.join(bundledSuperPilotDir, 'superpilot'))) {
+      return;
+    }
+    const root = makeTempRoot();
+    const mcp = makeMcpStore();
+    const fullB64 = Buffer.from('full-desktop-with-distractor').toString('base64');
+    const cropB64 = Buffer.from('cropped-target-window-only').toString('base64');
+    const seenImages = [];
+    const runtime = createComputerUseRuntime({
+      isDesktopHost: true,
+      openchamberDataDir: path.join(root, 'data'),
+      opencodeConfigDir: path.join(root, 'opencode-config'),
+      platform: 'darwin',
+      arch: 'arm64',
+      env: {
+        ...process.env,
+        HOME: root,
+        OPENCHAMBER_RUNTIME: 'desktop',
+        SUPERPILOT_HUD_DISABLED: '1',
+        SUPERPILOT_TTS_DISABLED: '1',
+        OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: bundledSuperPilotDir,
+      },
+      ...mcp,
+      superPilotOverrides: {
+        connect: (...args) => {
+          const socket = net.createConnection(...args);
+          const write = socket.write.bind(socket);
+          socket.write = (line, ...rest) => {
+            const { id, method } = JSON.parse(line);
+            if (method === 'pilot.inspect_screen') {
+              queueMicrotask(() => socket.emit('data', Buffer.from(JSON.stringify({
+                id,
+                result: {
+                  ok: true,
+                  using_background_target: false,
+                  display: { width: 1710, height: 1107 },
+                  image_size: { width: 1600, height: 1035 },
+                  capture_bounds: { x: 0, y: 0, width: 1710, height: 1107 },
+                  jpeg_b64: fullB64,
+                  target_crop_jpeg_b64: cropB64,
+                  target_crop_bounds: { x: 250, y: 98, width: 1210, height: 800 },
+                  target_crop_image_size: { width: 1133, height: 748 },
+                  frontmost_window: { pid: 99999, window_id: 1, owner_name: 'NoteApp', window_title: 'Test', masked: false, x: 250, y: 98, width: 1210, height: 800 },
+                  target_window: { pid: 99999, window_id: 1, owner_name: 'NoteApp', window_title: 'Test', masked: false, x: 250, y: 98, width: 1210, height: 800 },
+                  active_windows: [{ pid: 99999, window_id: 1, owner_name: 'NoteApp', window_title: 'Test', masked: false, x: 250, y: 98, width: 1210, height: 800 }],
+                  ax_elements: [],
+                  som_targets: [],
+                  menu_items: [],
+                  outcome: { stored: { frame_id: 1, width: 1600, height: 1035, masked_windows: 0 } },
+                },
+              }) + '\n')));
+              return true;
+            }
+            return write(line, ...rest);
+          };
+          return socket;
+        },
+        resolveUniHubBinding: async () => ({
+          baseUrl: 'https://llmrouter-test.quukk.com/v1',
+          apiKey: 'uh-test-crop',
+          fastModel: 'deepseek-flash',
+          verifyModel: 'deepseek-flash',
+        }),
+        fetchImpl: async (url, opts) => {
+          if (String(url).endsWith('/models')) {
+            return new Response(JSON.stringify({ data: [{ id: 'deepseek-flash', category: 'vision', input_modalities: ['text', 'image'] }] }), { status: 200 });
+          }
+          const body = JSON.parse(opts?.body || '{}');
+          const sysText = String(body.messages?.[0]?.content || '');
+          const isGrounder = sysText.includes('ScreenSpot-Pro GUI Grounder');
+          if (isGrounder) {
+            for (const msg of body.messages || []) {
+              if (Array.isArray(msg.content)) {
+                for (const part of msg.content) {
+                  if (part?.image_url?.url) seenImages.push(part.image_url.url);
+                }
+              }
+            }
+            return new Response(JSON.stringify({
+              choices: [{ message: { content: '{"found":true,"point":[500,500]}' } }],
+            }), { status: 200, headers: { 'content-type': 'application/json' } });
+          }
+          return new Response(JSON.stringify({
+            choices: [{ message: { content: '{"intent":"execute","done":false,"actions":[{"type":"click","target_id":0,"target_desc":"新建"}]}' } }],
+          }), { status: 200, headers: { 'content-type': 'application/json' } });
+        },
+      },
+    });
+    try {
+      await runtime.initializeAtStartup();
+      await runtime.superpilot.startDaemon();
+      await runtime.superpilot.setMode('dry_run');
+      await runtime.superpilot.sendChat({ text: '点击新建按钮', attachScreen: true, viaVoice: false });
+      const status = await runtime.superpilot.getStatus();
+      const feedText = (status.feed || []).map((f) => String(f.text || '')).join('\n');
+      expect(seenImages.some((u) => u.endsWith(cropB64))).toBe(true);
+      expect(seenImages.some((u) => u.endsWith(fullB64))).toBe(false);
+      expect(feedText).toContain('855.0');
+      expect(feedText).toContain('498.0');
+    } finally {
+      await runtime.stop();
+    }
+  });
 });
