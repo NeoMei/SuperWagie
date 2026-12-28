@@ -39,6 +39,8 @@ import { useSessionFoldersStore } from '@/stores/useSessionFoldersStore';
 import { useFreshestSourceControlVisualSummaryForBranch } from '@/stores/useGitHubPrStatusStore';
 
 type FolderScope = { scopeKey: string; directory: string | null };
+import { CREATION_WORK_URL_PREFIX } from '@/lib/creation';
+import { useHasFinalWorkArtifact } from '@/lib/creation/workArtifactAvailability';
 import { getLinkedSidebarIssues, type LinkedSidebarIssue } from '@/lib/linkedIssues';
 import { buildSessionIssueItems } from '../sessions/sessionPrSummaries';
 import { useOpenTrackerItem } from '@/components/sourceBoard/openTrackerItem';
@@ -674,7 +676,7 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
   // A worktree without a branch PR shows the issues its sessions work on: a
   // worktree started from an issue links it to its session, not to itself.
   // A branch PR, once there, is what the header follows.
-  const groupIssues = React.useMemo(() => {
+  const rawGroupIssues = React.useMemo(() => {
     if (groupPrSummary || group.isMain || group.isArchivedBucket || hideGroupLabel) return EMPTY_GROUP_ISSUES;
     const byKey = new Map<string, LinkedSidebarIssue>();
     for (const session of allGroupSessions) {
@@ -684,6 +686,24 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
     }
     return byKey.size > 0 ? [...byKey.values()] : EMPTY_GROUP_ISSUES;
   }, [allGroupSessions, group.isArchivedBucket, group.isMain, groupPrSummary, hideGroupLabel, urlMatcher]);
+  const hasGroupCreationWorkLink = rawGroupIssues.some((issue) => issue.url.startsWith(CREATION_WORK_URL_PREFIX));
+  const latestGroupIdle = React.useMemo(() => {
+    let latest: number | undefined;
+    for (const session of allGroupSessions) {
+      const idle = session.time?.idle;
+      if (idle !== undefined && (latest === undefined || idle > latest)) {
+        latest = idle;
+      }
+    }
+    return latest;
+  }, [allGroupSessions]);
+  const hasGroupFinalWorkArtifact = useHasFinalWorkArtifact(group.directory, hasGroupCreationWorkLink, latestGroupIdle);
+  const groupIssues = React.useMemo(
+    () => (!hasGroupCreationWorkLink || hasGroupFinalWorkArtifact
+      ? rawGroupIssues
+      : rawGroupIssues.filter((issue) => !issue.url.startsWith(CREATION_WORK_URL_PREFIX))),
+    [hasGroupCreationWorkLink, hasGroupFinalWorkArtifact, rawGroupIssues],
+  );
   const groupRepositoryIssueItems = React.useMemo(
     () => groupIssues.flatMap((issue) => (issue.source === 'repository' ? [repositoryThread('issue', issue.ref)] : [])),
     [groupIssues],

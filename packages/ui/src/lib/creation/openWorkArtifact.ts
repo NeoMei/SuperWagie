@@ -26,6 +26,38 @@ const isSkippedFolder = (name: string): boolean =>
   SKIP_FOLDERS.has(name) || /^supervideo-/i.test(name);
 const finalNameRank = (name: string): number => (INTERMEDIATE_OUTPUT_NAME.test(name) ? 0 : 1);
 
+const isFinalDeliverableName = (name: string): boolean => (
+  !name.startsWith('.')
+  && !name.startsWith('~$')
+  && OUTPUT_EXTENSIONS.has(getFileExtension(name))
+  && !INTERMEDIATE_OUTPUT_NAME.test(name)
+);
+
+/**
+ * Checks whether a creation work directory already contains at least one final
+ * (non-intermediate) deliverable file in its root or under `交付/` / `导出/`.
+ * Stops as soon as one matching file is found and never runs `statFile`.
+ */
+export const hasFinalWorkArtifactFile = async (directory: string): Promise<boolean> => {
+  const files = getRegisteredRuntimeAPIs()?.files;
+  if (!files?.listDirectory) return false;
+  const walk = async (path: string, depth: number, output: boolean): Promise<boolean> => {
+    const listing = await files.listDirectory(path).catch(() => null);
+    if (!listing) return false;
+    for (const entry of listing.entries) {
+      if (entry.isDirectory) {
+        if (depth >= 4 || entry.name.startsWith('.') || isSkippedFolder(entry.name)) continue;
+        if (await walk(entry.path, depth + 1, output || OUTPUT_FOLDERS.has(entry.name))) return true;
+        continue;
+      }
+      if (!output && depth > 0) continue;
+      if (isFinalDeliverableName(entry.name)) return true;
+    }
+    return false;
+  };
+  return walk(directory, 0, false);
+};
+
 type FoundFile = { path: string; name: string; depth: number; mtime?: number };
 type WorkArtifactOpenResult =
   | { opened: true }
