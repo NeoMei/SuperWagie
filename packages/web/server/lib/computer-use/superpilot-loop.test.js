@@ -192,14 +192,14 @@ it('runs a local tool only after approval, then requires a new GUI assertion', a
   }
 });
 
-it('uses the 24th planning round and retains at most four images per request', async () => {
+it('uses the 24th planning round and retains at most two images per request', async () => {
   const frames = Array.from({ length: 24 }, (_, index) => frame(index + 1, [{ id: 1, value: String(index) }]));
   const plans = Array.from({ length: 23 }, () => ({ actions: [{ type: 'press', keys: 'tab' }] }));
   const { requests, actions, feed } = await simulate({ mode: 'dry_run', frames, plans: [...plans, done] });
   expect(actions).toHaveLength(23);
   expect(requests).toHaveLength(24);
   expect(requests[23]).toHaveLength(48);
-  expect(JSON.stringify(requests[23]).match(/data:image\/jpeg/g)).toHaveLength(4);
+  expect(JSON.stringify(requests[23]).match(/data:image\/jpeg/g)).toHaveLength(2);
   expect(feed.at(-1).text).toContain('演练结束');
 });
 

@@ -3219,7 +3219,10 @@ export const createSuperPilotRuntime = ({
           : null;
         if (pendingBatch && !continuation) diffNotes.push('同屏操作预期与新画面不符，已丢弃后续步骤，请重新规划。');
         pendingBatch = null;
-        const history = trajectory.messages(snap.planner_window);
+        const history = trajectory.messages({
+          ...(snap.planner_window || {}),
+          keep_recent_images: Math.min(2, snap.planner_window?.keep_recent_images ?? 2),
+        });
         const frameId = snap.outcome?.stored?.frame_id ?? step;
         const userPromptParts = [
           {
@@ -3321,9 +3324,14 @@ export const createSuperPilotRuntime = ({
           pushFeedItem({ kind: 'action', role: 'assistant', ok: false, text: finalSummary });
           break;
         }
-        const historyParts = snap?.target_crop_jpeg_b64 && snap?.target_crop_bounds?.width > 0 && snap?.target_crop_bounds?.height > 0
-          ? [userPromptParts[0], { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${snap.target_crop_jpeg_b64}` } }]
-          : userPromptParts;
+        const historyHeader = {
+          type: 'text',
+          text: `[Frame #${frameId}] 应用=${activeTargetOwner || '未知'}${diffNotes.length > 0 ? ` | 变化=${diffNotes.join(' / ').slice(0, 140)}` : ''}`,
+        };
+        const historyImagePart = snap?.target_crop_jpeg_b64 && snap?.target_crop_bounds?.width > 0 && snap?.target_crop_bounds?.height > 0
+          ? { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${snap.target_crop_jpeg_b64}` } }
+          : userPromptParts[1];
+        const historyParts = historyImagePart ? [historyHeader, historyImagePart] : [historyHeader];
         trajectory.append({ frameId, diff: diffNotes.join(' | ') || curFocusedSig || activeTargetOwner,
           parts: historyParts, plan, actions: rawActions.slice(0, 1) });
         let reobserve = false;
