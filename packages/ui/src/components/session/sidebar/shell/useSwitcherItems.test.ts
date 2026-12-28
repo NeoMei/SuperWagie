@@ -1,9 +1,16 @@
 import { describe, expect, test } from 'bun:test';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import type { Session } from '@/lib/opencode/model';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useProjectsStore } from '@/stores/useProjectsStore';
+import { hideSessionsUntilSettled } from '@/sync/session-optimistic-edits';
+import { installHookTestDom } from '../test-utils/testDom';
 
 import {
   findSwitcherItemAncestorIds,
   selectSwitcherParents,
+  useSwitcherItems,
   type SwitcherItem,
 } from './useSwitcherItems';
 
@@ -40,5 +47,41 @@ describe('session switcher initial selection', () => {
     expect(selectParents([...roots, child], 'child', 'project-b').map((item) => item.id)).toEqual([]);
     expect(selectParents([...roots.slice(0, 7), session('archived', { archived: true })], 'archived').map((item) => item.id)).toEqual(roots.slice(0, 7).map((item) => item.id));
     expect(selectParents([...roots, session('archived-child', { archived: true, parentID: 'root-7' })], 'archived-child').map((item) => item.id)).toEqual(roots.slice(0, 7).map((item) => item.id));
+  });
+
+  test('a session waiting on its delete cannot be opened until it is kept', async () => {
+    const dom = installHookTestDom();
+    const initialProjects = useProjectsStore.getState();
+    const initialSessions = useGlobalSessionsStore.getState();
+    const stored = (id: string, updated: number, parentID?: string): Session => ({
+      id, parentID, directory: '/home/notes', projectID: 'opencode', title: id,
+      cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: updated, updated },
+    });
+    useProjectsStore.setState({ projects: [{ id: 'home', path: '/home', label: 'Home' }] });
+    useGlobalSessionsStore.getState().applySnapshot([stored('waiting', 3), stored('kept', 2), stored('child', 1, 'kept')], []);
+
+    let items: SwitcherItem[] = [];
+    const Probe = () => {
+      items = useSwitcherItems(true);
+      return null;
+    };
+    const shown = () => items.map((item) => [item.node.session.id, ...item.node.children.map((entry) => entry.session.id)]);
+    const root = createRoot(dom.container);
+    let release = () => {};
+    try {
+      await act(async () => root.render(React.createElement(Probe)));
+      expect(shown()).toEqual([['waiting'], ['kept', 'child']]);
+      await act(async () => { release = hideSessionsUntilSettled(['waiting', 'child']); });
+      expect(shown()).toEqual([['kept']]);
+      await act(async () => release());
+      expect(shown()).toEqual([['waiting'], ['kept', 'child']]);
+    } finally {
+      release();
+      await act(async () => root.unmount());
+      useProjectsStore.setState(initialProjects, true);
+      useGlobalSessionsStore.setState(initialSessions, true);
+      dom.restore();
+    }
   });
 });

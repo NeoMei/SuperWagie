@@ -6,6 +6,7 @@ import { chooseAutoNestedRepo, discoversNestedRepos } from '@/lib/nestedReposito
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import {
   useEffectiveGitDirectory,
+  useGitRepoUnreadable,
   useGitStore,
   useIsGitRepo,
   useIsUnbornGitRepo,
@@ -64,6 +65,13 @@ export const useNestedGitDirectory = (
   const selectedIsGitRepo = useIsGitRepo(
     gitDirectory && gitDirectory !== root ? gitDirectory : null,
   );
+
+  // Git could not read the root: the surfaces show Git's message instead of
+  // their content. A selected repository Git cannot read is dropped like a
+  // stale one below, so the picker stays reachable.
+  const rootUnreadable = useGitRepoUnreadable(root);
+  const unreadable = rootUnreadable !== null && root ? { directory: root, message: rootUnreadable } : null;
+  const selectedUnreadable = useGitRepoUnreadable(gitDirectory && gitDirectory !== root ? gitDirectory : null) !== null;
 
   const { ensureStatus, recheckRepository, ensureNestedRepos, selectNestedRepo, clearNestedRepoSelection } = useGitStore(
     useShallow((state) => ({
@@ -141,7 +149,7 @@ export const useNestedGitDirectory = (
   React.useEffect(() => {
     if (!enabled || !root || !nestedRepoSelection) return;
     if (!gitDirectory || gitDirectory === root) return;
-    if (selectedIsGitRepo !== false) return;
+    if (selectedIsGitRepo !== false && !selectedUnreadable) return;
     clearNestedRepoSelection(root);
     void ensureNestedRepos(root, { force: true });
   }, [
@@ -152,6 +160,7 @@ export const useNestedGitDirectory = (
     nestedRepoSelection,
     root,
     selectedIsGitRepo,
+    selectedUnreadable,
   ]);
 
   const discovered = Array.isArray(nestedRepos) && nestedRepos.length > 0 ? nestedRepos : null;
@@ -159,5 +168,5 @@ export const useNestedGitDirectory = (
   if (discovered && root && rootIsUnborn) repositoryOptions = [root, ...discovered];
   else if (discovered && rootIsGitRepo === false) repositoryOptions = discovered;
 
-  return { rootIsGitRepo, gitDirectory, nestedRepos, nestedRepoSelection, repositoryOptions };
+  return { rootIsGitRepo, gitDirectory, nestedRepos, nestedRepoSelection, repositoryOptions, unreadable };
 };

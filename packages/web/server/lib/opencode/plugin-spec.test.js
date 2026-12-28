@@ -151,6 +151,16 @@ describe('parsePathSpec', () => {
       absolutePath: 'C:\\Users\\me\\plugin.js',
     });
   });
+
+  test('file URL resolves to a local path', () => {
+    expect(spec.isPathSpec('file:///tmp/plugin.js')).toBe(true);
+    expect(spec.parsedKindForSpec('file:///tmp/plugin.js')).toBe('path');
+    if (process.platform !== 'win32') {
+      expect(spec.parsePathSpec('file:///tmp/plugin.js', { homedir: '/home/u', cwd: '/p' })).toEqual({
+        absolutePath: '/tmp/plugin.js',
+      });
+    }
+  });
 });
 
 describe('isGitSpec', () => {
@@ -170,6 +180,15 @@ describe('isGitSpec', () => {
     expect(spec.isGitSpec('git+ssh://git@github.com/acme/opencode-plugin.git#main')).toBe(true);
     expect(spec.isGitSpec('git+file:///srv/plugins/opencode-plugin')).toBe(true);
     expect(spec.isGitSpec('git://github.com/acme/opencode-plugin.git')).toBe(true);
+  });
+
+  test('accepts an SSH address and the owner/repo shortcut', () => {
+    expect(spec.isGitSpec('git@github.com:acme/opencode-plugin.git')).toBe(true);
+    expect(spec.isGitSpec('acme/opencode-plugin')).toBe(true);
+    expect(spec.isGitSpec('acme/opencode-plugin#main')).toBe(true);
+    expect(spec.isGitSpec('../local')).toBe(false);
+    expect(spec.isGitSpec('~/local')).toBe(false);
+    expect(spec.parsedKindForSpec('git@github.com:acme/opencode-plugin.git')).toBe('git');
   });
 
   test('does not claim npm specs, paths, or a bare URL', () => {

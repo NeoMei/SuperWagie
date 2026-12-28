@@ -35,6 +35,14 @@ const isInOtherFindSurface = (target: EventTarget | null, root: HTMLElement | nu
   return surface !== null && surface !== root;
 };
 
+const CONTEXT_PANEL_SELECTOR = '[data-context-panel]';
+
+const isInOtherContextPanel = (target: EventTarget | null, root: HTMLElement | null): boolean => {
+  if (!(target instanceof Element)) return false;
+  const panel = target.closest(CONTEXT_PANEL_SELECTOR);
+  return panel !== null && !panel.contains(root);
+};
+
 interface UseDiffFindSurfaceOptions {
   find: UseDiffFindResult;
   /** The surface is the one on screen; a hidden surface leaves Cmd/Ctrl+F alone. */
@@ -162,6 +170,7 @@ export const useDiffFindSurface = ({ find, visible, rootRef, reveal }: UseDiffFi
     if (!visible || event.defaultPrevented) return false;
     if (isForeignEditableFocus(document.activeElement, rootRef.current)) return false;
     if (isInOtherFindSurface(event.target, rootRef.current)) return false;
+    if (isInOtherContextPanel(event.target, rootRef.current)) return false;
     open();
     setFocusNonce((nonce) => nonce + 1);
   });

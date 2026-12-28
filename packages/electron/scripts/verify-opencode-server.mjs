@@ -31,7 +31,8 @@ const packagedExecutable = (serverDir) => {
     const name = fs.existsSync(macos) ? fs.readdirSync(macos).find((file) => !file.startsWith('.')) : null;
     return name ? path.join(macos, name) : null;
   }
-  const candidate = path.join(path.dirname(resources), process.platform === 'win32' ? 'OpenChamber.exe' : 'openchamber');
+  const { build } = JSON.parse(fs.readFileSync(path.join(electronRoot, 'package.json'), 'utf8'));
+  const candidate = path.join(path.dirname(resources), process.platform === 'win32' ? `${build.productName}.exe` : 'openchamber');
   return fs.existsSync(candidate) ? candidate : null;
 };
 

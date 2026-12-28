@@ -1,5 +1,7 @@
 import { digestMutationInput } from '../source-control/mutation-executor.js';
 import { changeRequestNetworkTarget } from '../source-control/repository-network.js';
+import { mergePullRequest } from './merge-pull-request.js';
+import { graphqlRejection, mutationError, providerRejection } from './mutation-errors.js';
 import {
   invalidProviderPayload,
   isPlainObject,
@@ -56,7 +58,6 @@ const ROUTE_OPERATIONS = Object.freeze({
   '/discussions/labels': 'discussion-labels',
 });
 
-const mutationError = (message, code = 'INVALID_SOURCE_CONTROL_MUTATION_CONTEXT', status = 400) => Object.assign(new Error(message), { code, status });
 const definiteFailure = (code) => ({ state: 'failed', result: { failureStatus: 409, failureCode: code } });
 const unknownOutcome = () => ({ state: 'outcome-unknown' });
 
@@ -68,28 +69,6 @@ const targetMatches = (expected, pr) => pr.number === expected.number
   && (expected.head === undefined || pr.head.ref === expected.head)
   && (expected.base === undefined || pr.base.ref === expected.base)
   && (expected.headSha === undefined || pr.head.sha === expected.headSha);
-
-/**
- * GitHub's own reason for refusing a write (a locked conversation, a review
- * of your own pull request, a merge blocked by branch protection, an
- * organization restricting OAuth apps) is what the user needs to read; the
- * generic mutation error would hide it.
- */
-const providerRejection = (error) => {
-  const status = error?.response?.status ?? error?.status;
-  if (![403, 404, 405, 409, 422].includes(status)) return error;
-  const data = error?.response?.data;
-  const first = Array.isArray(data?.errors) ? data.errors[0] : undefined;
-  const detail = [first, first?.message, data?.message].find((value) => isProviderString(value) && value.trim());
-  return mutationError(detail ?? 'GitHub refused the change', 'SOURCE_CONTROL_MUTATION_REJECTED', status);
-};
-
-// A GraphQL write GitHub refused answers with errors, not a status: that is
-// a definite refusal with GitHub's own reason.
-const graphqlRejection = (error) => {
-  const message = Array.isArray(error?.errors) ? error.errors.find((entry) => isProviderString(entry?.message))?.message : undefined;
-  return message ? mutationError(message, 'SOURCE_CONTROL_MUTATION_REJECTED', 422) : providerRejection(error);
-};
 
 /** A provider error the request made on its way: GitHub's reason when it refused, else as it came. */
 const rejected = async (operation) => {
@@ -175,6 +154,13 @@ function normalizeOperation(operation, body, context, actor, credential, limits)
   if (operation === 'merge') {
     const method = requiredText(body.method, 'method');
     if (!['merge', 'squash', 'rebase'].includes(method)) throw mutationError('merge method is invalid');
+    if (body.cancel !== undefined && body.cancel !== true && body.cancel !== false) throw mutationError('cancel is invalid');
+    if (body.bypassRules !== undefined && body.bypassRules !== true && body.bypassRules !== false) throw mutationError('bypassRules is invalid');
+    if (body.bypassRules === true) {
+      if (body.cancel === true) throw mutationError('A cancelled merge cannot bypass rules');
+      requiredText(context.target.headSha, 'target headSha');
+      return { input: { method, bypassRules: true }, digest: (target) => digestOf({ target, method, bypassRules: true }) };
+    }
     return { input: { method }, digest: (target) => digestOf({ target, method }) };
   }
   if (operation === 'ready') return { input: {}, digest: (target) => digestOf({ target }) };
@@ -318,74 +304,6 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
     if (!Array.isArray(listed?.data)) return undefined;
     if (listed.data.some((stack) => isPlainObject(stack) && Number.isSafeInteger(stack.number))) return true;
     return stackOnParent(octokit, project, number, base, defaultBranch);
-  };
-
-  // GitHub merges a stacked PR, with the layers below it, and enters a merge
-  // queue only through its asynchronous merge; the classic endpoint refuses
-  // both. The merge runs in the background, so the answer is followed for a
-  // while: most land within seconds, and one still running is reported as
-  // such, its outcome arriving with the PR's live state. A host without the
-  // endpoint (an older GitHub Enterprise Server) merges the classic way.
-  // The classic endpoint lets a ruleset's bypass actor merge past the rules
-  // without asking; the asynchronous one does so only with `bypass_rules`,
-  // which is sent so both merge the same way. It never widens who may bypass.
-  const MERGE_ASYNC_POLL_MS = 1000;
-  const MERGE_ASYNC_WAIT_MS = 20_000;
-  const MERGE_ASYNC_STATUSES = new Set(['pending', 'merged', 'enqueued', 'failed']);
-  const isMergeAsyncAnswer = (data) => isPlainObject(data) && MERGE_ASYNC_STATUSES.has(data.status);
-  const mergeAsyncAnswer = (data) => {
-    if (!isMergeAsyncAnswer(data)) throw invalidProviderPayload('GitHub returned an invalid merge result');
-    const details = isPlainObject(data.details) ? data.details : {};
-    return {
-      status: data.status,
-      uuid: isProviderString(details.uuid) ? details.uuid : null,
-      message: isProviderString(details.message) ? details.message : null,
-    };
-  };
-  const mergeClassic = async (octokit, project, target, method) => {
-    const merged = await octokit.rest.pulls.merge({
-      owner: project.owner, repo: project.name, pull_number: target.number, merge_method: method, sha: target.headSha,
-    });
-    const data = merged?.data;
-    if (!isPlainObject(data) || Object.prototype.toString.call(data.merged) !== '[object Boolean]'
-      || (data.message !== undefined && !isProviderString(data.message))) {
-      throw invalidProviderPayload('GitHub returned an invalid merge result');
-    }
-    return { merged: data.merged };
-  };
-  const mergePullRequest = async (octokit, project, target, method) => {
-    const route = { owner: project.owner, repo: project.name, pull_number: target.number };
-    let answer;
-    try {
-      const response = await octokit.request('PUT /repos/{owner}/{repo}/pulls/{pull_number}/merge-async', {
-        ...route, merge_method: method, sha: target.headSha, bypass_rules: true,
-      });
-      answer = mergeAsyncAnswer(response?.data);
-    } catch (error) {
-      const status = error?.response?.status ?? error?.status;
-      if (status === 404) return mergeClassic(octokit, project, target, method);
-      // A merge of this PR already requested is followed instead of asked
-      // again; any other refusal (a moved head, a conflict) is GitHub's reason.
-      if (status !== 409 || !isMergeAsyncAnswer(error.response?.data)) throw providerRejection(error);
-      answer = mergeAsyncAnswer(error.response.data);
-    }
-    // Accepted from here on: a follow-up read that fails says nothing about
-    // the merge itself, which the PR's live state then reports.
-    const deadline = Date.now() + MERGE_ASYNC_WAIT_MS;
-    while (answer.status === 'pending' && answer.uuid && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, MERGE_ASYNC_POLL_MS));
-      try {
-        const response = await octokit.request('GET /repos/{owner}/{repo}/pulls/{pull_number}/merge-async/{uuid}', { ...route, uuid: answer.uuid });
-        answer = mergeAsyncAnswer(response?.data);
-      } catch {
-        return { merged: false, outcome: 'merging' };
-      }
-    }
-    if (answer.status === 'failed') {
-      throw mutationError(answer.message ?? 'GitHub could not merge the pull request', 'SOURCE_CONTROL_MUTATION_REJECTED', 422);
-    }
-    if (answer.status === 'merged') return { merged: true };
-    return { merged: false, outcome: answer.status === 'enqueued' ? 'queued' : 'merging' };
   };
 
   const postComment = async (octokit, project, number, body) => {
@@ -805,7 +723,7 @@ export function createGitHubMutations({ descriptor, octokitOf, resolveRepo, reso
         return {};
       }
       case 'merge':
-        return mergePullRequest(octokit, project, target, input.method);
+        return mergePullRequest({ octokit, project, target, method: input.method, bypassRules: input.bypassRules === true });
       case 'labels':
       case 'issue-labels':
         return setLabels(octokit, project, target.number, input.labels);

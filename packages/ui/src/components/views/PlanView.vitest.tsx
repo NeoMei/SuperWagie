@@ -19,7 +19,7 @@ const withPlanView = async (run: (fixture: PlanFixture) => Promise<void>) => {
     Element: dom.Element, HTMLElement: dom.HTMLElement, HTMLInputElement: dom.HTMLInputElement, Node: dom.Node,
     Document: dom.Document, Text: dom.Text, Range: dom.Range,
     customElements: dom.customElements, CSSStyleSheet: dom.CSSStyleSheet,
-    Event: dom.Event, CustomEvent: dom.CustomEvent, KeyboardEvent: dom.KeyboardEvent, MouseEvent: dom.MouseEvent,
+    Event: dom.Event, CustomEvent: dom.CustomEvent, KeyboardEvent: dom.KeyboardEvent, MouseEvent: dom.MouseEvent, InputEvent: dom.InputEvent,
     MutationObserver: dom.MutationObserver, ResizeObserver: dom.ResizeObserver,
     getComputedStyle: dom.getComputedStyle.bind(dom), requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
     cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom), IS_REACT_ACT_ENVIRONMENT: true,
@@ -119,6 +119,48 @@ test('an open plan takes agent saves and file edits while clean and keeps unsave
     expect(writes).toEqual(['# Plan A\n\nAgent edit\nMine']);
     expect(stored.raw).toBe('# Plan A\n\nAgent edit\nMine');
   });
+});
+
+test('a press outside keeps an emptied edit of a saved plan comment', async () => {
+  const { useSessionUIStore } = await import('@/sync/session-ui-store');
+  const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
+  const { useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');
+  useDirectoryStore.setState({ currentDirectory: '/plan-fixture' });
+  useSessionUIStore.setState({ currentSessionId: 'ses_plan' });
+  try {
+    await withPlanView(async ({ host, wait }) => {
+      const lineNumber = [...host.querySelectorAll('.cm-lineNumbers .cm-gutterElement')].find((element) => element.textContent === '3');
+      if (!lineNumber) throw new Error('Missing line number');
+      await act(async () => {
+        lineNumber.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      });
+      await wait(30);
+      const type = (text: string) => act(async () => {
+        const field = host.querySelector<HTMLTextAreaElement>('[data-comment-input] textarea');
+        if (!field) throw new Error(`Missing comment field: ${host.textContent}`);
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')?.set?.call(field, text);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      const press = async (label: string) => {
+        const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+        if (!button) throw new Error(`Missing ${label}`);
+        await act(async () => { button.click(); });
+        await wait(30);
+      };
+      await type('old words');
+      await press('Comment');
+      await press('Edit comment');
+      await type('');
+      await wait(120);
+      await act(async () => { document.body.click(); });
+      await wait(30);
+      expect(host.querySelector<HTMLTextAreaElement>('[data-comment-input] textarea')?.value).toBe('');
+    });
+  } finally {
+    useInlineCommentDraftStore.setState({ drafts: {} });
+    useSessionUIStore.setState({ currentSessionId: null });
+  }
 });
 
 test('only the Implement send dialog offers Run as goal', async () => {

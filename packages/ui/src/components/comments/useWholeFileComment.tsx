@@ -1,5 +1,6 @@
 import React from 'react';
 import type { DiffCommentOrigin } from '@/lib/diffCommentOrigin';
+import type { FileCommentPlace, UnfinishedCommentStore } from '@/lib/unfinishedComments';
 import { InlineCommentCard } from './InlineCommentCard';
 import { InlineCommentInput } from './InlineCommentInput';
 import { useInlineCommentController } from './useInlineCommentController';
@@ -12,16 +13,26 @@ const WHOLE_FILE_RANGE = { start: 0, end: 0 };
  * trigger; the editor and the saved comments render under the header, where
  * the line comments' editor would, so the file's own diff never moves.
  */
-export function useWholeFileComment({ fileLabel, origin, staged, repositoryDirectory }: {
+export function useWholeFileComment({
+  fileLabel,
+  origin,
+  staged,
+  repositoryDirectory,
+  source = 'diff',
+  kept,
+}: {
   fileLabel: string;
   origin?: DiffCommentOrigin;
   staged?: boolean;
   repositoryDirectory?: string;
+  source?: 'diff' | 'file';
+  kept?: { store: UnfinishedCommentStore; place: FileCommentPlace };
 }) {
   const controller = useInlineCommentController<{ start: number; end: number }>({
-    source: 'diff',
+    source,
     fileLabel,
     language: '',
+    kept,
     origin,
     staged,
     repositoryDirectory,
@@ -29,8 +40,27 @@ export function useWholeFileComment({ fileLabel, origin, staged, repositoryDirec
     toStoreRange: () => ({ startLine: 0, endLine: 0 }),
     fromDraftRange: () => WHOLE_FILE_RANGE,
   });
-  const { drafts, selection, setSelection, commentText, setCommentText, editingDraftId, saveComment, cancel, startEdit, deleteDraft } = controller;
+  const {
+    drafts,
+    selection,
+    setSelection,
+    commentText,
+    commentImages,
+    setCommentText,
+    editingDraftId,
+    hasUnfinished,
+    saveComment,
+    cancel,
+    reset,
+    startEdit,
+    deleteDraft,
+  } = controller;
   const fileDrafts = React.useMemo(() => drafts.filter(isWholeFileComment), [drafts]);
+
+  const keepsPerFile = kept !== undefined;
+  React.useEffect(() => {
+    if (!keepsPerFile) reset();
+  }, [fileLabel, keepsPerFile, reset]);
 
   // The header button opens the editor and, pressed again, closes it unsaved.
   const toggle = React.useCallback(() => {
@@ -50,7 +80,9 @@ export function useWholeFileComment({ fileLabel, origin, staged, repositoryDirec
       ))}
       {selection ? (
         <InlineCommentInput
+          key={`${fileLabel}:${editingDraftId ?? ''}`}
           initialText={commentText}
+          initialImages={commentImages}
           onTextChange={setCommentText}
           onSave={(text) => saveComment(text, WHOLE_FILE_RANGE)}
           onCancel={cancel}
@@ -61,5 +93,5 @@ export function useWholeFileComment({ fileLabel, origin, staged, repositoryDirec
     </div>
   ) : null;
 
-  return { toggle, isOpen: selection !== null, body };
+  return { toggle, isOpen: selection !== null, hasUnfinished, body };
 }

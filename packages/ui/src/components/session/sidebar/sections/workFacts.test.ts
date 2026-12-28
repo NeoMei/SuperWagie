@@ -79,4 +79,27 @@ describe('buildSidebarWorkFacts', () => {
     expect(facts.hasPlan).toBe(false);
     expect(facts.planKnown).toBe(false);
   });
+
+  test('waits for the reader only for a top-level session with the sign that is not running', () => {
+    const turnSigns = { forMessageID: 'msg_a', at: 20, waits_reader: true };
+    const signed = makeSession('root', { metadata: { openchamber: { turnSigns } } });
+    const child = makeSession('child', { parentID: 'root', metadata: { openchamber: { turnSigns } } });
+    const plain = makeSession('root');
+    const factsOf = (root: Session, children: Session[], activeIds: string[]) => buildSidebarWorkFacts(
+      { key: 'session:root', rootSessionId: 'root', projectId: 'proj-1' },
+      {
+        sessionById: new Map([[root.id, root], ...children.map((entry) => [entry.id, entry] as const)]),
+        childrenMap: new Map([['root', children]]),
+        runKeyBySessionId: new Map(),
+        live: { ...EMPTY_SIDEBAR_LIVE_FACTS, activeIds: new Set(activeIds) },
+        planSessionIds: new Set(),
+        folderIdBySessionId: new Map(),
+        doneHintEnabled: true,
+      },
+    ).waitingOnYou;
+
+    expect(factsOf(signed, [], [])).toBe(true);
+    expect(factsOf(signed, [], ['root'])).toBe(false);
+    expect(factsOf(plain, [child], [])).toBe(false);
+  });
 });

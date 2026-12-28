@@ -33,6 +33,9 @@ import { createEventNotificationRegistry } from './event-notifications.mjs';
 import { z } from 'zod';
 import { launchDetachedOpenCodeKiller } from './opencode-killer.mjs';
 import { stopEmbeddedServer } from './server-shutdown.mjs';
+import { createQuitLifecycle, createSystemShutdownTracker, raceWithTimeout, settleBestEffort } from './quit-lifecycle.mjs';
+import { SSH_SHUTDOWN_REMOTE_BUDGET_MS, tearDownSshLocally } from './ssh-command-runner.mjs';
+import { installDownloadedDesktopUpdate } from './update-install.mjs';
 import { describeStartupEnvironmentOverrides, resolveStartupUrlProbePlan } from './startup-url-selection.mjs';
 import { clearAppCache } from './app-cache.mjs';
 import { hideWindow, isWindowHidePending, showWindow } from './window-hide.mjs';
@@ -101,7 +104,7 @@ import {
   selectQuakeToggleAction,
 } from './quake-mode.mjs';
 import { createContextMenuLabels, menuLabel, normalizeMenuLocale, roleMenuItem } from './menu-locales.mjs';
-import { contextMenuItems, createCopyLinkMenuHook, createPasteAndMatchStyleMenuHook } from './context-menu-clipboard.mjs';
+import { contextMenuItems, createClipboardMenuHook, createPasteAndMatchStyleMenuHook } from './context-menu-clipboard.mjs';
 import { parseLoopbackUpdaterUrl, resolveUpdaterFeed } from './updater-feed.mjs';
 import {
   buildLinuxInstalledApps,
@@ -410,11 +413,11 @@ const shutdownBackgroundServices = () => {
   if (!state.backgroundShutdownPromise) {
     keepAwake.dispose();
     shellEnvironmentAbort.abort();
-    state.backgroundShutdownPromise = Promise.all([
+    state.backgroundShutdownPromise = settleBestEffort([
       startShellEnvironmentProbe().catch(() => {}),
       killSidecar(),
       shutdownSshSessions(),
-    ]).finally(() => {
+    ], (reason) => log.warn('[electron] background service shutdown error:', reason)).finally(() => {
       state.backgroundShutdownComplete = true;
     });
   }
@@ -427,7 +430,7 @@ const shutdownSshSessions = async () => {
     return;
   }
 
-  state.sshShutdownPromise = sshManager.shutdownAll().catch((error) => {
+  state.sshShutdownPromise = sshManager.shutdownAll({ remoteBudgetMs: SSH_SHUTDOWN_REMOTE_BUDGET_MS }).catch((error) => {
     log.warn('[electron] failed to stop SSH sessions:', error);
   }).finally(() => {
     state.sshShutdownPromise = null;
@@ -466,10 +469,11 @@ const flushRendererStorage = async () => {
     .catch((error) => {
       log.warn('[electron] browser panel cookie flush before quit failed:', error);
     });
-  await Promise.race([
+  await raceWithTimeout(
     Promise.all([...pages, panelCookies]),
-    new Promise((resolve) => setTimeout(resolve, RENDERER_STORAGE_FLUSH_TIMEOUT_MS)),
-  ]);
+    RENDERER_STORAGE_FLUSH_TIMEOUT_MS,
+    { setTimeoutFn: setTimeout, clearTimeoutFn: clearTimeout },
+  );
   for (const storageSession of [session.defaultSession, panelSession]) {
     try {
       storageSession.flushStorageData();
@@ -515,7 +519,10 @@ const prepareForQuit = () => {
 
   keepAwake.dispose();
 
-  return Promise.all([windowStateFlush, flushRendererStorage(), shutdownBackgroundServices()]);
+  return settleBestEffort(
+    [windowStateFlush, flushRendererStorage(), shutdownBackgroundServices()],
+    (reason) => log.warn('[electron] quit cleanup task failed:', reason),
+  );
 };
 
 // An installed .deb or .rpm updates through pkexec, which app.relaunch()'s
@@ -526,23 +533,27 @@ const isLinuxPackageInstall = () => process.platform === 'linux'
 
 const relaunchApp = () => relaunchInstalledApp({ app, isLinuxPackageInstall });
 
-const performConfirmedQuit = async ({ relaunch = false } = {}) => {
-  if (state.updateInstallPending) {
-    log.info('[electron] quit suppressed: update install owns the exit');
-    return;
-  }
-  if (state.quitInProgress) return;
-  state.quitInProgress = true;
+const systemShutdown = createSystemShutdownTracker({
+  log,
+  onCommitted: (source) => {
+    state.quitRequested = true;
+    if (!quitLifecycle.escalateForSystemShutdown(source) && state.updateInstallPending) {
+      void performConfirmedQuit({ installOnQuit: false });
+    }
+  },
+});
 
-  try {
-    await prepareForQuit();
-  } catch (error) {
-    log.warn('[electron] background shutdown failed:', error);
-  } finally {
-    if (relaunch) relaunchApp();
-    app.exit(0);
-  }
-};
+const quitLifecycle = createQuitLifecycle({
+  state,
+  systemShutdown,
+  prepareForQuit,
+  relaunchApp,
+  log,
+  onForcedExit: () => tearDownSshLocally(sshManager),
+  exitApp: (code) => app.exit(code),
+});
+
+const performConfirmedQuit = (options) => quitLifecycle.performConfirmedQuit(options);
 
 // Hard-stop signals (`Ctrl+C` on `electron:dev`, an external `kill`/SIGTERM,
 // terminal close) bypass the normal app-quit flow — which would orphan the
@@ -551,7 +562,8 @@ const performConfirmedQuit = async ({ relaunch = false } = {}) => {
 // reaper remains the backstop for an unhandled hard crash (SIGKILL).
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => {
-    void performConfirmedQuit();
+    log.info('[electron] quit signal received', { pid: process.pid, signal });
+    void performConfirmedQuit({ installOnQuit: false, escalateIfInProgress: true });
   });
 }
 
@@ -2776,13 +2788,13 @@ const createBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig = {}, 
     }
     if (BrowserWindow.getAllWindows().length === 0) {
       if (process.platform !== 'darwin') {
-        if (state.updateInstallPending) {
+        if (state.updateInstallPending && !systemShutdown.isActive()) {
           log.info('[electron] last window closed while an update install is pending; leaving the exit to the installer');
         } else if (state.installingUpdate) {
           log.info('[electron] last window closed after the installer took over; quitting');
           app.quit();
         } else {
-          performConfirmedQuit();
+          void performConfirmedQuit(systemShutdown.isActive() ? { installOnQuit: false } : undefined);
         }
       }
     }
@@ -3788,122 +3800,17 @@ const setupAutoUpdater = () => {
   });
 };
 
-// quitAndInstall() reports failures (rejected code signature, a Squirrel
-// session already disabled by an earlier failure) asynchronously on the
-// 'error' event, long after the call returns. Give the install that long to
-// either take the app down or report why it did not.
-const UPDATE_INSTALL_GRACE_MS = 15_000;
-
-// Releasing terminals, the managed OpenCode child, and SSH sessions must not
-// hold the installer hostage: a stuck session would otherwise keep the app on
-// the old version forever. The backend's own stop() is already bounded; this
-// bounds everything the install path waits on, beyond the backend's 35s limit.
-const UPDATE_SHUTDOWN_TIMEOUT_MS = 40_000;
-
-/**
- * Hand the downloaded update to the platform installer and keep the IPC call
- * open until the app quits or the updater reports a failure, so a rejected
- * install reaches the renderer instead of dying in the log. Restores the
- * quit/install flags when the install never happens.
- */
-const installDownloadedUpdate = () => new Promise((resolve, reject) => {
-  let settled = false;
-  let graceTimer;
-  let backendStopped = false;
-
-  // Hold the process from here until the installer has control. Every quit
-  // path checks this, so closing the last window during shutdown can no longer
-  // end the app with the install still pending.
-  state.updateInstallPending = true;
-
-  const rollbackQuitState = () => {
-    state.updateInstallPending = false;
-    state.quitRequested = false;
-    state.installingUpdate = false;
-  };
-
-  const fail = (error) => {
-    if (settled) return;
-    settled = true;
-    clearTimeout(graceTimer);
-    autoUpdater.off('error', fail);
-    rollbackQuitState();
-    log.error('[electron] update install failed', error);
-    reject(error instanceof Error ? error : new Error(String(error)));
-    // The backend is gone and does not restart in place, so a failure from
-    // here on (a cancelled Linux password prompt is the common one) would
-    // leave a window that reaches no server. Come back on the current version.
-    if (backendStopped) {
-      log.info('[electron] relaunching on the current version after the failed install');
-      void performConfirmedQuit({ relaunch: true });
-    }
-  };
-
-  autoUpdater.on('error', fail);
-
-  // Defer so the renderer's invoke channel is idle before the app starts
-  // shutting down.
-  setImmediate(async () => {
-    let shutdownTimer;
-    try {
-      // Stop the backend first, then declare the quit intent, then hand over.
-      // The flags exist only to let the installer's own quit through the
-      // hide-on-close and confirmation guards, so nothing sets them while the
-      // app is still doing work that can fail.
-      backendStopped = true;
-      await Promise.race([
-        shutdownBackgroundServices(),
-        new Promise((resolveTimeout) => {
-          shutdownTimer = setTimeout(() => {
-            log.warn('[electron] background shutdown timed out before update install; continuing');
-            resolveTimeout(null);
-          }, UPDATE_SHUTDOWN_TIMEOUT_MS);
-        }),
-      ]);
-      if (settled) return;
-      if (isLinuxPackageInstall()) {
-        // Our own async install: the window keeps drawing through the
-        // password prompt, and a rejection lands in fail() like any other.
-        log.info('[electron] installing the downloaded package');
-        // The prompt can stay open for minutes, and a background update check
-        // failing meanwhile must not relaunch the app under a running install.
-        // This install reports its own failure through the await.
-        autoUpdater.off('error', fail);
-        await installLinuxPackage({
-          packageType: readLinuxPackageType(),
-          file: state.pendingUpdate?.downloadedFile,
-        });
-        settled = true;
-        autoUpdater.off('error', fail);
-        resolve(null);
-        log.info('[electron] package installed; restarting into the new version');
-        state.updateInstallPending = false;
-        void performConfirmedQuit({ relaunch: true });
-        return;
-      }
-      await flushRendererStorage();
-      if (settled) return;
-      // Start the installer error window after terminal cleanup, which can
-      // legitimately take longer than UPDATE_INSTALL_GRACE_MS.
-      graceTimer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        autoUpdater.off('error', fail);
-        resolve(null);
-      }, UPDATE_INSTALL_GRACE_MS);
-      state.quitRequested = true;
-      state.installingUpdate = true;
-      state.quitConfirmationPending = false;
-      log.info('[electron] handing control to the platform installer');
-      autoUpdater.quitAndInstall();
-      // The installer owns the exit from here; other quit paths may run again.
-      state.updateInstallPending = false;
-    } catch (error) {
-      fail(error);
-    } finally {
-      clearTimeout(shutdownTimer);
-    }
-  });
+const installDownloadedUpdate = () => installDownloadedDesktopUpdate({
+  state,
+  systemShutdown,
+  autoUpdater,
+  log,
+  shutdownBackgroundServices,
+  flushRendererStorage,
+  isLinuxPackageInstall,
+  installLinuxPackage,
+  readLinuxPackageType,
+  performConfirmedQuit,
 });
 
 const buildInstalledAppsCachePath = () => path.join(path.dirname(settingsFilePath()), INSTALLED_APPS_CACHE_FILE);
@@ -5762,10 +5669,10 @@ const { labels: contextMenuLabels, apply: setContextMenuLocale } = createContext
 contextMenu({
   shouldShowMenu: (event) => !accountWindows.owns(event.sender ? BrowserWindow.fromWebContents(event.sender) : BrowserWindow.getFocusedWindow()),
   labels: contextMenuLabels,
-  prepend: createCopyLinkMenuHook({
+  prepend: createClipboardMenuHook({
     clipboard,
     ClipboardItem: electron.ClipboardItem,
-    onError: () => log.warn('[context-menu] Failed to copy link to clipboard'),
+    log,
   }),
   append: createPasteAndMatchStyleMenuHook(),
   showInspectElement: isDev,
@@ -6289,7 +6196,7 @@ app.on('window-all-closed', () => {
   }
 
   if (process.platform !== 'darwin') {
-    if (state.updateInstallPending) {
+    if (state.updateInstallPending && !systemShutdown.isActive()) {
       log.info('[electron] window-all-closed while an update install is pending; leaving the exit to the installer');
       return;
     }
@@ -6297,13 +6204,14 @@ app.on('window-all-closed', () => {
       log.info('[electron] window-all-closed after the installer took over; quitting');
       app.quit();
     } else {
-      performConfirmedQuit();
+      void performConfirmedQuit(systemShutdown.isActive() ? { installOnQuit: false } : undefined);
     }
   }
 });
 
 app.on('before-quit', (event) => {
-  if (state.updateInstallPending && !state.installingUpdate) {
+  const osShuttingDown = systemShutdown.isActive();
+  if (state.updateInstallPending && !state.installingUpdate && !osShuttingDown) {
     event.preventDefault();
     return;
   }
@@ -6315,6 +6223,15 @@ app.on('before-quit', (event) => {
     return;
   }
 
+  if (osShuttingDown) {
+    quitLifecycle.escalateForSystemShutdown('before-quit');
+    if (!state.backgroundShutdownComplete) {
+      event.preventDefault();
+      void performConfirmedQuit({ installOnQuit: false });
+    }
+    return;
+  }
+
   if (process.platform === 'darwin' && !state.quitConfirmed) {
     event.preventDefault();
     void requestQuitWithConfirmation();
@@ -6323,7 +6240,7 @@ app.on('before-quit', (event) => {
 
   if (!state.backgroundShutdownComplete) {
     event.preventDefault();
-    performConfirmedQuit();
+    void performConfirmedQuit();
   }
 });
 
@@ -6397,6 +6314,7 @@ const scheduleCompileCacheSettle = () => {
 
 app.whenReady().then(async () => {
   if (wasEarlyWindowClosed()) return;
+  systemShutdown.attachApp({ app, BrowserWindow, powerMonitor });
   const loginItemSettings = readLoginItemSettings();
   const isBackgroundStart = shouldStartInBackground(loginItemSettings);
   // The window goes up before anything else so the splash renders while the

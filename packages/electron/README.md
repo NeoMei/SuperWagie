@@ -315,7 +315,15 @@ owned. Closing to the tray does not stop the backend.
 
 Update installation bounds the full background-service shutdown, including SSH,
 to 40 seconds. This outer deadline leaves the backend's 35-second wait intact;
-its timer is cleared when shutdown finishes.
+its timer is cleared when shutdown finishes. Quit preparation (`quit-lifecycle.mjs`)
+uses the same 40-second deadline for normal exits and in-app restarts, bounds SSH
+teardown under a shared 10-second remote budget (`ssh-command-runner.mjs`) with
+synchronous local child/askpass cleanup on forced exit, and escalates in place to
+a 3-second deadline when an OS shutdown (`query-session-end` / `session-end` on
+Windows, `powerMonitor` `shutdown` on macOS and Linux) or repeated quit signal
+arrives. Between `query-session-end` and `session-end`, `update-install.mjs`
+holds the installer handoff so an update never launches into a reboot while a
+canceled shutdown lets the install resume after the 60-second grace window.
 
 The ordinary platform installer handoff awaits the bounded renderer-storage
 flush after background shutdown and before setting quit/install flags. This
@@ -359,6 +367,18 @@ Inside its `prepend` hook,
 `defaultActions.copyLink()` returns the existing item, so replacing that item's
 handler preserves menu order, visibility and live translations. Copy failures are
 logged without clipboard data.
+
+Native Copy Image copies through `webContents.copyImageAt`, which hit-tests only
+the window's main frame. An image in a sandboxed agent page or a cross-origin
+extension pane sits in a frame that runs in another process, so for those frames
+`context-menu-clipboard.mjs` replaces the item's handler and copies from the
+image's URL. A base64 `data:` URL is decoded in main, and an `http(s)` URL is
+fetched through the window's session without cookies (`credentials: 'omit'`).
+PNG and JPEG copy up to 32 MiB, an area of 8192 by 8192 pixels and 15 seconds.
+GIF, WebP, SVG, `<canvas>`, `blob:` URLs and data URLs over 2 MiB cannot be
+copied from those frames; each is logged once as a warning without the URL, and
+the clipboard stays as it was. Images in frames that share the main frame's
+process keep the default copy.
 
 `scripts/smoke-context-menu.mjs`, run with Electron on an isolated display and
 clipboard, checks the real dependency's menu identity, translations, native
@@ -811,10 +831,11 @@ that runtime authentication still protects the backend and confirms zero request
 to a localhost account fixture. Earlier packages exercise the fixture login.
 Runtime credentials remain in the renderer while the official SDK's requests
 read the engine version and seeded history through the authenticated backend.
-Windows also runs a multiline PowerShell command and checks its exact UTF-8
-output and exit status. The fixture explicitly sets `Console.OutputEncoding`
-before calling .NET console methods. It separately records the original Windows
-code page and whether default PowerShell pipeline output preserves Unicode.
+On Windows, the CLI seeds the history and the app selects its default bundled
+server. The probe checks the original command in shell history and requires
+both `Write-Output` and `Console.WriteLine` to preserve Chinese text before the
+command sets any encoding. It also checks explicit UTF-8 multiline output and
+the exit status.
 The check does not establish Unicode capture for arbitrary legacy-code-page
 programs. Native quit must complete. The receipt excludes cross-version
 migration, installer GUI, automatic recovery and real billing. Windows CI runs
@@ -834,11 +855,16 @@ Managed local Desktop owns one engine and resolves it in this order:
 
 0. `opencodeBinary` in the machine policy file, when an administrator pinned one. It has no fallback: an unusable pin stops startup (see `packages/web/server/lib/enterprise-mode.js`).
 1. `settings.opencodeBinary`, set by the user in Settings → Engine CLI.
-2. The bundled Desktop CLI in `process.resourcesPath/opencode-cli`.
+2. The bundled server in `process.resourcesPath/opencode-server`. Windows stages this server alongside the CLI so that local PowerShell output reaches the app as UTF-8.
+3. In CLI-only packages, the managed or bundled CLI.
 
 Desktop ignores shell-level OpenCode variables and never searches PATH, npm/Bun/Homebrew/Scoop/Chocolatey locations, `where opencode`, or login shells. A missing bundle fails startup with a reinstall/update message instead of running an unrelated system installation. The user's existing OpenCode installations stay untouched.
 
-The packaged CLI is pinned by `opencodeCli.version` and remains the offline fallback. In Desktop, a background updater checks the official npm release at launch and every six hours, downloads the platform package for a compatible OpenCode 2.x release, verifies npm's SHA-512 and the executable's reported version, then atomically installs it under `<data dir>/opencode-runtime/`. The resolver compares that managed runtime with the packaged fallback and starts the newer one. A downloaded update applies after the managed engine restarts; a failed check or download leaves the current engine active. Updating SuperWagie still refreshes the packaged fallback. Only an explicit Settings path or administrator pin leaves the SuperWagie-managed path.
+The bundled server ships with the app. Only CLI-only packages check for
+managed CLI updates in the background. Those packages select the newer of the
+verified managed CLI and the packaged fallback pinned by `opencodeCli.version`.
+Explicit user and administrator pins keep their priority and use the selected
+engine's own shell behavior.
 
 Web and VS Code runtimes have no packaged Desktop resource, so their service-side resolver continues with environment overrides and system discovery after the settings value. The configured path must point to the standalone CLI, not the OpenCode Desktop app executable.
 

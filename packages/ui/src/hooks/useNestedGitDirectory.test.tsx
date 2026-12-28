@@ -49,6 +49,7 @@ test('a root with no commits keeps its nested repositories reachable (#4886)', a
     const directories = new Map(useGitStore.getState().directories);
     directories.set(directory, {
       isGitRepo: unborn !== null,
+      repoUnreadable: null,
       status: unborn === null ? null : status(unborn),
       branches: null,
       log: null,
@@ -122,6 +123,25 @@ test('a root with no commits keeps its nested repositories reachable (#4886)', a
 
     // App bootstrap asks for the home folder on its own; no git reads happened.
     expect(requested.filter((path) => path !== '/api/fs/home')).toEqual([]);
+
+    // A selected repository Git cannot read is dropped like a stale one, so
+    // the picker stays reachable; only an unreadable root takes the surface.
+    await update(() => {
+      const directories = new Map(useGitStore.getState().directories);
+      const appState = directories.get(app);
+      if (appState) directories.set(app, { ...appState, isGitRepo: null, status: null, repoUnreadable: 'fatal: detected dubious ownership' });
+      useGitStore.setState({ directories });
+    });
+    expect(useGitStore.getState().nestedRepoSelection.has(root)).toBe(false);
+    expect(useGitStore.getState().staleClearedSelections.get(root)?.has(app)).toBe(true);
+    expect(current().unreadable).toBeNull();
+    await update(() => {
+      const directories = new Map(useGitStore.getState().directories);
+      const rootState = directories.get(root);
+      if (rootState) directories.set(root, { ...rootState, isGitRepo: null, repoUnreadable: 'fatal: detected dubious ownership' });
+      useGitStore.setState({ directories });
+    });
+    expect(current().unreadable).toEqual({ directory: root, message: 'fatal: detected dubious ownership' });
   } finally {
     await act(async () => { reactRoot.unmount(); });
     globalThis.fetch = originalFetch;

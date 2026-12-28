@@ -339,10 +339,20 @@ remain authoritative when a retained panel becomes visible again.
 
 Examples:
 
-- `useUIStore.ts`
+- `useUIStore.ts` and `sharedPanels.ts`
+- `useInlineCommentDraftStore.ts`
 - `useDirectoryStore.ts`
 - `useFeatureFlagsStore.ts`
 - `useUpdateStore.ts`
+
+`useInlineCommentDraftStore.updateDraft` checks the caller's `InlineCommentDraftOwner` when supplied and returns a boolean indicating whether the draft was updated, so `openCommentEdits.ts` can verify an open comment edit landed before a message sends or queues.
+`useGitStore` tracks `repoUnreadable` per directory when the server reports `GIT_REPOSITORY_UNREADABLE`; `isGitRepo` remains `null` so root Git surfaces render `GitRepositoryUnreadableState` without offering repository initialization, while a readable nested checkout explicitly picked by the user renders its own repository state.
+
+### Why sharing panels keeps a copy of every folder's panels
+
+By default each folder remembers its own open context panels (`sharedContextPanels` is `null`). When the user turns off "Remember open side panels for each folder" in Settings > General, `sharedPanels.ts` stores `sharedContextPanels` with the shared `open` panel list and a `remembered` snapshot of `contextPanelByDirectory` and placement. While panels are shared, `useSharedContextPanels` rewrites each folder's `contextPanelByDirectory` entry as directories come on screen, and entries beyond the 20-folder cap evict. Keeping the `remembered` snapshot lets turning the setting back on restore each folder's original tabs and open panels, touching restored entries so they are kept first.
+
+`showSharedContextPanels` updates one zone per store write so `zoneFitWatch` makes room for one opening side at a time. User opens, closes, and zone drops update `sharedContextPanels.open`; automatic closes for room, safe start, or removed extensions pass `onlyHere` and leave the shared list intact. Pinned chats and comparisons stay scoped to the chat where they opened. `sharedPanelsFollowedChat` and `messageBoxKeepsFocus` prevent panels opened by a chat switch, including `TerminalViewport` after shell connection, from stealing focus out of the message box.
 
 These stores coordinate visible app state, navigation, selected context-panel tabs, dialogs, and lightweight feature flags. Context surfaces open in zones around the chat (`lib/surfaces/DOCUMENTATION.md`, Zones): `contextSurfaceZones` is the per-device placement, and each `contextPanelByDirectory` entry keeps the right zone in its top-level `isOpen`/`expanded`/`activeTabId` and the left and bottom zones in `zones`. Store version 24 added them; older state loads with everything on the right. `useUIStore.activeSurface` selects the primary mobile view and the few desktop views that are promoted out of the context panel. It is not a desktop tab selection. A browser tab opened by an agent (`openAgentBrowserTab`) is created in the calling session's directory and persists that session as `ownerSessionId`; tabs the user opens, and tabs saved before owners existed, have none. Agent browser actions use it to keep sessions out of each other's tabs (`packages/web/server/lib/browser-control/DOCUMENTATION.md`). Opening a new browser tab with an address (`openContextPreview`, `openContextBrowser`, `openAgentBrowserTab`) notes it, keyed by directory and tab id, in the session-only set in `lib/browser/devServerWait.ts`; the tab's first mount reads and forgets it. Only a noted tab waits for its dev server on the first load. A tab restored from saved state, or remounted later, loads once and shows the failure. A waiting tab retries after a pause that grows from 0.5 s to 4 s within its 40 s wait. While it is out of sight (another tab in front, the panel closed, another project on screen, the window hidden) it holds the retry and retries when shown again; a tab the agent opened or has acted on keeps retrying out of sight. When those openers hit a tab that already exists, they send it a session-only load request instead. A mounted tab that shows a failure, or has not shown a page yet, loads the address the way a typed one loads, wait included, so a failure from launch does not stay up once a project action starts the server; a tab showing a working page ignores the request and is only focused, keeping what the person had on it.
 

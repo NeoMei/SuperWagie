@@ -33,6 +33,15 @@ Small Model is worth waking.
 handed over changes the user could look over. It lives outside `work` so it
 needs neither the In work block nor a session in work.
 
+`metadata.openchamber.turnSigns`: `{ forMessageID, at, waits_reader }` written on
+each evaluated turn end when Jev determines that the assistant's closing turn is
+waiting for a choice, decision, or confirmation from the reader (`waits_reader >= 0.85`).
+The sign stays fresh only while neither `session.time.busy` nor `session.time.idle`
+has advanced past `at`. Sidebar custom sections (`waiting-on-you` state filter) and
+Overview (`Needs you` with `waits for you` reason) read it via `isTurnSignWaitingOnYou`
+in `packages/ui/src/lib/sessionWorkMetadata.ts`. User forks drop `turnSigns`;
+cross-machine session moves carry `turnSigns` only while it is still fresh.
+
 The UI parser is `packages/ui/src/lib/sessionWorkMetadata.ts`; the user's own
 Track / Done go through the generic metadata route
 (`setSessionWorkState` in `packages/ui/src/sync/session-actions.ts`), which

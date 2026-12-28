@@ -59,11 +59,25 @@ export const registerOpenCodeRoutes = (app, dependencies) => {
     const normalized = String(value || '').replace(/^v/, '').split('+')[0];
     const prereleaseIndex = normalized.indexOf('-');
     const core = prereleaseIndex >= 0 ? normalized.slice(0, prereleaseIndex) : normalized;
+    const prerelease = prereleaseIndex >= 0 ? normalized.slice(prereleaseIndex + 1).split('.') : null;
     const parts = core.split('.').map((part) => {
       const parsed = Number.parseInt(part || '0', 10);
       return Number.isFinite(parsed) ? parsed : 0;
     });
-    return { parts, prerelease: prereleaseIndex >= 0 };
+    return { parts, prerelease };
+  };
+
+  const comparePrereleaseIdentifiers = (left, right) => {
+    const aNumeric = /^\d+$/.test(left);
+    const bNumeric = /^\d+$/.test(right);
+    if (aNumeric && bNumeric) {
+      const diff = Number(left) - Number(right);
+      if (diff !== 0) return diff;
+      return 0;
+    }
+    if (aNumeric !== bNumeric) return aNumeric ? -1 : 1;
+    if (left === right) return 0;
+    return left < right ? -1 : 1;
   };
 
   const compareVersions = (left, right) => {
@@ -74,7 +88,16 @@ export const registerOpenCodeRoutes = (app, dependencies) => {
       const diff = (a.parts[index] || 0) - (b.parts[index] || 0);
       if (diff !== 0) return diff;
     }
-    if (a.prerelease !== b.prerelease) return a.prerelease ? -1 : 1;
+    if (!a.prerelease && !b.prerelease) return 0;
+    if (!a.prerelease) return 1;
+    if (!b.prerelease) return -1;
+    const preLength = Math.max(a.prerelease.length, b.prerelease.length);
+    for (let index = 0; index < preLength; index += 1) {
+      if (index >= a.prerelease.length) return -1;
+      if (index >= b.prerelease.length) return 1;
+      const diff = comparePrereleaseIdentifiers(a.prerelease[index], b.prerelease[index]);
+      if (diff !== 0) return diff;
+    }
     return 0;
   };
 

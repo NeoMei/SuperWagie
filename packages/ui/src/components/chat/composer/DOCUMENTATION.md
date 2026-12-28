@@ -115,7 +115,11 @@ requests; both render the request through `PermissionRequestContent` and
 
 A read-only chat (a subagent session, an archived space) mounts no composer,
 so `ChatContainer` mounts `PermissionDock` and `FormDock` itself above the
-read-only banner. A subagent's requests then show in its own chat and in its
+read-only banner. For child and operator-child sessions, `ReadOnlySessionMetaRow`
+renders inside the banner above the prompt message, showing the recorded or
+last-assistant agent, model and thinking effort, the active Git branch outside
+managed Chats and archived spaces, and a clickable link back to the parent or
+lead session. A subagent's requests show in its own chat and in its
 parent's; both read the same store entries, so answering in one clears the
 other. The parent finds the subagent through the directory store's session
 list, which is why trimming that list never drops a session with a pending
@@ -127,10 +131,13 @@ the surface stays one shape. Top to bottom: worktree setup and a message
 waiting for its space (`ComposerStatusStrip`), the goal (`SessionGoalRow`), a
 running review loop (`AutoReviewStrip`), background commands, a staged revert
 (`RevertedMessagesStrip`), the queue (`QueuedMessagesStrip`),
-the "looks done" hint or the review offer, the suggestion
-(`SessionSuggestionChip`). BTW hides all of them. A pending form, a nonempty
-queue, composer content and a new-session draft hide the suggestion; a
-new-session draft also hides the queue.
+the "looks done" hint or the review offer, and suggested replies
+(`SessionReplyOptions`). BTW hides all of them. A pending form, a nonempty
+queue, composer content, non-normal input mode, attachments, and a new-session
+draft hide the suggested replies; a new-session draft also hides the queue.
+`SessionReplyOptions` also publishes the assistant's quoted question to
+`ChatQuoteHighlightLayer` as a read-only `question` highlight and holds all
+reply buttons disabled for that session while the chosen reply is in flight.
 
 `RevertedMessagesStrip` lists the user messages a staged revert hides (see
 "Committing a revert" in `sync/DOCUMENTATION.md`). Its one action is Restore,
@@ -169,7 +176,10 @@ While a turn runs and the composer has content, a follow-up button sits above
 Stop (inside the pill on collapsed mobile). It takes the same path as plain
 Enter under the follow-up setting: with Queue it queues and shows the rotated
 icon labelled "Queue message"; with Steer it steers into the running turn and
-looks like the ordinary send button.
+looks like the ordinary send button. From the keyboard, the alternate submit
+chord (`Ctrl/Cmd+Enter` when plain Enter sends, `Ctrl/Cmd+Shift+Enter` when
+`Ctrl/Cmd+Enter` is the primary send) switches to the opposite follow-up action
+without draining queued items on a steer.
 
 ### Why the stop coin orbits on the shared animation budget
 
@@ -1186,6 +1196,13 @@ become synthetic context, which the send-time snippet expansion skips, so
 `expandCommentSnippets` (`submit/buildOutgoingMessage.ts`) expands each
 comment's own text before assembly, on the send and queue paths alike. The
 quoted code or message stays verbatim.
+
+Before sending or queueing, `ChatInput` saves edits of attached comments for
+the current composer, including edits in hidden files. A refusal leaves the
+message in place. If images had to land, the composer reads its attachments
+again. Each image read checks that the original draft is still active before
+it starts. Local actions, extension commands and delivery of an already queued
+item leave the current composer's comment drafts alone.
 
 ## Testing
 

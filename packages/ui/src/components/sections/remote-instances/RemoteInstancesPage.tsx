@@ -1,6 +1,7 @@
 import { rankByQuery } from '@/lib/search/fuzzySearch';
 import { APP_NAME_EN } from '@/lib/branding';
 import React from 'react';
+import { z } from 'zod';
 import QRCode from 'qrcode';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -57,7 +58,6 @@ import {
   type DesktopSshPortForwardType,
 } from '@/lib/desktopSsh';
 import {
-  desktopHostProbe,
   desktopHostsGet,
   desktopHostsSet,
   desktopInstallIdGet,
@@ -67,10 +67,12 @@ import {
   redactSensitiveUrl,
   resolveDesktopHostUrl,
   relayHostDisplayUrl,
+  upsertRedeemedHost,
   type DesktopHost,
   type DesktopHostRelay,
   type HostProbeResult,
 } from '@/lib/desktopHosts';
+import { editSavedDesktopHost, probeSavedDesktopHost } from '@/lib/savedHostProbe';
 import { createRelayTunnelClient } from '@/lib/relay/tunnel-client';
 import { getDesktopLanAddress, isDesktopLocalOriginActive, isDesktopShell } from '@/lib/desktop';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
@@ -659,11 +661,22 @@ const RemoteInstancesContent: React.FC<{ clientAuth?: ClientAuthAPI }> = ({ clie
       body: redeemBody,
     };
     let pairingError: string | null = null;
-    const tokenFromResponse = async (response: Response): Promise<string | null> => {
+    const linkRelayCandidate = payload.candidates.find(
+      (candidate): candidate is Extract<PairingEndpointCandidate, { type: 'relay' }> => candidate.type === 'relay',
+    );
+    const tokenFromResponse = async (response: Response, expectedServerId?: string): Promise<{ token: string; serverId?: string } | null> => {
+      const cloned = response.clone();
       const result = await readPairingResponse(response);
       switch (result.kind) {
-        case 'success':
-          return result.token;
+        case 'success': {
+          const serverId = z.object({ serverId: z.string().trim().min(1) })
+            .safeParse(await cloned.json().catch(() => null)).data?.serverId;
+          if (expectedServerId && serverId && serverId !== expectedServerId) {
+            pairingError ??= t('desktopHostSwitcher.error.pairingInvalidResponse');
+            return null;
+          }
+          return { token: result.token, serverId };
+        }
         case 'rejected':
           pairingError = t('desktopHostSwitcher.error.pairingRejected');
           break;
@@ -684,8 +697,8 @@ const RemoteInstancesContent: React.FC<{ clientAuth?: ClientAuthAPI }> = ({ clie
     );
 
     let redeemed:
-      | { kind: 'direct'; url: string; token: string }
-      | { kind: 'relay'; relay: DesktopHostRelay; token: string }
+      | { kind: 'direct'; url: string; token: string; serverId?: string }
+      | { kind: 'relay'; relay: DesktopHostRelay; token: string; serverId?: string }
       | null = null;
 
     for (const candidate of ordered) {
@@ -700,13 +713,14 @@ const RemoteInstancesContent: React.FC<{ clientAuth?: ClientAuthAPI }> = ({ clie
         });
         try {
           const response = await tunnel.fetch('/api/client-auth/pairing/redeem', { ...redeemInit, signal: AbortSignal.timeout(15_000) });
-          const token = await tokenFromResponse(response);
-          if (token) {
+          const answer = await tokenFromResponse(response, candidate.serverId);
+          if (answer) {
             redeemed = {
               kind: 'relay',
               // grant is intentionally not persisted (one-time pairing artifact).
               relay: { relayUrl: candidate.relayUrl, serverId: candidate.serverId, hostEncPubJwk: candidate.hostEncPubJwk },
-              token,
+              token: answer.token,
+              serverId: answer.serverId ?? candidate.serverId,
             };
             break;
           }
@@ -722,10 +736,10 @@ const RemoteInstancesContent: React.FC<{ clientAuth?: ClientAuthAPI }> = ({ clie
       const candidateUrl = normalizeHostUrl(candidate.url);
       if (!candidateUrl) continue;
       try {
-        const response = await fetch(`${candidateUrl}/api/client-auth/pairing/redeem`, { ...redeemInit, signal: AbortSignal.timeout(15_000) });
-        const token = await tokenFromResponse(response);
-        if (token) {
-          redeemed = { kind: 'direct', url: candidateUrl, token };
+        const response = await fetch(`${candidateUrl}/api/client-auth/pairing/redeem`, { ...redeemInit, redirect: 'error', signal: AbortSignal.timeout(15_000) });
+        const answer = await tokenFromResponse(response, linkRelayCandidate?.serverId);
+        if (answer) {
+          redeemed = { kind: 'direct', url: candidateUrl, token: answer.token, serverId: answer.serverId };
           break;
         }
       } catch {
@@ -738,17 +752,10 @@ const RemoteInstancesContent: React.FC<{ clientAuth?: ClientAuthAPI }> = ({ clie
       return;
     }
 
-    const makeId = (): string => (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `host-${Date.now()}-${Math.random().toString(16).slice(2)}`);
-
     // Persist EVERY transport the link carried, not just the one that answered
     // the redeem — a multi-transport host connects directly on the home network
     // and falls back to the relay away from it (same model as mobile devices).
     // The single token works over both transports.
-    const linkRelayCandidate = payload.candidates.find(
-      (candidate): candidate is Extract<PairingEndpointCandidate, { type: 'relay' }> => candidate.type === 'relay',
-    );
     const relay: DesktopHostRelay | undefined = redeemed.kind === 'relay'
       ? redeemed.relay
       : linkRelayCandidate
@@ -759,33 +766,20 @@ const RemoteInstancesContent: React.FC<{ clientAuth?: ClientAuthAPI }> = ({ clie
       .map((candidate) => normalizeHostUrl(candidate.url))
       .find((value): value is string => Boolean(value));
     const directUrl = redeemed.kind === 'direct' ? redeemed.url : firstDirectUrl;
-    const { token } = redeemed;
 
     const url = directUrl || (relay ? relayHostDisplayUrl(relay.serverId) : null);
     if (!url) {
       setDirectError(t('settings.remoteInstances.direct.error.invalidConnectLink'));
       return;
     }
-    const transportFields = {
-      url,
-      apiUrl: directUrl || undefined,
-      clientToken: token,
-      ...(relay ? { relay } : {}),
-    };
-    // One host per server: match by relay serverId when the link has a relay
-    // leg, else by direct URL — re-importing updates the record in place.
-    const existing = directHosts.find((host) => (
-      relay ? host.relay?.serverId === relay.serverId : (!host.relay && normalizeHostUrl(host.apiUrl || host.url) === url)
-    ));
-    if (existing) {
-      const nextHosts = directHosts.map((host) => host.id === existing.id
-        ? { ...host, label: payload.label || host.label, ...transportFields }
-        : host);
-      if (!await persistDirectHosts(nextHosts, directDefaultHostId)) return;
-    } else {
-      // payload.label is normally the issuing server's hostname.
-      if (!await persistDirectHosts([{ id: makeId(), label: payload.label || redactSensitiveUrl(url), ...transportFields }, ...directHosts], directDefaultHostId)) return;
-    }
+    const updated = await upsertRedeemedHost(directHosts, {
+      label: payload.label,
+      directUrl: directUrl || undefined,
+      relay,
+      token: redeemed.token,
+      serverId: redeemed.serverId,
+    });
+    if (!await persistDirectHosts(updated.hosts, directDefaultHostId)) return;
     setDirectConnectLink('');
     setDirectError(null);
     setDirectImportDialogOpen(false);
@@ -825,16 +819,13 @@ const RemoteInstancesContent: React.FC<{ clientAuth?: ClientAuthAPI }> = ({ clie
       return;
     }
     const url = resolved.persistedUrl;
-    const nextHosts = directHosts.map((host) => host.id === directEditingId
-      ? {
-        ...host,
-        label: directEditLabel.trim() || redactSensitiveUrl(url),
-        url,
-        apiUrl: url,
-        clientToken: directEditToken.trim() || undefined,
-        requestHeaders: buildRequestHeaders(directEditHeaders),
-      }
-      : host);
+    const edited = directEditingHost && await editSavedDesktopHost(directEditingHost, {
+      label: directEditLabel.trim() || redactSensitiveUrl(url),
+      url,
+      clientToken: directEditToken.trim() || undefined,
+      requestHeaders: buildRequestHeaders(directEditHeaders),
+    });
+    const nextHosts = directHosts.map((host) => edited && host.id === directEditingId ? edited : host);
     if (!await persistDirectHosts(nextHosts, directDefaultHostId)) return;
     setDirectEditingId(null);
     if (resolved.redeemUrl) {
@@ -888,11 +879,11 @@ const RemoteInstancesContent: React.FC<{ clientAuth?: ClientAuthAPI }> = ({ clie
       }
       const url = normalizeHostUrl(getDesktopHostApiUrl(host));
       if (!url) {
-        return [host.id, host.relay ? await relayProbe() : ({ status: 'unreachable', latencyMs: 0 } as HostProbeResult)] as const;
+        const unreachableProbe: HostProbeResult = { status: 'unreachable', latencyMs: 0 };
+        return [host.id, host.relay ? await relayProbe() : unreachableProbe] as const;
       }
-      const direct = await desktopHostProbe(url, { clientToken: host.clientToken || null, requestHeaders: host.requestHeaders || null })
-        .catch((): HostProbeResult => ({ status: 'unreachable', latencyMs: 0 }));
-      if (direct.status === 'unreachable' && host.relay) {
+      const direct = await probeSavedDesktopHost(host, url);
+      if ((direct.status === 'unreachable' || direct.status === 'wrong-service' || direct.status === 'incompatible') && host.relay) {
         const relayResult = await relayProbe();
         if (relayResult.status === 'ok' || relayResult.status === 'relay-limit') return [host.id, relayResult] as const;
       }

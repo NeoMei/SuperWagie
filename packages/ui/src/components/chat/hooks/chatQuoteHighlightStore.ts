@@ -15,8 +15,10 @@ export type ChatQuoteMark = {
     messageId: string;
     anchor: ChatQuoteAnchor;
     comment: string;
-    updateComment: (text: string) => void;
-    remove: () => void;
+    readOnly?: boolean;
+    tone?: 'question';
+    updateComment?: (text: string) => void;
+    remove?: () => void;
 };
 
 export interface ChatQuoteHighlightApi {

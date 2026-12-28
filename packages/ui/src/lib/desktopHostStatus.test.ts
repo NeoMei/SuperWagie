@@ -1,5 +1,17 @@
+import http from 'node:http';
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import type { DesktopHost, HostProbeResult } from './desktopHosts';
+
+const serveHttp = async (handler: http.RequestListener) => {
+  const server = http.createServer(handler);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (address === null || !(address instanceof Object)) throw new Error('expected bound port');
+  return {
+    url: new URL(`http://127.0.0.1:${address.port}/`),
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+};
 
 let probeResults: Record<string, HostProbeResult> = {};
 const probeCalls: string[] = [];
@@ -42,6 +54,20 @@ describe('desktop host statuses', () => {
     pruneDesktopHostStatuses([]);
     setDesktopHostStatus('local', { status: 'ok', latencyMs: 1 });
     pruneDesktopHostStatuses([]);
+  });
+
+  test('the list does not probe a machine whose address answers as another server', async () => {
+    const server = await serveHttp((_request, response) => {
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify({ serverId: 'other' }));
+    });
+    try {
+      await probeDesktopHosts([{ ...host('remote', server.url.toString()), serverId: 'box', clientToken: 'token' }]);
+      expect(getDesktopHostStatusSnapshot().byHostId.remote?.status).toBe('auth');
+      expect(probeCalls).toEqual([]);
+    } finally {
+      await server.close();
+    }
   });
 
   test('a probe replaces the previous value instead of blanking it first', async () => {

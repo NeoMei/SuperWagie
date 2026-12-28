@@ -5,14 +5,15 @@ import { useDeviceInfo } from '@/lib/device';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Icon } from "@/components/icon/Icon";
 import { useI18n } from '@/lib/i18n';
+import { useCommitDraft } from './commitDraftStore';
 
 type CommitAction = 'commit' | 'commitAndPush' | null;
 
 interface CommitSectionProps {
+  directory: string | null | undefined;
+  runtimeKey: string;
   stagedCount: number;
-  commitMessage: string;
   onCommitMessageChange: (value: string) => void;
-  generatedHighlights: string[];
   onInsertHighlights: (highlights: string[]) => void;
   onGenerateMessage: () => void;
   isGeneratingMessage: boolean;
@@ -26,10 +27,10 @@ interface CommitSectionProps {
 }
 
 export const CommitSection: React.FC<CommitSectionProps> = ({
+  directory,
+  runtimeKey,
   stagedCount,
-  commitMessage,
   onCommitMessageChange,
-  generatedHighlights,
   onInsertHighlights,
   onGenerateMessage,
   isGeneratingMessage,
@@ -42,6 +43,7 @@ export const CommitSection: React.FC<CommitSectionProps> = ({
   onOpenGitmojiPicker,
 }) => {
   const { t } = useI18n();
+  const { commitMessage, generatedHighlights } = useCommitDraft(directory, runtimeKey);
   const hasStagedFiles = stagedCount > 0;
   const canCommit = commitMessage.trim() && hasStagedFiles && commitAction === null && !hasPendingIndexMutation;
   const { isMobile, hasTouchInput } = useDeviceInfo();

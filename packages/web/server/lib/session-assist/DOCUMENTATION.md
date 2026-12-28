@@ -1,14 +1,20 @@
 # Session assist
 
-The server generates a short reminder of recent work and an optional next user
-message with Small Model. Results live in `metadata.openchamber.assist` with
-`recap`, `suggestion`, `forMessageID`, and `generatedAt`. The payload shape is
-unchanged; an empty suggestion is a successful outcome.
+The server generates a short reminder of recent work, the asking sentence of the
+latest reply when it asks or offers something, and up to three click-to-send user
+replies with Small Model. Results live in `metadata.openchamber.assist` with
+`recap`, `suggestion`, `replies`, `quote`, `asked`, `forMessageID`, and
+`generatedAt`, while `metadata.openchamber.lastRecap` preserves the latest recap
+across subsequent turns until a newer recap replaces it or a revert commits.
 
 ## Ownership
 
 - `runtime.js` owns idle timers, cancellation, provider selection, SDK reads,
-  freshness checks, settings gates, and metadata writes.
+  freshness checks, settings gates, metadata patches (`sessionAssistPatch`), and
+  committed-revert cleanup (`onRevertCommitted`).
+- `replies.js` validates and bounds generated `replies` and `quote` against the
+  rendered assistant text, ignoring questions inside fenced drafts and dropping
+  slash commands or truncated replies.
 - `context.js` reads bounded history and constructs human turns. It removes
   tool payloads and injected prompts before retaining message text.
 - `prompt.js` owns the generation instructions and total input budget.
@@ -90,8 +96,11 @@ model context is small. Page/count bounds are not a network-byte quota.
 1. The server's existing global event fan-out calls `processPayload`. At an
    idle event the runtime first asks the injected `evaluateTurn` (the
    session-work runtime, `../session-work/DOCUMENTATION.md`): one Jev call says
-   which enabled fields are worth the Small Model. It then arms the 60-second
-   quiet window for those fields only, and arms nothing when Jev ruled both out.
+   which enabled fields are worth the Small Model. When `suggestion` is allowed
+   and enabled, the runtime settles for 1 second (`REPLIES_SETTLE_MS`) so ready
+   replies appear right after the turn ends, ignoring duplicate idle events
+   within 5 seconds (`REPEATED_IDLE_MS`); recap-only runs keep the 60-second
+   quiet window. It arms nothing when Jev ruled both out.
    An unknown answer (no Jev, a failure) keeps every enabled field, so without
    Jev nothing changes. A newer event drops a pending answer. A session that
    `../session-lineage.js` knows to be a subsession arms nothing at all: no
@@ -162,10 +171,14 @@ When a session turns busy, the runtime also deletes the assist it wrote
 (`persistSessionAssist(id, dir, null)`), so stored state goes stale only for
 payloads written by an earlier process; the `time.idle` rule retires those.
 
-- `packages/ui/src/lib/sessionAssistMetadata.ts` parses the payload and owns freshness.
+- `packages/ui/src/lib/sessionAssistMetadata.ts` parses the payload, ignores
+  summaries inherited by a fork before `session.time.created`, and owns
+  `getCurrentSessionAssist` and `getLastSessionRecap`.
 - `packages/ui/src/hooks/useSessionAssist.ts` adds live-status and settings gating.
-- `SessionRecapSpacer` shows the reminder in the reserved gap under the reply.
-- `SessionSuggestionChip` fills the composer; it never sends automatically.
+- `WorkStatusRecapSection` shows the latest recap in a collapsible Work Status
+  section whenever `sessionRecapEnabled` is on and the session is not reverted.
+- `SessionReplyOptions` highlights the quoted question in the transcript and
+  renders click-to-send reply buttons above the composer.
 - Sidebar rows (`SessionNodeItem`, Projects view) show the current recap in
   the whole-row tooltip under the same freshness rule, hidden while a turn runs
   and when `sessionRecapEnabled` is off. The sidebar no longer marks open

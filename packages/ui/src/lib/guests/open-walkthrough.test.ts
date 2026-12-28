@@ -94,7 +94,7 @@ describe('guest walkthrough', () => {
   test('uses the bound remote and preserves the chosen base when a request is refused', async () => {
     expect(await open('main')).toEqual({ ok: true });
     expect(targetAt()?.source).toEqual({ kind: 'branch', baseRef: 'origin/main', headRef: 'topic' });
-    for (const base of ['topic', 'refs/remotes/origin/topic', 'other/main', 'refs/remotes/origin/missing', 'HEAD~1']) {
+    for (const base of ['refs/heads/topic', 'other/main', 'refs/remotes/origin/missing', 'HEAD~1']) {
       expect(await open(base)).toMatchObject({ code: 'NOT_FOUND' });
     }
     const localOnly = { ...repository, branches: ['topic', 'main'] };
@@ -102,6 +102,14 @@ describe('guest walkthrough', () => {
     expect(useGitBaseBranchStore.getState().getOverride('/repo', 'topic')).toBe('origin/main');
     expect(await open('refs/heads/main')).toEqual({ ok: true });
     expect(targetAt()?.source).toEqual({ kind: 'branch', baseRef: 'refs/heads/main', headRef: 'topic' });
+  });
+
+  test("opens the comparison against the current branch's own remote-tracking copy", async () => {
+    for (const base of ['topic', 'origin/topic', 'refs/remotes/origin/topic']) {
+      expect(await open(base)).toEqual({ ok: true });
+      expect(useGitBaseBranchStore.getState().getOverride('/repo', 'topic')).toBe('origin/topic');
+      expect(targetAt()?.source).toEqual({ kind: 'branch', baseRef: 'origin/topic', headRef: 'topic' });
+    }
   });
 
   test('refuses an explicit remote ref if the picker would reinterpret its name', async () => {

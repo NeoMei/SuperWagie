@@ -38,6 +38,7 @@ export function withoutSourceOwnedLinks(metadata: Metadata): Metadata {
   delete next.reviewSessionID;
   delete next.lead;
   delete next.leadParentID;
+  delete next.turnSigns;
   if (next.kind === 'btw') {
     delete next.kind;
     delete next.originalSessionID;

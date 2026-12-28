@@ -7,7 +7,7 @@ export const closeGuestTabsEverywhere = (mode: PluginContextPanelMode): void => 
   for (const [directory, panel] of Object.entries(ui.contextPanelByDirectory)) {
     const tabIds = panel.tabs.filter((tab) => tab.mode === mode).map((tab) => tab.id);
     if (tabIds.length > 0) {
-      ui.closeContextPanelTabs(directory, tabIds);
+      ui.closeContextPanelTabs(directory, tabIds, { onlyHere: true });
     }
   }
 };
