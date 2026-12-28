@@ -18,8 +18,9 @@ import { MobileWalkthroughScreen } from './MobileWalkthroughScreen';
 import { BranchComparisonSelector } from '@/components/views/git/BranchComparisonSelector';
 import { CommitComparisonSelector } from '@/components/views/git/CommitComparisonSelector';
 import { branchRefLabel } from '@/components/views/git/baseBranch';
-import { branchPathRevisions, isBranchScopeAvailable, isBranchScopeDefinitelyUnavailable, useRangeKeyedCache } from '@/components/views/branchDiffScope';
+import { branchPathRevisions, canChooseBranchBase, isBranchScopeAvailable, isBranchScopeDefinitelyUnavailable, useRangeKeyedCache } from '@/components/views/branchDiffScope';
 import { CommitSection } from '@/components/views/git/CommitSection';
+import { clearCommitDraft, readCommitDraft, setCommitDraftHighlights, setCommitDraftMessage } from '@/components/views/git/commitDraftStore';
 import { ConflictDialog } from '@/components/views/git/ConflictDialog';
 import { DirtyBranchSwitchDialog } from '@/components/views/git/DirtyBranchSwitchDialog';
 import { captureGitActionRuntime } from '@/components/views/git/gitActionRuntime';
@@ -91,6 +92,7 @@ import {
   useGitLoadingStatus,
 } from '@/stores/useGitStore';
 import { NestedRepoResolutionStates } from '@/components/views/git/NestedRepoResolutionStates';
+import { GitRepositoryUnreadableState } from '@/components/views/git/GitRepositoryUnreadableState';
 import { NestedRepoPicker } from '@/components/views/git/NestedRepoPicker';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { BoundGitNetworkOperationError, GitOperationResultError, runBoundGitNetworkOperation, describeGitSyncOutcome, type GitSyncOutcome } from '@/lib/boundGitNetworkOperation';
@@ -295,11 +297,12 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
   }, [initialDiff]);
   const [syncAction, setSyncAction] = React.useState<SyncAction>(null);
   const [commitAction, setCommitAction] = React.useState<CommitAction>(null);
-  const [commitMessage, setCommitMessage] = React.useState('');
+  const setCommitMessage = React.useCallback((next: string | ((current: string) => string)) => {
+    setCommitDraftMessage(currentDirectory, next, runtimeKey);
+  }, [currentDirectory, runtimeKey]);
   const [revertingPaths, setRevertingPaths] = React.useState<Set<string>>(new Set());
   const [isRevertingAll, setIsRevertingAll] = React.useState(false);
   const [isGeneratingMessage, setIsGeneratingMessage] = React.useState(false);
-  const [generatedHighlights, setGeneratedHighlights] = React.useState<string[]>([]);
   const [visibleChangePaths, setVisibleChangePaths] = React.useState<string[]>([]);
   const [remotes, setRemotes] = React.useState<GitRemote[]>([]);
   const [diffLoadError, setDiffLoadError] = React.useState<string | null>(null);
@@ -331,17 +334,20 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     () => new Set(binding.read?.repository.remotes.map((remote) => remote.name) ?? []),
     [binding.read],
   );
+  const primaryRemote = binding.contexts[0]?.primaryRemote;
   // Resolved in every mode: whether a base exists decides whether the Branch
   // mode is offered at all.
   const branchComparison = useBranchComparisonBase(currentDirectory || null, currentBranch, visible && isGitRepo === true, {
-    branches, remoteNames, primaryRemote: binding.contexts[0]?.primaryRemote, readContext: binding.contexts[0] ?? null,
+    branches, remoteNames, primaryRemote, readContext: binding.contexts[0] ?? null,
   });
   // The base reads the branch's pull request; ask for it while shown.
   const asksBranchPullRequest = visible && isGitRepo === true;
   useBranchPullRequestRequest(asksBranchPullRequest ? currentDirectory || null : null, asksBranchPullRequest ? currentBranch : null, binding);
-  const showBranchOption = isBranchScopeAvailable(currentBranch, branchComparison.base);
+  const canChooseBase = mode === 'branch' && branchComparison.base === null
+    && canChooseBranchBase(currentBranch, branches?.all ?? [], primaryRemote);
+  const showBranchOption = isBranchScopeAvailable(currentBranch, branchComparison.base) || canChooseBase;
   const branchUnavailable = isGitRepo === false
-    || isBranchScopeDefinitelyUnavailable(currentBranch, branchComparison.base, status !== null, branchComparison.resolved);
+    || isBranchScopeDefinitelyUnavailable(currentBranch, branchComparison.base, status !== null, branchComparison.resolved && !canChooseBase);
   // The remote an identity is judged against and applied to: the bound
   // primary remote, resolved the way the desktop Git view resolves it.
   const bindingRemoteName = binding.read?.binding?.remotes[0]?.name
@@ -906,12 +912,12 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
   const handleInsertHighlights = React.useCallback((highlights: string[]) => {
     const normalized = highlights.map((text) => text.trim()).filter(Boolean);
     if (normalized.length === 0) {
-      setGeneratedHighlights([]);
+      setCommitDraftHighlights(currentDirectory, [], runtimeKey);
       return;
     }
-    setCommitMessage((current) => `${current.trim()}${current.trim() ? '\n\n' : ''}${normalized.join('\n')}`.trim());
-    setGeneratedHighlights([]);
-  }, []);
+    setCommitDraftMessage(currentDirectory, (current) => `${current.trim()}${current.trim() ? '\n\n' : ''}${normalized.join('\n')}`.trim(), runtimeKey);
+    setCommitDraftHighlights(currentDirectory, [], runtimeKey);
+  }, [currentDirectory, runtimeKey]);
 
   const handleGenerateCommitMessage = React.useCallback(async () => {
     if (!currentDirectory) return;
@@ -923,18 +929,19 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     setIsGeneratingMessage(true);
     try {
       const { message } = await generateCommitMessage(currentDirectory, selectedFilePaths);
-      setCommitMessage(message.subject?.trim() ?? '');
-      setGeneratedHighlights(Array.isArray(message.highlights) ? message.highlights : []);
+      setCommitDraftMessage(currentDirectory, message.subject?.trim() ?? '', runtimeKey);
+      setCommitDraftHighlights(currentDirectory, Array.isArray(message.highlights) ? message.highlights : [], runtimeKey);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('gitView.toast.generateCommitMessageFailed'));
     } finally {
       setIsGeneratingMessage(false);
     }
-  }, [currentDirectory, stagedChangeEntries, t]);
+  }, [currentDirectory, runtimeKey, stagedChangeEntries, t]);
 
   const handleCommit = async (options: { pushAfter?: boolean } = {}) => {
     if (!currentDirectory) return;
-    if (!commitMessage.trim()) {
+    const messageToCommit = readCommitDraft(currentDirectory, runtimeKey).commitMessage.trim();
+    if (!messageToCommit) {
       toast.error(t('gitView.toast.enterCommitMessage'));
       return;
     }
@@ -948,11 +955,10 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     let recovery: ReturnType<typeof operationRecovery.start> = null;
     let commitOutcome: 'pending' | 'local' | 'published' = 'pending';
     try {
-      await git.createGitCommit(currentDirectory, commitMessage.trim(), { files: filesToCommit });
+      await git.createGitCommit(currentDirectory, messageToCommit, { files: filesToCommit });
       commitOutcome = 'local';
       toast.success(t('gitView.toast.commitCreated'));
-      setCommitMessage('');
-      setGeneratedHighlights([]);
+      clearCommitDraft(currentDirectory, runtimeKey);
 
       if (options.pushAfter) {
         recovery = operationRecovery.start();
@@ -1141,6 +1147,12 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
 
   if (!currentDirectory) {
     return renderListState(<MobileChangesState message={t('gitView.empty.selectSessionOrDirectory')} />);
+  }
+
+  if (repository.unreadable) {
+    return renderListState(
+      <GitRepositoryUnreadableState directory={repository.unreadable.directory} message={repository.unreadable.message} />,
+    );
   }
 
   // Non-repo root: surface nested-repository resolution while the operating
@@ -1472,10 +1484,10 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
           </div>
           <div className="shrink-0 border-t border-border/70 px-4 pb-4 pt-3">
             <CommitSection
+              runtimeKey={runtimeKey}
+              directory={currentDirectory}
               stagedCount={stagedChangeEntries.length}
-              commitMessage={commitMessage}
               onCommitMessageChange={setCommitMessage}
-              generatedHighlights={generatedHighlights}
               onInsertHighlights={handleInsertHighlights}
               onGenerateMessage={handleGenerateCommitMessage}
               isGeneratingMessage={isGeneratingMessage}

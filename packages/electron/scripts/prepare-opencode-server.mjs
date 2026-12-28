@@ -7,6 +7,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolveTargetArchitecture } from './target-architecture.mjs';
 import { createOpenCodeMcpIdentityPlugin } from './opencode-mcp-identity.mjs';
 import { bundledOpenCodeSourceFingerprint } from './opencode-server-staging.mjs';
+import { pacoteGitFallbackPlugin } from './pacote-git-fallback-plugin.mjs';
+import { wildcardMatchPlugin } from './wildcard-match-plugin.mjs';
+import { windowsPowerShellPlugin } from './windows-powershell-plugin.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const electronRoot = path.resolve(__dirname, '..');
@@ -47,6 +50,9 @@ const sqliteStatementsPlugin = (rewritten) => ({
     build.onResolve({ filter: /^openchamber:sqlite-statements$/ }, () => ({
       path: path.join(electronRoot, 'opencode-server', 'sqlite-statements.mjs'),
     }));
+    build.onResolve({ filter: /^openchamber:history-pack$/ }, () => ({
+      path: path.join(electronRoot, 'opencode-server', 'history-pack.mjs'),
+    }));
     build.onLoad({ filter: /[/\\]@effect[/\\]sql-sqlite-node[/\\]dist[/\\]SqliteClient\.js$/ }, async (args) => {
       const code = await Bun.file(args.path).text();
       const cache = `const prepareCache = yield* Cache.makeWith(prepare, {
@@ -59,12 +65,19 @@ const sqliteStatementsPlugin = (rewritten) => ({
       if (!code.includes(cache) || code.split(lookup).length !== 3 || !code.includes(prepare)) {
         throw new Error('SQLite preparation changed. Check whether cached queries still retain Effect fibers.');
       }
+      const opened = 'setLoadExtensionEnabled(db, false);';
+      const read = 'return statement.all(...params);';
+      if (!code.includes(opened) || code.split(read).length !== 4) {
+        throw new Error('SQLite reads changed. Every row must pass through the history unpacker.');
+      }
       const next = code
         .replace(prepare, 'const prepare = (sql, source = db) => Effect.try({ try: () => source.prepare(sql),')
         .replace(cache, 'const cached = { prepare: cacheStatements(db, options.prepareCacheSize ?? 200, Duration.toMillis(prepareCacheTTL)) };')
-        .replaceAll(lookup, 'prepare(sql, cached)');
+        .replaceAll(lookup, 'prepare(sql, cached)')
+        .replace(opened, `${opened}\n    const { unpackRows } = createUnpacker(db);`)
+        .replaceAll(read, 'return unpackRows(statement.all(...params));');
       rewritten.add(args.path);
-      return { loader: 'js', contents: `import { cacheStatements } from "openchamber:sqlite-statements";\n${next}` };
+      return { loader: 'js', contents: `import { cacheStatements } from "openchamber:sqlite-statements";\nimport { createUnpacker } from "openchamber:history-pack";\n${next}` };
     });
   },
 });
@@ -383,6 +396,9 @@ const main = async () => {
   const preserveRevertFiles = new Set();
   const sqliteClients = new Set();
   const rewrittenPluginOptions = new Set();
+  const pacoteGitFallbacks = new Set();
+  const wildcardMatches = new Set();
+  const windowsShells = new Set();
   const result = await Bun.build({
     entrypoints: [entry],
     outdir: outputDir,
@@ -396,6 +412,7 @@ const main = async () => {
     define: {
       __OPENCODE_SERVER_VERSION__: JSON.stringify(serverVersion),
       'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
+      'process.env.NODE_ENV': 'process.env.NODE_ENV',
     },
     plugins: [
       claudeAgentSdkPlugin(claudeAgentSdkEntry),
@@ -403,6 +420,9 @@ const main = async () => {
       pluginOptionsPlugin(rewrittenPluginOptions, path.join(electronRoot, 'opencode-server', 'plugin-secrets.mjs')),
       nativeLoaderPlugin,
       sqliteStatementsPlugin(sqliteClients),
+      pacoteGitFallbackPlugin(pacoteGitFallbacks),
+      wildcardMatchPlugin(wildcardMatches),
+      ...(platform === 'win32' ? [windowsPowerShellPlugin(windowsShells)] : []),
       preserveRevertFilesPlugin(preserveRevertFiles),
       mcpIdentity.plugin,
     ],
@@ -412,11 +432,36 @@ const main = async () => {
     throw new Error('Bundling the OpenCode server failed');
   }
   mcpIdentity.assertAllApplied();
+  if (platform === 'win32' && windowsShells.size !== 1) throw new Error('Expected one OpenCode Windows shell launcher');
   if (generateLocations.size === 0) throw new Error('Failed to rewrite GenerateHandler location resolution');
   if (preserveRevertFiles.size !== 6) throw new Error('Failed to bundle conversation-only revert staging');
   if (!sqliteClients.size) throw new Error('Failed to isolate SQLite statements from request contexts');
   if (rewrittenPluginOptions.size === 0) {
     throw new Error('Failed to rewrite OpenCode plugin option resolution');
+  }
+  if (pacoteGitFallbacks.size === 0) throw new Error("Failed to rewrite pacote's git clone fallback");
+  if (wildcardMatches.size === 0) throw new Error('Failed to replace the OpenCode wildcard regex');
+
+  const historyCompactEntry = path.join(electronRoot, 'opencode-server', 'history-compact.mjs');
+  const historyCompactResult = await Bun.build({
+    entrypoints: [historyCompactEntry],
+    outdir: path.join(outputDir, 'chunks'),
+    target: 'node',
+    format: 'esm',
+    splitting: false,
+    minify: true,
+    sourcemap: 'none',
+    naming: { entry: '[name].mjs' },
+    conditions: ['node'],
+    define: {
+      __OPENCODE_SERVER_VERSION__: JSON.stringify(serverVersion),
+      'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
+      'process.env.NODE_ENV': 'process.env.NODE_ENV',
+    },
+  });
+  if (!historyCompactResult.success) {
+    for (const message of historyCompactResult.logs) console.error(message);
+    throw new Error('Bundling the OpenCode history compaction worker failed');
   }
 
   const manifest = { sourceFingerprint };

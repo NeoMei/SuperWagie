@@ -26,7 +26,7 @@ test('memory overlay builds use an independent copy and preserve the verified so
     '.gitignore': 'ignored-build-data\n',
     'go.mod': 'module github.com/Tencent/WeKnora\n',
     'internal/application/service/retriever/keywords_vector_hybrid_indexer.go': '  embeddings, err = embedder.BatchEmbedWithPool(ctx, embedder, contentList)\n',
-    'internal/application/service/knowledge_process.go': '  willRetry := summaryTaskWillRetry(ctx)\n',
+    'internal/application/service/knowledge_process.go': '  isPermanentEmbedding := errors.Is(err, retriever.ErrPermanentEmbedding)\n',
     'internal/router/router.go': 'package router\nimport (\n "github.com/Tencent/WeKnora/internal/handler"\n)\ntype Params struct {\n KBHandler *handler.KnowledgeBaseHandler\n}\nfunc register() {\n RegisterKnowledgeBaseRoutes(v1, params.KBHandler, rbacGuards)\n}\n',
     'internal/container/container.go': 'package container\nimport (\n "github.com/Tencent/WeKnora/internal/handler"\n)\nfunc provide() {\n must(container.Provide(handler.NewKnowledgeBaseHandler))\n}\n',
   };
@@ -68,7 +68,7 @@ test('staged backend cache requires current memory routes and the recorded execu
     binarySha256: crypto.createHash('sha256').update(fs.readFileSync(binary)).digest('hex'),
     memoryIndexOverlay: { version: 1, sha256: memoryIndexOverlayDigest() } };
   const options = { manifest, directory, binaryName, repository: pin.repository, ref: pin.ref, pinnedCommit: pin.commit, tags: 'sqlite_fts5,anydoc', platform: 'win32' };
-  assert.equal(pin.commit, '7ee503205c14b6a410674ff69d5646af0f778b27');
+  assert.equal(pin.commit, 'b98a7697e3bdabfd67e9c734b375f6db803f4661');
   assert.equal(canReuseStagedKnowledgeBinary(options), true);
   assert.equal(canReuseStagedKnowledge(options), false, 'Legacy binary needs its portable dictionary resources');
   for (const change of [{ ref: '304f40cd564ab11f08123ecc70839e09143629ca', commit: '304f40cd564ab11f08123ecc70839e09143629ca' }, { repository: 'other-repository' }, { ref: 'embedded-knowledge' }, { commit: 'f5adb9eac166e7d3da7dceed7aa50049d4c4db1f' }, { windowsPatch: { ...manifest.windowsPatch, sha256: '0'.repeat(64) } }]) {

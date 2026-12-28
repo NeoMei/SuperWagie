@@ -68,11 +68,11 @@ export function applyMemoryIndexOverlay(sourceDirectory) {
   const indexer = insertHook(fs.readFileSync(indexerFile, 'utf8'),
     /^([ \t]*)embeddings, err = embedder\.BatchEmbedWithPool\(ctx, embedder, contentList\)\r?$/m,
     /if IsEmbeddingAccessError\(err\) \{/,
-    '$&\n$1if IsEmbeddingAccessError(err) {\n$1\treturn nil, err\n$1}', 'embedding batch retries');
+    '$&\n$1if IsEmbeddingAccessError(err) {\n$1\treturn nil, fmt.Errorf("%w: %w", ErrPermanentEmbedding, err)\n$1}', 'embedding batch retries');
   const processing = insertHook(fs.readFileSync(processFile, 'utf8'),
-    /willRetry := summaryTaskWillRetry\(ctx\)/,
-    /willRetry := !retriever\.IsEmbeddingAccessError\(err\) && summaryTaskWillRetry\(ctx\)/,
-    'willRetry := !retriever.IsEmbeddingAccessError(err) && summaryTaskWillRetry(ctx)', 'document indexing retries');
+    /isPermanentEmbedding := errors\.Is\(err, retriever\.ErrPermanentEmbedding\)/,
+    /isPermanentEmbedding := errors\.Is\(err, retriever\.ErrPermanentEmbedding\) \|\| retriever\.IsEmbeddingAccessError\(err\)/,
+    'isPermanentEmbedding := errors.Is(err, retriever.ErrPermanentEmbedding) || retriever.IsEmbeddingAccessError(err)', 'document indexing retries');
 
   // Validate all upstream anchors before changing any source in the build copy.
   const writes = [[routerFile, router], [containerFile, container], [indexerFile, indexer], [processFile, processing],

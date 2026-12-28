@@ -456,3 +456,13 @@ test('macOS release, smoke and DMG workflows wire Developer ID signing, Apple no
     assert.match(steps[verifyIndex].run, /spctl -a -vvv -t exec "\$APP_PATH"/, file);
   }
 });
+
+test('Windows packages and verifies the bundled server used by the PowerShell smoke test', () => {
+  const config = yaml.parse(fs.readFileSync(new URL('../.github/workflows/windows-build.yml', import.meta.url), 'utf8'));
+  const commands = config.jobs['build-windows'].steps.map((step) => step.run).join('\n');
+  const prepare = commands.indexOf('bun run prepare:opencode-server');
+  const build = commands.indexOf('node ./scripts/package.mjs --win');
+  const verify = commands.indexOf('bun run verify:opencode-server:packaged');
+  const probe = commands.indexOf('node packages/electron/scripts/smoke-packaged-runtime.mjs');
+  assert.ok(prepare >= 0 && prepare < build && build < verify && verify < probe);
+});

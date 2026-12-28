@@ -50,6 +50,7 @@ import { PROVIDER_FALLBACK_ICON, providerIconSrc, providerSpriteName } from '@/c
 import { useRepositoryHostProvider } from '@/components/references/referenceSources';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 import { useGuestSurfaces } from '@/hooks/useGuestSurfaces';
+import { useSharedContextPanels } from '@/hooks/useSharedContextPanels';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
 import { isPluginContextPanelMode, pluginIdFromMode } from '@/lib/surfaces/modes';
 import { guestBrandColor } from '@/lib/guests/icon';
@@ -381,6 +382,7 @@ export const ContextPanelRail: React.FC = () => {
       extras: guestSurfaces,
     }).map((surface) => (surface.id === 'pr' ? { ...surface, ...trackerRailIcon(repositoryProvider === 'none' ? null : trackerDescriptor) } : surface));
   }, [contextRailHiddenSurfaces, contextRailOrder, directoryKey, guestSurfaces, lead, libraryShown, repositoryProvider, screenWidth, sourceControlConnected, tabs, trackerDescriptor, workflowsShown]);
+  useSharedContextPanels(directoryKey, surfaces);
 
   // A surface whose integration disconnected closes rather than lingering as
   // an active panel with no rail icon.
@@ -389,7 +391,7 @@ export const ContextPanelRail: React.FC = () => {
     if (!directoryKey || !defaultInstanceAuthChecked || sourceControlConnected || hasTrackerItems || !shownModes.has('pr')) {
       return;
     }
-    closeContextZone(directoryKey, zoneOfMode(contextSurfaceZones, 'pr'));
+    closeContextZone(directoryKey, zoneOfMode(contextSurfaceZones, 'pr'), { onlyHere: true });
   }, [closeContextZone, contextSurfaceZones, directoryKey, defaultInstanceAuthChecked, hasTrackerItems, shownModes, sourceControlConnected]);
 
   const [isSurfacesDialogOpen, setIsSurfacesDialogOpen] = React.useState(false);

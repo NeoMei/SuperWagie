@@ -39,6 +39,7 @@ type WebDirectoryEntry = {
   isDirectory?: boolean;
   isFile?: boolean;
   isSymbolicLink?: boolean;
+  modifiedTime?: number;
 };
 
 type WebDirectoryListResponse = {
@@ -65,14 +66,20 @@ const toDirectoryListResult = (fallbackDirectory: string, payload: WebDirectoryL
   return {
     directory,
     entries: payload.entries
-      .filter((entry): entry is Required<Pick<WebDirectoryEntry, 'name' | 'path'>> & { isDirectory?: boolean } =>
+      .filter((entry): entry is WebDirectoryEntry & Required<Pick<WebDirectoryEntry, 'name' | 'path'>> =>
         Boolean(entry && typeof entry.name === 'string' && typeof entry.path === 'string')
       )
-      .map((entry) => ({
-        name: entry.name,
-        path: normalizePath(entry.path),
-        isDirectory: Boolean(entry.isDirectory),
-      })),
+      .map((entry) => {
+        const mapped: DirectoryListResult['entries'][number] = {
+          name: entry.name,
+          path: normalizePath(entry.path),
+          isDirectory: Boolean(entry.isDirectory),
+        };
+        if (entry.modifiedTime !== undefined && Number.isFinite(entry.modifiedTime)) {
+          mapped.modifiedTime = entry.modifiedTime;
+        }
+        return mapped;
+      }),
   };
 };
 

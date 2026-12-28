@@ -225,6 +225,33 @@ describe('getLog on a repository with no commits yet', () => {
     const history = await getLog(tmpDir, { maxCount: 25 });
     expect(history.all.map((entry) => entry.message)).toEqual(['first']);
   });
+
+  // The commit view always asks for the current branch as `to`, even before
+  // the first commit (issue #9224).
+  it('answers an empty history when the target is the unborn branch itself', async () => {
+    const { tmpDir } = await createTempRepo();
+    const empty = { all: [], latest: null, total: 0 };
+    expect(await getLog(tmpDir, { to: 'refs/heads/main' })).toEqual(empty);
+    expect(await getLog(tmpDir, { to: 'main' })).toEqual(empty);
+    await expect(getLog(tmpDir, { to: 'refs/heads/missing' })).rejects.toMatchObject({
+      code: 'revision_not_found',
+    });
+  });
+
+  it('reads a tag that shares the unborn branch name', async () => {
+    const { tmpDir, git } = await createTempRepo();
+    await git.commit('tagged', { '--allow-empty': null });
+    await git.raw(['tag', 'next']);
+    await git.raw(['symbolic-ref', 'HEAD', 'refs/heads/next']);
+
+    const tagged = await getLog(tmpDir, { to: 'next' });
+    expect(tagged.all.map((entry) => entry.message)).toEqual(['tagged']);
+    const empty = { all: [], latest: null, total: 0 };
+    for (const to of ['refs/heads/next', 'HEAD', undefined]) {
+      expect(await getLog(tmpDir, { to })).toEqual(empty);
+    }
+    await expect(getLog(tmpDir, { to: 'missing' })).rejects.toMatchObject({ code: 'revision_not_found' });
+  });
 });
 
 describe('getLog with a base', () => {
@@ -1261,6 +1288,83 @@ describe('getStatus', () => {
     await expect(getStatus(repo)).resolves.toMatchObject({ isClean: true });
 
     expect(fs.readFileSync(indexPath).equals(indexBefore)).toBe(true);
+  });
+
+  it("tells a folder Git refuses from a folder that is no repository, in Git's words", async () => {
+    if (!canRunGit()) return;
+
+    const repo = createTempDir();
+    const plain = createTempDir();
+    runGit(repo, ['init', '-b', 'main']);
+    // Git's own switch for a repository owned by someone else, as a drive
+    // formatted elsewhere looks on Windows.
+    // A host safe.directory wildcard would allow even the simulated foreign owner.
+    // Use only the empty global config installed by this suite.
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    vi.stubEnv('GIT_CONFIG_COUNT', '0');
+    vi.stubEnv('GIT_CONFIG_PARAMETERS', undefined);
+    vi.stubEnv('GIT_TEST_ASSUME_DIFFERENT_OWNER', '1');
+    try {
+      await expect(isGitRepository(repo, { failOnGitError: true })).rejects.toMatchObject({
+        code: 'GIT_REPOSITORY_UNREADABLE',
+        message: expect.stringContaining('safe.directory'),
+      });
+      await expect(isGitRepository(plain, { failOnGitError: true })).resolves.toBe(false);
+      await expect(isGitRepository(path.join(plain, 'missing'), { failOnGitError: true })).resolves.toBe(false);
+      // Callers that keep the best-effort probe still read a refusal as no repository.
+      await expect(isGitRepository(repo)).resolves.toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    await expect(isGitRepository(repo, { failOnGitError: true })).resolves.toBe(true);
+  });
+
+  it('says a folder without a working tree cannot be read, answers it quietly, and still reads its worktrees', async () => {
+    if (!canRunGit()) return;
+
+    const source = createTempDir();
+    runGit(source, ['init', '-b', 'main']);
+    runGit(source, ['config', 'user.email', 'test@example.com']);
+    runGit(source, ['config', 'user.name', 'Test User']);
+    runGit(source, ['commit', '--allow-empty', '-m', 'init']);
+
+    // A project folder whose git dir is its `.git` child, a `clone --bare` directory, and the `.git` folder of an ordinary repository.
+    const bareRoot = path.join(createTempDir(), 'repo');
+    fs.mkdirSync(bareRoot);
+    runGit(source, ['clone', '--bare', source, path.join(bareRoot, '.git')]);
+    const bareClone = path.join(createTempDir(), 'repo.git');
+    runGit(source, ['clone', '--bare', source, bareClone]);
+    const linked = path.join(createTempDir(), 'linked');
+    runGit(bareClone, ['worktree', 'add', linked, 'main']);
+
+    const routes = new Map();
+    registerGitRoutes({ get: (url, handler) => routes.set(url, handler), post() {}, put() {}, delete() {} });
+    const callStatusRoute = async (directory) => {
+      let status = 200;
+      let body;
+      await routes.get('/api/git/status')({ query: { directory } }, {
+        status(value) { status = value; return this; },
+        json(value) { body = value; },
+      });
+      return { status, body };
+    };
+
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const directory of [bareRoot, path.join(bareRoot, '.git'), bareClone, path.join(source, '.git')]) {
+        expect(await isGitRepository(directory)).toBe(true);
+        await expect(getStatus(directory)).rejects.toMatchObject({ code: 'GIT_REPOSITORY_UNREADABLE', message: expect.stringContaining('no working tree') });
+        expect(await callStatusRoute(directory)).toEqual({
+          status: 500,
+          body: { error: expect.stringContaining('no working tree'), code: 'GIT_REPOSITORY_UNREADABLE' },
+        });
+      }
+      expect(error).not.toHaveBeenCalled();
+
+      await expect(getStatus(linked)).resolves.toMatchObject({ current: 'main', isClean: true });
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it('names the base an upstream-less branch was counted against, and only then', async () => {

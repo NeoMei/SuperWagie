@@ -3,6 +3,8 @@ import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { setFilesViewShowGitignored, useFilesViewShowGitignored } from '@/lib/filesViewShowGitignored';
+import { isVSCodeRuntime } from '@/lib/desktop';
+import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
 import {
   SettingsSection,
@@ -20,6 +22,10 @@ export const GitSettings: React.FC = () => {
   const showGitignored = useFilesViewShowGitignored();
   const gitChangesViewMode = useUIStore((state) => state.gitChangesViewMode);
   const setGitChangesViewMode = useUIStore((state) => state.setGitChangesViewMode);
+  const lineBlame = useUIStore((state) => state.fileEditorLineBlame);
+  const setLineBlame = useUIStore((state) => state.setFileEditorLineBlame);
+  const { isMobile, isTablet } = useDeviceInfo();
+  const showsLineBlame = !isVSCodeRuntime() && !isMobile && !isTablet;
 
   const [isLoading, setIsLoading] = React.useState(true);
   const viewOptions = React.useMemo(
@@ -116,6 +122,17 @@ export const GitSettings: React.FC = () => {
           label={t('settings.openchamber.git.showGitignored')}
           ariaLabel={t('settings.openchamber.git.showGitignoredAria')}
         />
+
+        {showsLineBlame ? (
+          <SettingsCheckboxRow
+            settingsItem="git.line-blame"
+            checked={lineBlame}
+            onChange={setLineBlame}
+            label={t('settings.openchamber.git.lineBlame')}
+            ariaLabel={t('settings.openchamber.git.lineBlameAria')}
+            info={t('settings.openchamber.git.lineBlameInfo')}
+          />
+        ) : null}
       </div>
     </SettingsSection>
   );

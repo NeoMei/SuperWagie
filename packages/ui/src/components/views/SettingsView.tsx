@@ -156,10 +156,17 @@ const pageOrder: SettingsPageSlug[] = [
 
 const NAV_GROUP_ORDER = ['general', 'projects', 'opencode', 'content'] as const;
 
-function buildRuntimeContext(isDesktop: boolean, isMobile: boolean, routingAvailable: boolean, enterpriseMode: boolean, jevBlockedByEnterprise: boolean): SettingsRuntimeContext {
+function buildRuntimeContext(
+  isDesktop: boolean,
+  isMobile: boolean,
+  isTablet: boolean,
+  routingAvailable: boolean,
+  enterpriseMode: boolean,
+  jevBlockedByEnterprise: boolean,
+): SettingsRuntimeContext {
   const isVSCode = isVSCodeRuntime();
   const isWeb = !isDesktop && isWebRuntime();
-  return { isVSCode, isWeb, isDesktop, isMobile, routingAvailable, enterpriseMode, jevBlockedByEnterprise };
+  return { isVSCode, isWeb, isDesktop, isMobile, isTablet, routingAvailable, enterpriseMode, jevBlockedByEnterprise };
 }
 
 function isPageAvailable(page: SettingsPageMeta, ctx: SettingsRuntimeContext): boolean {
@@ -253,8 +260,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
   const enterpriseMode = useEnterpriseMode();
   const jevBlockedByEnterprise = useJevBlockedByEnterprise();
   const runtimeCtx = React.useMemo(
-    () => buildRuntimeContext(isDesktopApp, isMobile, routingAvailable, enterpriseMode, jevBlockedByEnterprise),
-    [isDesktopApp, isMobile, routingAvailable, enterpriseMode, jevBlockedByEnterprise],
+    () => buildRuntimeContext(isDesktopApp, isMobile, deviceInfo.isTablet, routingAvailable, enterpriseMode, jevBlockedByEnterprise),
+    [deviceInfo.isTablet, isDesktopApp, isMobile, routingAvailable, enterpriseMode, jevBlockedByEnterprise],
   );
 
   const visiblePages = React.useMemo(() => {

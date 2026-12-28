@@ -27,10 +27,10 @@ const oauthRefreshResponse = z.object({
   access_token: z.string().min(1),
   token_type: z.string().optional(),
   expires_in: z.number().int().positive().optional(),
-  expires_at: z.iso.datetime({ offset: true }),
-  refresh_token: z.string().min(1),
+  expires_at: z.iso.datetime({ offset: true }).optional(),
+  refresh_token: z.string().min(1).optional(),
   refresh_expires_in: z.number().int().positive().optional(),
-  refresh_expires_at: z.iso.datetime({ offset: true }),
+  refresh_expires_at: z.iso.datetime({ offset: true }).optional(),
   user_id: z.string().min(1).optional(),
   account_id: z.string().min(1).optional(),
   app_id: z.string().min(1).optional(),
@@ -268,7 +268,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
   const authSessionFor = (grant) => createHash('sha256').update(grant.accessToken).digest('hex');
   const accessValid = (grant) => Date.parse(grant.expiresAt) > now();
   const refreshUsable = (grant) => Boolean(
-    grant.refreshToken && grant.refreshExpiresAt && Date.parse(grant.refreshExpiresAt) > now(),
+    grant.refreshToken && (!grant.refreshExpiresAt || Date.parse(grant.refreshExpiresAt) > now()),
   );
   const refreshDue = (grant) => refreshUsable(grant) && Date.parse(grant.expiresAt) - now() <= REFRESH_LEEWAY_MS;
   const sessionFor = (key) => {
@@ -382,7 +382,8 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
       }
       checkCurrent(key, session);
       const failureCode = z.string().regex(/^[a-z_]{1,64}$/).safeParse(reply.body?.error);
-      if (reply.status === 401 || (reply.status === 400 && failureCode.success && failureCode.data === 'invalid_grant')) {
+      if (reply.status === 401 || (reply.status === 400 && failureCode.success
+        && ['invalid_grant', 'unauthorized_client'].includes(failureCode.data))) {
         forgetIfCurrent(key, session);
         throw denied('platform_session_expired', 401);
       }
@@ -418,13 +419,17 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
         forgetIfCurrent(key, session);
         throw denied('platform_response_invalid', 502);
       }
+      const nextExpiresAt = parsed.expires_at
+        ?? new Date(now() + (parsed.expires_in ?? 3600) * 1000).toISOString();
+      const nextRefreshExpiresAt = parsed.refresh_expires_at ?? current.refreshExpiresAt;
       const nextGrant = {
         accessToken: parsed.access_token,
-        expiresAt: parsed.expires_at,
-        refreshToken: parsed.refresh_token,
-        refreshExpiresAt: parsed.refresh_expires_at,
+        expiresAt: nextExpiresAt,
+        refreshToken: parsed.refresh_token ?? current.refreshToken,
       };
-      if (Date.parse(nextGrant.expiresAt) <= now() || Date.parse(nextGrant.refreshExpiresAt) <= now()) {
+      if (nextRefreshExpiresAt) nextGrant.refreshExpiresAt = nextRefreshExpiresAt;
+      if (Date.parse(nextGrant.expiresAt) <= now()
+        || (nextGrant.refreshExpiresAt && Date.parse(nextGrant.refreshExpiresAt) <= now())) {
         forgetIfCurrent(key, session);
         throw denied('platform_session_expired', 401);
       }
@@ -434,7 +439,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
         session.verified = {
           ...session.verified,
           accountId: parsed.account_id ?? session.verified.accountId,
-          expiresAt: parsed.expires_at,
+          expiresAt: nextGrant.expiresAt,
         };
       }
       session.grant = nextGrant;
@@ -755,8 +760,8 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
       throw denied('platform_session_expired', 401);
     }
     const verifiedExpiresAt = Date.parse(session.verified.expiresAt);
-    const refreshExpiresAt = session.grant.refreshToken && session.grant.refreshExpiresAt
-      ? Date.parse(session.grant.refreshExpiresAt)
+    const refreshExpiresAt = session.grant.refreshToken
+      ? (session.grant.refreshExpiresAt ? Date.parse(session.grant.refreshExpiresAt) : Number.MAX_SAFE_INTEGER)
       : NaN;
     const refreshStillValid = Number.isFinite(refreshExpiresAt) && refreshExpiresAt > now();
     const effectiveExpiresAt = verifiedExpiresAt > now() ? verifiedExpiresAt : (refreshStillValid ? refreshExpiresAt : 0);
@@ -781,7 +786,11 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     const key = keyFor(identity);
     const session = sessionFor(key);
     if (!session) throw denied('platform_session_expired', 401);
-    if (force) await verify(key, session);
+    if (force) {
+      delete session.refreshRetryAt;
+      delete session.refreshError;
+      await verify(key, session);
+    }
     else {
       await ensureFreshGrant(key, session);
       if (!session.verified || session.checked + freshness <= now()) await verify(key, session);

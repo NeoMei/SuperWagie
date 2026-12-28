@@ -36,6 +36,7 @@ import { formatShortcutForDisplay } from '@/lib/shortcuts';
 import { isTerminalShell } from '@/lib/terminalShell';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { MobileWorkspaceTabsSettings } from './MobileWorkspaceTabsSettings';
 
 const MESSAGE_STREAM_TRANSPORT_OPTIONS: Array<{ id: 'auto' | 'ws' | 'sse'; labelKey: I18nKey; descriptionKey: I18nKey }> = [
@@ -288,6 +289,9 @@ const PanelsAndLinksSection: React.FC = () => {
   const { isMobile } = useDeviceInfo();
   const sessionTabsEnabled = useUIStore((state) => state.sessionTabsEnabled);
   const setSessionTabsEnabled = useUIStore((state) => state.setSessionTabsEnabled);
+  const directory = useEffectiveDirectory() ?? '';
+  const panelsPerFolder = useUIStore((state) => state.sharedContextPanels === null);
+  const setPanelsRememberedPerFolder = useUIStore((state) => state.setPanelsRememberedPerFolder);
   const layoutAnimations = useUIStore((state) => state.layoutAnimations);
   const setLayoutAnimations = useUIStore((state) => state.setLayoutAnimations);
   const openLinksInBrowserPanel = useUIStore((state) => state.openLinksInBrowserPanel);
@@ -307,6 +311,15 @@ const PanelsAndLinksSection: React.FC = () => {
           ariaLabel={t('settings.openchamber.visual.field.sessionTabsAria')}
           info={t('settings.openchamber.visual.field.sessionTabsInfo')}
           settingsItem="appearance.session-tabs"
+        />
+      ) : null}
+      {!isMobile ? (
+        <SettingsCheckboxRow
+          checked={panelsPerFolder}
+          onChange={(next) => setPanelsRememberedPerFolder(directory, next)}
+          label={t('settings.layout.general.panels.perFolder')}
+          description={t('settings.layout.general.panels.perFolderDescription')}
+          settingsItem="layout.panels-per-folder"
         />
       ) : null}
       {!isMobile ? (

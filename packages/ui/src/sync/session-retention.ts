@@ -1,10 +1,13 @@
 import { create } from 'zustand';
+import { z } from 'zod';
+import { getSafeStorage } from '@/stores/utils/safeStorage';
 import type { Session } from "@/lib/opencode/model"
 import { getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { getBtwSessionID } from '@/lib/sessionBtwMetadata';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { isSessionPinned, isSessionPinnedInMetadata } from '@/lib/sessionPins';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useUIStore, type SessionRetentionAction } from '@/stores/useUIStore';
 import { useSessionUIStore } from './session-ui-store';
@@ -15,11 +18,125 @@ const DAY_MS = 86_400_000;
 export const RETENTION_KEEP_RECENT = 5;
 export const RETENTION_INTERVAL_MS = DAY_MS;
 
+export type RetentionAbsence = readonly [from: number, to: number];
+
+const SHARED_CLOCK_KEY = 'openchamber.sessionRetention.clock';
+const HOST_CLOCK_PREFIX = 'openchamber.sessionRetention.hostClock:';
+const timestampSchema = z.number().finite().positive();
+const retentionClockSchema = z.object({
+  lastRunAt: timestampSchema.nullable(),
+  absences: z.array(z.tuple([timestampSchema, timestampSchema])),
+});
+type RetentionClock = { lastRunAt: number | null; absences: RetentionAbsence[] };
+
+const listStorageKeys = (storage: Storage): string[] => {
+  const keys: string[] = [];
+  try {
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (key) keys.push(key);
+    }
+  } catch {
+    return keys;
+  }
+  return keys;
+};
+
+const readClock = (key: string): RetentionClock | null => {
+  try {
+    const raw = getSafeStorage().getItem(key);
+    if (!raw) return null;
+    const parsed = retentionClockSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+};
+
+const readRetentionClock = (): RetentionClock | null => {
+  const own = readClock(`${HOST_CLOCK_PREFIX}${getRuntimeKey()}`);
+  if (own) return own;
+  const shared = readClock(SHARED_CLOCK_KEY);
+  return shared?.lastRunAt ? shared : null;
+};
+
+const writeRetentionClock = (clock: RetentionClock): void => {
+  try {
+    getSafeStorage().setItem(`${HOST_CLOCK_PREFIX}${getRuntimeKey()}`, JSON.stringify(clock));
+  } catch {
+    return;
+  }
+};
+
+const retentionCutoff = (now: number, cutoffDays: number, absences: readonly RetentionAbsence[]): number => {
+  let cutoff = now - cutoffDays * DAY_MS;
+  for (let index = absences.length - 1; index >= 0 && absences[index][1] >= cutoff; index -= 1) {
+    cutoff -= absences[index][1] - absences[index][0];
+  }
+  return cutoff;
+};
+
+const normalizeAbsences = (spans: readonly RetentionAbsence[], cutoffDays: number, now: number): RetentionAbsence[] => {
+  const sorted = spans.map(([from, to]): [number, number] => [from, Math.min(to, now)])
+    .filter(([from, to]) => from < to)
+    .sort((a, b) => a[0] - b[0]);
+  const merged: Array<[number, number]> = [];
+  for (const span of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && span[0] <= last[1]) last[1] = Math.max(last[1], span[1]);
+    else merged.push(span);
+  }
+  if (!Number.isFinite(cutoffDays) || cutoffDays < 1) return merged;
+  const cutoff = retentionCutoff(now, cutoffDays, merged);
+  return merged.filter(([, to]) => to >= cutoff);
+};
+
+export function lastRetentionRunAt(storedLastRunAt: number | null): number | null {
+  const clock = readRetentionClock();
+  if (clock) return clock.lastRunAt;
+  const hasStoredClock = readClock(SHARED_CLOCK_KEY) !== null
+    || listStorageKeys(getSafeStorage()).some((key) => key.startsWith(HOST_CLOCK_PREFIX));
+  return hasStoredClock ? null : storedLastRunAt;
+}
+
+export function currentRetentionAbsences({ storedLastRunAt, cutoffDays, now }: {
+  storedLastRunAt: number | null;
+  cutoffDays: number;
+  now: number;
+}): RetentionAbsence[] {
+  const lastRunAt = lastRetentionRunAt(storedLastRunAt);
+  const spans = [...readRetentionClock()?.absences ?? []];
+  if (lastRunAt && Number.isFinite(lastRunAt) && now - lastRunAt > RETENTION_INTERVAL_MS) {
+    spans.push([lastRunAt + RETENTION_INTERVAL_MS, now]);
+  }
+  return normalizeAbsences(spans, cutoffDays, now);
+}
+
+export function recordRetentionRun({ ranAt, absences, cutoffDays }: {
+  ranAt: number;
+  absences: readonly RetentionAbsence[];
+  cutoffDays: number;
+}): void {
+  const clock = readRetentionClock();
+  const lastRunAt = Math.max(ranAt, clock?.lastRunAt ?? 0);
+  writeRetentionClock({
+    lastRunAt,
+    absences: normalizeAbsences([...clock?.absences ?? [], ...absences], cutoffDays, lastRunAt),
+  });
+}
+
+export function resetRetentionClock(): void {
+  writeRetentionClock({ lastRunAt: null, absences: [] });
+}
+
 // A record without timestamps has no age to compare, so it never qualifies.
 const retentionTimestamp = (session: Session, onlyArchived: boolean): number => (
   onlyArchived ? session.time?.archived ?? 0 : session.time?.updated ?? session.time?.created ?? 0
 );
 const isArchived = (session: Session): boolean => Boolean(session.time?.archived);
+const isOnMachine = (session: Session | undefined): boolean => (
+  !!session && nodeIdOfLocation(resolveGlobalSessionDirectory(session)) !== null
+);
 
 const isOlderThanCutoff = (session: Session, cutoff: number, onlyArchived: boolean): boolean => {
   const timestamp = retentionTimestamp(session, onlyArchived);
@@ -44,21 +161,22 @@ type CandidateOptions = {
   onlyArchived?: boolean;
   activeSessionIds: ReadonlySet<string>;
   isKept?: (session: Session) => boolean;
+  absences?: readonly RetentionAbsence[];
   now?: number;
 };
 
 /** The unselected scope stays protected, including from cascading parent deletion. */
 export function buildSessionRetentionCandidates({
-  sessions, currentSessionId, cutoffDays, action, onlyArchived = false, activeSessionIds, isKept, now = Date.now(),
+  sessions, currentSessionId, cutoffDays, action, onlyArchived = false, activeSessionIds, isKept, absences = [], now = Date.now(),
 }: CandidateOptions): string[] {
   if (!Number.isFinite(cutoffDays) || cutoffDays < 1) return [];
-  const cutoff = now - cutoffDays * DAY_MS;
+  const cutoff = retentionCutoff(now, cutoffDays, absences);
   const byId = new Map(sessions.map((session) => [session.id, session]));
-  const sorted = sessions.filter((session) => isArchived(session) === onlyArchived)
+  const sorted = sessions.filter((session) => isArchived(session) === onlyArchived && !isOnMachine(session))
     .sort((a, b) => retentionTimestamp(b, onlyArchived) - retentionTimestamp(a, onlyArchived));
   const protectedIds = new Set(sorted.slice(0, RETENTION_KEEP_RECENT).map((session) => session.id));
   for (const session of sessions) {
-    if (isArchived(session) !== onlyArchived || getBtwSessionID(session) || session.id === currentSessionId
+    if (isOnMachine(session) || isArchived(session) !== onlyArchived || getBtwSessionID(session) || session.id === currentSessionId
       || activeSessionIds.has(session.id) || isKept?.(session) || !isOlderThanCutoff(session, cutoff, onlyArchived)) {
       protectedIds.add(session.id);
     }
@@ -68,6 +186,9 @@ export function buildSessionRetentionCandidates({
     for (const id of protectedIds) {
       const parentId = byId.get(id)?.parentID;
       if (parentId) protectedIds.add(parentId);
+    }
+    for (const session of sessions) {
+      if (session.parentID && isOnMachine(byId.get(session.parentID))) protectedIds.add(session.id);
     }
   }
   const candidates = sorted.filter((session) => !protectedIds.has(session.id));
@@ -98,7 +219,7 @@ type SessionRetentionResult = {
   completedIds: string[];
   failedIds: string[];
   action: SessionRetentionAction;
-  skippedReason?: 'disabled' | 'loading' | 'cooldown' | 'no-candidates' | 'running' | 'runtime-changed';
+  skippedReason?: 'disabled' | 'loading' | 'cooldown' | 'no-history' | 'no-candidates' | 'running' | 'runtime-changed';
 };
 
 // Shared by the app's automatic runner and every Settings mount. Acquire before any await.
@@ -114,9 +235,20 @@ export async function runSessionRetentionCleanup({ force = false } = {}): Promis
     || (!force && !settings.autoDeleteEnabled)) return { ...result, skippedReason: 'disabled' };
   if (!force && useSessionUIStore.getState().isLoading) return { ...result, skippedReason: 'loading' };
   const now = Date.now();
-  if (!force && settings.autoDeleteLastRunAt && now - settings.autoDeleteLastRunAt < RETENTION_INTERVAL_MS) {
+  const lastRunAt = lastRetentionRunAt(settings.autoDeleteLastRunAt);
+  if (!force && lastRunAt && now - lastRunAt < RETENTION_INTERVAL_MS) {
     return { ...result, skippedReason: 'cooldown' };
   }
+  const hasHistory = readRetentionClock() !== null || (lastRunAt !== null && Number.isFinite(lastRunAt) && lastRunAt > 0);
+  if (!force && !hasHistory) {
+    recordRetentionRun({ ranAt: now, absences: [], cutoffDays: settings.autoDeleteAfterDays });
+    settings.setAutoDeleteLastRunAt(now);
+    return { ...result, skippedReason: 'no-history' };
+  }
+  const absences = settings.autoDeleteEnabled ? currentRetentionAbsences({
+    storedLastRunAt: settings.autoDeleteLastRunAt, cutoffDays: settings.autoDeleteAfterDays, now,
+  }) : [];
+  const cutoff = retentionCutoff(now, settings.autoDeleteAfterDays, absences);
 
   const runtimeKey = getRuntimeKey();
   let runtimeChanged = false;
@@ -139,6 +271,7 @@ export async function runSessionRetentionCleanup({ force = false } = {}): Promis
       onlyArchived,
       activeSessionIds: useGlobalSessionStatusStore.getState().activeSessionIds,
       isKept: isSessionKeptByUser,
+      absences,
       now,
     });
     if (candidateIds.length === 0) return { ...result, skippedReason: 'no-candidates' };
@@ -154,9 +287,9 @@ export async function runSessionRetentionCleanup({ force = false } = {}): Promis
       const state = useGlobalSessionsStore.getState();
       const session = state.entityById.get(id);
       if (!session) continue;
-      if (isArchived(session) !== onlyArchived || getBtwSessionID(session) || session.id === useSessionUIStore.getState().currentSessionId
+      if (isOnMachine(session) || isArchived(session) !== onlyArchived || getBtwSessionID(session) || session.id === useSessionUIStore.getState().currentSessionId
         || useGlobalSessionStatusStore.getState().activeSessionIds.has(id) || isSessionKeptByUser(session)
-        || !isOlderThanCutoff(session, now - settings.autoDeleteAfterDays * DAY_MS, onlyArchived)) continue;
+        || !isOlderThanCutoff(session, cutoff, onlyArchived)) continue;
       if (action === 'delete') {
         if (archivedSnapshot !== state.archivedSessions) {
           archivedSnapshot = state.archivedSessions;
@@ -198,7 +331,12 @@ export async function runSessionRetentionCleanup({ force = false } = {}): Promis
     }
     return result;
   } finally {
-    if (reachedCandidates && isCurrentRuntime()) settings.setAutoDeleteLastRunAt(Date.now());
+    if (reachedCandidates && isCurrentRuntime()) {
+      const ranAt = Date.now();
+      settings.setAutoDeleteLastRunAt(ranAt);
+      if (settings.autoDeleteEnabled) recordRetentionRun({ ranAt, absences, cutoffDays: settings.autoDeleteAfterDays });
+      else resetRetentionClock();
+    }
     unsubscribe();
     useSessionRetentionRunStore.setState({ isRunning: false });
   }

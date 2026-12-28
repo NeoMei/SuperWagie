@@ -73,6 +73,7 @@ import { formatChangeRequestReference } from '@/lib/source-control/providers/ter
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { refTintStyle } from '@/lib/source-control/prVisualState';
 import { getLinkedSidebarChanges, getLinkedSidebarIssues, type LinkedSidebarChange, type LinkedSidebarIssue } from '@/lib/linkedIssues';
+import { CREATION_TITLE_KEY, CREATION_WORK_URL_PREFIX, implicitCreationWorkIssue } from '@/lib/creation';
 import { buildSessionIssueItems, combineSessionPrSummaries, findLinkedPrsWithoutState } from './sessionPrSummaries';
 import { setSessionUnread, useSessionUnread } from '@/sync/session-unread';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
@@ -484,11 +485,24 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   const uncolouredChanges = React.useMemo(() => linkedChanges.filter((change) => !change.repository), [linkedChanges]);
   // The branch icon speaks for the branch, not for PRs linked from elsewhere.
   const branchPrIconColor = branchPrSummary ? `var(--pr-${branchPrSummary.visualState})` : undefined;
+  const sessionDirectory = normalizePath(session.directory ?? null) ?? normalizePath(groupDirectory ?? null);
   // Linked issues show only while the session has no PR: once a PR exists it
   // is the thing to follow, and it usually closes the issue anyway.
   const linkedIssues = React.useMemo(
-    () => (isVSCode ? EMPTY_LINKED_SIDEBAR_ISSUES : getLinkedSidebarIssues(session, urlMatcher)),
-    [isVSCode, session, urlMatcher],
+    () => {
+      if (isVSCode) return EMPTY_LINKED_SIDEBAR_ISSUES;
+      const base = getLinkedSidebarIssues(session, urlMatcher);
+      const implicit = implicitCreationWorkIssue(
+        { directory: sessionDirectory, parentID: session.parentID },
+        base.map((issue) => issue.url),
+        {
+          workLabel: t('creation.workLabel'),
+          titleOf: (kind) => t(CREATION_TITLE_KEY[kind]),
+        },
+      );
+      return implicit ? [...base, { source: 'guest' as const, ...implicit }] : base;
+    },
+    [isVSCode, session, sessionDirectory, t, urlMatcher],
   );
   const repositoryIssueItems = React.useMemo(
     () => linkedIssues.flatMap((issue) => (issue.source === 'repository' ? [repositoryThread('issue', issue.ref)] : [])),
@@ -533,17 +547,17 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
       label: item.label,
       color: item.color ?? undefined,
       url: item.url,
+      directory: item.url.startsWith(CREATION_WORK_URL_PREFIX) ? sessionDirectory : undefined,
       title: item.title,
       text: item.statusKey ? `${item.label} · ${t(item.statusKey)}` : item.statusText ? `${item.label} · ${item.statusText}` : item.label,
     }));
-  }, [linkedIssues, linkedWorkItemStates, linkedPrsWithoutState, prSummaries, repositoryIssueStates, t, uncolouredChanges, urlMatcher]);
+  }, [linkedIssues, linkedWorkItemStates, linkedPrsWithoutState, prSummaries, repositoryIssueStates, sessionDirectory, t, uncolouredChanges, urlMatcher]);
   const primaryRef = refLines[0] ?? null;
   const moreRefCount = Math.max(0, refLines.length - 1);
   const openTrackerItem = useOpenTrackerItem();
   const refBadgeLabel = refLines.map((line) => line.text).join(', ');
   const isActive = useSessionUIStore((state) => state.currentSessionId === session.id);
 
-  const sessionDirectory = normalizePath(session.directory ?? null) ?? normalizePath(groupDirectory ?? null);
   // Ref chips open their item in the Tracker through the row's project. The
   // project's root path resolves without the live worktree map, which a
   // session in a worktree outside the root does not until that map arrives.
@@ -1711,7 +1725,12 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
             event.stopPropagation();
             // The `+N` only counts the others; the tooltip lists them.
             if (event.target instanceof Element && event.target.closest('[data-ref-more]')) return;
-            if (primaryRef.url) openTrackerItem(primaryRef.url, trackerDirectory, event, session.id);
+            if (primaryRef.url) {
+              const refDirectory = primaryRef.url.startsWith(CREATION_WORK_URL_PREFIX)
+                ? (sessionDirectory ?? trackerDirectory)
+                : trackerDirectory;
+              openTrackerItem(primaryRef.url, refDirectory, event, session.id);
+            }
           }}
           onKeyDown={(event) => event.stopPropagation()}
         >
@@ -1724,7 +1743,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
         </button>
       </TooltipTrigger>
       <TooltipContent side="top" sideOffset={6} className="max-w-xs">
-        <SidebarRefLinks items={refLines} directory={trackerDirectory} />
+        <SidebarRefLinks items={refLines} directory={trackerDirectory} sessionId={session.id} />
       </TooltipContent>
     </Tooltip>
   ) : null;
@@ -1942,7 +1961,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                         <span className="min-w-0 truncate">{tooltipBranchLabel}</span>
                       </div>
                     ) : null}
-                    {refLines.length > 0 ? <SidebarRefLinks items={refLines} directory={trackerDirectory} /> : null}
+                    {refLines.length > 0 ? <SidebarRefLinks items={refLines} directory={trackerDirectory} sessionId={session.id} /> : null}
                     {currentRecap ? (
                       <p className="min-w-0 line-clamp-4 text-muted-foreground">{currentRecap}</p>
                     ) : null}

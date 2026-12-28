@@ -165,6 +165,20 @@ it('fast-forwards a free local target through its existing local upstream and le
   expect((await integrate('free')).kind).toBe('noop');
 });
 
+it('finds the commits of a SHA-256 repository', async () => {
+  const sha256 = path.join(root, 'sha256');
+  fs.mkdirSync(sha256);
+  git(sha256, 'init', '-q', '-b', 'main', '--object-format=sha256');
+  git(sha256, 'config', 'user.name', 'Test');
+  git(sha256, 'config', 'user.email', 'test@example.com');
+  commit(sha256, 'shared.txt', 'base\n');
+  git(sha256, 'switch', '-q', '-c', 'task');
+  commit(sha256, 'shared.txt', 'task\n');
+  const sha = git(sha256, 'rev-parse', 'HEAD');
+
+  expect((await computeIntegratePlan({ repoRoot: sha256, sourceBranch: 'task', targetBranch: 'main' })).commits).toEqual([sha]);
+});
+
 const conflict = async () => {
   commit(source, 'first', 'one');
   commit(source, 'shared', 'incoming');

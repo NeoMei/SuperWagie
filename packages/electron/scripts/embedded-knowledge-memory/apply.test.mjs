@@ -34,7 +34,7 @@ func fixture() {
   fs.writeFileSync(path.join(root, 'internal/application/service/retriever/keywords_vector_hybrid_indexer.go'),
     '  embeddings, err = embedder.BatchEmbedWithPool(ctx, embedder, contentList)\n  if err == nil { return embeddings, nil }\n');
   fs.writeFileSync(path.join(root, 'internal/application/service/knowledge_process.go'),
-    '  willRetry := summaryTaskWillRetry(ctx)\n');
+    '  isPermanentEmbedding := errors.Is(err, retriever.ErrPermanentEmbedding)\n');
   return root;
 }
 
@@ -52,9 +52,9 @@ test('applies source and routing once, and records a reproducible digest', (t) =
   const service = path.join(root, 'internal/application/service');
   const batch = fs.readFileSync(path.join(service, 'retriever/keywords_vector_hybrid_indexer.go'), 'utf8');
   assert.equal(batch.match(/if IsEmbeddingAccessError\(err\)/g)?.length, 1);
-  assert.match(batch, /if IsEmbeddingAccessError\(err\) \{\s+return nil, err\s+\}\s+if err == nil/);
+  assert.match(batch, /if IsEmbeddingAccessError\(err\) \{\s+return nil, fmt\.Errorf\("%w: %w", ErrPermanentEmbedding, err\)\s+\}\s+if err == nil/);
   assert.match(fs.readFileSync(path.join(service, 'knowledge_process.go'), 'utf8'),
-    /willRetry := !retriever\.IsEmbeddingAccessError\(err\) && summaryTaskWillRetry\(ctx\)/);
+    /isPermanentEmbedding := errors\.Is\(err, retriever\.ErrPermanentEmbedding\) \|\| retriever\.IsEmbeddingAccessError\(err\)/);
   assert.ok(fs.existsSync(path.join(service, 'retriever/embedding_access.go')));
   assert.equal(matchesMemoryIndexOverlay({ memoryIndexOverlay: first }), true);
   assert.equal(matchesMemoryIndexOverlay({}), false);
@@ -74,7 +74,7 @@ test('rejects a changed document retry hook before writing any overlay files', (
   const service = path.join(root, 'internal/application/service');
   const batch = path.join(service, 'retriever/keywords_vector_hybrid_indexer.go');
   const original = fs.readFileSync(batch, 'utf8');
-  fs.writeFileSync(path.join(service, 'knowledge_process.go'), 'willRetry := false\n');
+  fs.writeFileSync(path.join(service, 'knowledge_process.go'), 'isPermanentEmbedding := false\n');
   assert.throws(() => applyMemoryIndexOverlay(root), /document indexing retries/);
   assert.equal(fs.readFileSync(batch, 'utf8'), original);
   assert.equal(fs.existsSync(path.join(service, 'retriever/embedding_access.go')), false);

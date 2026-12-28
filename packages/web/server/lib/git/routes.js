@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isPlainObject, isString } from '../shared/guards.js';
+import { getBlame as readGitBlame } from './blame.js';
 import { registerGitIndexWriteRoutes } from './index-write-routes.js';
 import { OpenCode } from '@opencode/client';
 import { createGitRedactor, redactGitText } from './redaction.js';
@@ -123,6 +124,12 @@ export function registerGitRoutes(app, {
   };
 
   const isNonRepoGitError = (error) => /not a git repository/i.test(extractGitErrorText(error));
+  // Git could not tell whether the directory is a repository (`probeRepository`):
+  // its message goes to the client instead of a "not a repository" answer.
+  const isUnreadableRepositoryError = (error) => error?.code === 'GIT_REPOSITORY_UNREADABLE';
+  const unreadableRepositoryBody = (error) => ({ error: error.message, code: error.code });
+  // Every repository check a client acts on reports a Git that could not answer.
+  const probeOptions = { failOnGitError: true };
 
   const canDisposeWorktreeInstance = Boolean(buildOpenCodeUrl && getOpenCodeAuthHeaders);
 
@@ -514,9 +521,12 @@ export function registerGitRoutes(app, {
         return res.status(400).json({ error: 'directory parameter is required' });
       }
 
-      const isRepo = await isGitRepository(directory);
+      const isRepo = await isGitRepository(directory, probeOptions);
       res.json({ isGitRepository: isRepo });
     } catch (error) {
+      if (isUnreadableRepositoryError(error)) {
+        return res.status(500).json(unreadableRepositoryBody(error));
+      }
       if (isNonRepoGitError(error)) {
         console.warn('Git check treated non-repository path as not a git repo:', extractGitErrorText(error));
         return res.json({ isGitRepository: false });
@@ -588,7 +598,7 @@ export function registerGitRoutes(app, {
     };
     return readProjectBatch(req, res, async (directory) => {
       try {
-        const isRepo = await isGitRepository(directory);
+        const isRepo = await isGitRepository(directory, probeOptions);
         if (!isRepo) {
           return nonRepoEntry(directory);
         }
@@ -629,6 +639,9 @@ export function registerGitRoutes(app, {
         if (failures.length > 0) entry.errors = failures;
         return entry;
       } catch (error) {
+        if (isUnreadableRepositoryError(error)) {
+          return { directory, ...unreadableRepositoryBody(error) };
+        }
         if (isNonRepoGitError(error)) {
           return nonRepoEntry(directory);
         }
@@ -778,7 +791,7 @@ export function registerGitRoutes(app, {
         if (res.destroyed) return;
       }
 
-      const isRepo = await isGitRepository(directory);
+      const isRepo = await isGitRepository(directory, probeOptions);
       if (!isRepo) {
         return res.json(nonRepoStatusPayload());
       }
@@ -792,6 +805,9 @@ export function registerGitRoutes(app, {
       const status = await getStatus(directory, { mode });
       res.json(status);
     } catch (error) {
+      if (isUnreadableRepositoryError(error)) {
+        return res.status(500).json(unreadableRepositoryBody(error));
+      }
       // Non-repo / GitError must not abort callers that enumerate projects or
       // sessions (e.g. sidebar discovery). Log a warning and continue.
       if (isNonRepoGitError(error)) {
@@ -1016,6 +1032,22 @@ export function registerGitRoutes(app, {
     } catch (error) {
       console.error('Failed to get git range diff:', error);
       res.status(500).json({ error: error.message || 'Failed to get git range diff' });
+    }
+  });
+
+  app.get('/api/git/blame', async (req, res) => {
+    const { getBlame = readGitBlame } = await getGitLibraries();
+    try {
+      const directory = resolveDirectoryQuery(req.query.directory);
+      const filePath = String(req.query.path ?? '');
+      if (!directory || !filePath) {
+        return res.status(400).json({ error: 'directory and path parameters are required' });
+      }
+      res.json(await getBlame(directory, filePath));
+    } catch (error) {
+      const notFound = error instanceof Error && 'code' in error && error.code === 'path_not_found';
+      if (!notFound) console.error('Failed to read git blame:', error);
+      res.status(notFound ? 404 : 500).json({ error: (error instanceof Error ? error.message : '') || 'Failed to read git blame' });
     }
   });
 
@@ -1526,7 +1558,7 @@ export function registerGitRoutes(app, {
         return res.status(400).json({ error: 'directory parameter is required' });
       }
       const { hash } = req.body;
-      if (!req.body.hash || typeof req.body.hash !== 'string' || !/^[0-9a-fA-F]{7,40}$/.test(req.body.hash)) {
+      if (!req.body.hash || typeof req.body.hash !== 'string' || !/^[0-9a-fA-F]{7,64}$/.test(req.body.hash)) {
         return res.status(400).json({ error: 'Invalid commit hash' });
       }
       const result = await checkoutCommit(directory, hash);
@@ -1545,7 +1577,7 @@ export function registerGitRoutes(app, {
         return res.status(400).json({ error: 'directory parameter is required' });
       }
       const { hash } = req.body;
-      if (!req.body.hash || typeof req.body.hash !== 'string' || !/^[0-9a-fA-F]{7,40}$/.test(req.body.hash)) {
+      if (!req.body.hash || typeof req.body.hash !== 'string' || !/^[0-9a-fA-F]{7,64}$/.test(req.body.hash)) {
         return res.status(400).json({ error: 'Invalid commit hash' });
       }
       const result = await cherryPick(directory, hash);
@@ -1564,7 +1596,7 @@ export function registerGitRoutes(app, {
         return res.status(400).json({ error: 'directory parameter is required' });
       }
       const { hash } = req.body;
-      if (!req.body.hash || typeof req.body.hash !== 'string' || !/^[0-9a-fA-F]{7,40}$/.test(req.body.hash)) {
+      if (!req.body.hash || typeof req.body.hash !== 'string' || !/^[0-9a-fA-F]{7,64}$/.test(req.body.hash)) {
         return res.status(400).json({ error: 'Invalid commit hash' });
       }
       const result = await revertCommit(directory, hash);
@@ -1583,7 +1615,7 @@ export function registerGitRoutes(app, {
         return res.status(400).json({ error: 'directory parameter is required' });
       }
       const { hash, mode, force } = req.body;
-      if (!req.body.hash || typeof req.body.hash !== 'string' || !/^[0-9a-fA-F]{7,40}$/.test(req.body.hash)) {
+      if (!req.body.hash || typeof req.body.hash !== 'string' || !/^[0-9a-fA-F]{7,64}$/.test(req.body.hash)) {
         return res.status(400).json({ error: 'Invalid commit hash' });
       }
       if (!['soft', 'mixed', 'hard'].includes(mode)) {
@@ -1931,6 +1963,9 @@ export function registerGitRoutes(app, {
       });
       res.json(log);
     } catch (error) {
+      if (error?.code === 'revision_not_found') {
+        return res.status(404).json({ error: error.message || 'Revision not found', code: 'revision_not_found' });
+      }
       console.error('Failed to get log:', error);
       res.status(500).json({ error: error.message || 'Failed to get commit log' });
     }
@@ -1984,7 +2019,7 @@ export function registerGitRoutes(app, {
       if (!hash || typeof hash !== 'string') {
         return res.status(400).json({ error: 'hash parameter is required' });
       }
-      if (!/^[0-9a-fA-F]{7,40}$/.test(hash)) {
+      if (!/^[0-9a-fA-F]{7,64}$/.test(hash)) {
         return res.status(400).json({ error: 'hash must be a valid commit SHA' });
       }
       if (!filePath || typeof filePath !== 'string') {

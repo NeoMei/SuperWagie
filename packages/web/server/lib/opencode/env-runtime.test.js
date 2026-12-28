@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createOpenCodeEnvRuntime } from './env-runtime.js';
+import { bundledOpenCodeServerLaunch, parseNodeProbe } from './bundled-opencode-server.js';
 
 const originalOpencodeBinary = process.env.OPENCODE_BINARY;
 const originalComSpec = process.env.ComSpec;
@@ -962,5 +963,32 @@ describe('OpenCode env runtime', () => {
       args: [],
       wrapperType: 'native-wrapper',
     });
+  });
+
+  it('parses the bundled Node probe output and enables --js-float16array only when the flag provides Float16Array', () => {
+    expect(parseNodeProbe('22.24.0|undefined')).toEqual({ version: '22.24.0', float16Array: false });
+    expect(parseNodeProbe('24.24.0|function')).toEqual({ version: '24.24.0', float16Array: true });
+    expect(parseNodeProbe('bun|function')).toEqual({ version: null, float16Array: true });
+    expect(parseNodeProbe('')).toEqual({ version: null, float16Array: false });
+
+    const originalFloat16 = globalThis.Float16Array;
+    try {
+      delete globalThis.Float16Array;
+      const needsFlag = bundledOpenCodeServerLaunch(
+        'serve.mjs',
+        () => '/fake/node22',
+        () => ({ version: '22.24.0', float16Array: false, float16ArrayWithFlag: true }),
+      );
+      expect(needsFlag.args).toEqual(['--js-float16array', 'serve.mjs']);
+
+      const nativeFloat16 = bundledOpenCodeServerLaunch(
+        'serve.mjs',
+        () => '/fake/node24',
+        () => ({ version: '24.24.0', float16Array: true, float16ArrayWithFlag: true }),
+      );
+      expect(nativeFloat16.args).toEqual(['serve.mjs']);
+    } finally {
+      if (originalFloat16 !== undefined) globalThis.Float16Array = originalFloat16;
+    }
   });
 });

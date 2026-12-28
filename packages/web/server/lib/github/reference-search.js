@@ -27,6 +27,7 @@ import { createHash } from 'node:crypto';
 
 import { isNetworkRepository } from './mappers.js';
 import { checkContextSchema, isGraphqlRateLimitError, parseSummaryRefs, summarizeCheckContexts, toDiscussionState } from './pr-summaries.js';
+import { readMergeBypass } from './merge-bypass.js';
 
 const REFERENCE_PAGE_SIZE = 30;
 const ACROSS_REPO_CHUNK_SIZE = 40;
@@ -620,11 +621,12 @@ const byCreatedAt = (left, right) => (Date.parse(left.createdAt ?? '') || 0) - (
  * Null when the repo has no such number.
  */
 export async function fetchReferenceDetail({ octokit, owner, repo, number }) {
-  // The stack is read beside the detail; a host that cannot answer it leaves
-  // the PR's stack unknown (absent), which is not the same as in none (null).
-  const [response, stack] = await Promise.all([
+  // The stack and rule bypass are read beside the detail; a host that cannot
+  // answer them leaves them unknown (absent), which is not the same as in none (null).
+  const [response, stack, mergeBypass] = await Promise.all([
     octokit.graphql(DETAIL_QUERY, { owner, repo, number }),
     fetchPullStack({ octokit, owner, repo, number }).catch(() => undefined),
+    readMergeBypass({ octokit, owner, repo, number }).catch(() => null),
   ]);
   const parsed = detailSchema.parse(response);
   const item = parsed.repository?.issueOrPullRequest;
@@ -711,6 +713,7 @@ export async function fetchReferenceDetail({ octokit, owner, repo, number }) {
     },
   };
   if (stack !== undefined) detail.pull.stack = stack;
+  if (mergeBypass) detail.pull.mergeBypass = mergeBypass;
   return detail;
 }
 

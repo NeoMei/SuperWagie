@@ -73,6 +73,11 @@ describe('withoutSourceOwnedLinks', () => {
     expect(withoutSourceOwnedLinks({ other: 1, openchamber: { kind: 'scheduled' } })).toEqual({ other: 1 });
   });
 
+  test('drops the sign of a reply the fork may not have', () => {
+    const metadata: Metadata = { openchamber: { turnSigns: { forMessageID: 'msg_a', at: 1, waits_reader: true }, goal: goal(false) } };
+    expect(withoutSourceOwnedLinks(metadata)).toEqual({ openchamber: { goal: goal(false) } });
+  });
+
   test('keeps a review marker and returns the same object when nothing changes', () => {
     const metadata: Metadata = { openchamber: { kind: 'review', originalSessionID: 'ses_parent', goal: goal(false) } };
     expect(withoutSourceOwnedLinks(metadata)).toBe(metadata);

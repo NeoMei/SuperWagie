@@ -22,7 +22,7 @@ import { toolListingChanges } from '@/lib/opencode/tools';
  * `paths` are absolute, normalized files whose parent listings changed.
  * Without `paths` anything under `directory` may have changed.
  */
-export type FileTreeChange = { directory: string; paths?: string[] };
+export type FileTreeChange = { directory: string; paths?: string[]; byUser?: boolean };
 
 type FileTreeChangeListener = (change: FileTreeChange) => void;
 
@@ -40,7 +40,7 @@ export const subscribeFileTreeChanges = (listener: FileTreeChangeListener): (() 
 export const notifyFileTreeChanged = (change: FileTreeChange): void => {
   const directory = normalizePath(change.directory);
   if (!directory) return;
-  const next = change.paths ? { directory, paths: change.paths } : { directory };
+  const next = { ...change, directory };
   for (const listener of listeners) {
     listener(next);
   }

@@ -155,13 +155,7 @@ function getPluginTarget(id, workingDirectory) {
     return null;
   }
   const plugin = pluginArrayForWrite(source.config);
-  const index = plugin.findLastIndex((raw) => {
-    try {
-      return parsePluginRaw(raw).spec === spec;
-    } catch {
-      return false;
-    }
-  });
+  const index = plugin.findLastIndex((raw) => toPluginEntity(raw)?.package === spec);
   if (index === -1) {
     return null;
   }

@@ -19,6 +19,19 @@ export const isBranchScopeAvailable = (
   base: string | null
 ): boolean => Boolean(currentBranch) && base !== null;
 
+export const canChooseBranchBase = (
+  currentBranch: string | null,
+  branches: readonly string[],
+  primaryRemote: string | null | undefined
+): boolean => {
+  if (!currentBranch || currentBranch === 'HEAD') return false;
+  const remotePrefix = primaryRemote ? `remotes/${primaryRemote}/` : null;
+  return branches.some((name) => {
+    if (!name.startsWith('remotes/')) return name !== currentBranch;
+    return remotePrefix !== null && name.startsWith(remotePrefix);
+  });
+};
+
 /**
  * Confirmed unavailability of the Branch scope, as opposed to "not (yet)
  * known". Coercion of a persisted branch scope must wait for this: while the

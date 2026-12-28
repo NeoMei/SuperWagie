@@ -141,7 +141,7 @@ const prNodeSchema = z.object({
  * counts exactly what the Git view counts: check runs, deduplicated to the
  * latest run per app and name, win over classic commit statuses.
  */
-export function summarizeCheckContexts(contexts) {
+function splitCheckContexts(contexts) {
   const checkRuns = [];
   const statuses = [];
   for (const context of contexts) {
@@ -155,9 +155,24 @@ export function summarizeCheckContexts(contexts) {
         started_at: context.startedAt ?? undefined,
       });
     } else {
-      statuses.push({ state: context.state.toLowerCase() });
+      statuses.push({ name: context.context, state: context.state.toLowerCase() });
     }
   }
+  return { checkRuns, statuses };
+}
+
+const PASSING_CONCLUSIONS = new Set(['success', 'neutral', 'skipped']);
+
+export function unpassedCheckNames(contexts) {
+  const { checkRuns, statuses } = splitCheckContexts(contexts);
+  return [...new Set([
+    ...dedupeCheckRuns(checkRuns).filter((run) => !run.conclusion || !PASSING_CONCLUSIONS.has(run.conclusion)).map((run) => run.name),
+    ...statuses.filter((status) => status.state !== 'success').map((status) => status.name),
+  ])];
+}
+
+export function summarizeCheckContexts(contexts) {
+  const { checkRuns, statuses } = splitCheckContexts(contexts);
   return checkRuns.length > 0
     ? summarizeCheckRuns(dedupeCheckRuns(checkRuns))
     : summarizeCombinedStatuses(statuses);

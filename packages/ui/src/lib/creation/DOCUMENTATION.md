@@ -6,7 +6,8 @@
 
 ## Invariants
 
-- Prefer the newest assistant-named artifact, then retain the existing output-folder search and modification-time ordering. Work directories need not be registered projects; guest `open-file` has a separate registered-owner gate.
+- Every top-level session inside a creation project directory (`/Documents/SuperWagie/{文档,PPT,视频,网页}/...`) exposes a `作品` shortcut, whether created from a creation entry or via a folder's new-session action; child subagent sessions do not.
+- Prefer the newest existing assistant-named artifact from the session's full history (loading cold or older pages through `SessionMessageLoader` when available and prioritizing `交付`/`导出` deliverables over previews), then fall back to output-folder search with real `statFile` modification-time ordering while always excluding internal engine/archive trees (`SKIP_FOLDERS` and `supervideo-*`, even inside `交付`/`导出`). Work directories need not be registered projects; guest `open-file` has a separate registered-owner gate.
 - Open absolute targets under the main chat's current effective tab directory, without changing its session, draft, active project, or global directory.
 - Derive the actual content root with the same pending-space state and `panelContentDirectory` as FilesView. A preparing space has no root. Source directories and discovered targets must match this root's space ID before stat/list or opening; null space IDs mean the same host, not permission to cross into a space.
 - Named-artifact stat explicitly uses the source work directory as its workspace, not the visible panel's content directory. Recheck runtime, tab directory, and content root after asynchronous discovery and before further reads or opening. Refusal leaves tabs and overlays unchanged.

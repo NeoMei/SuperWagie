@@ -3,15 +3,15 @@ import { areRemoteMachineFilesBlocked, areRemoteMachinesBlocked, REMOTE_MACHINES
 import { failureCode } from '../nodes/errors.js';
 import { machineKeyChanged, MachineFileSealError } from '../nodes/file-sealing.js';
 import { NODES_ROUTE } from '../nodes/http.js';
+import { NODE_SESSION_READ_TIMEOUT_MS } from '../nodes/host.js';
 import { NODE_ID } from '../nodes/registry.js';
 import { bindingsOf } from '../nodes/satellites.js';
 import { identifyHubCaller } from '../nodes/wiring.js';
-import { IntakeError } from './intake.js';
+import { IntakeError, moveDestinationSchema, registerMachineIntakeRoutes } from './intake.js';
 import { createMoveCoordinator } from './move-coordinator.js';
 import { answerMovePeer, createMoveParticipant, guardSessionMoves, MOVE_PEER_ROUTE } from './move-participant.js';
 import { createMovedSessions, MoveJournalWriteError, moveSessionId } from './moved-sessions.js';
 import { MOVE_WIRE_BYTES } from './move-security.js';
-import { registerMachineIntakeRoutes } from './intake.js';
 import { registerHubSecretRoutes, registerMachineSecretRoutes } from './secret-answer.js';
 import { createProjectSender, listCarryCandidates } from './send-project.js';
 
@@ -26,7 +26,7 @@ const sendSchema = z.object({
   ]),
 });
 
-const moveSchema = z.object({ projectDirectory: z.string().min(1).max(4096), push: z.boolean() });
+const moveSchema = z.object({ projectDirectory: z.string().min(1).max(4096), push: z.boolean(), destination: moveDestinationSchema.optional() });
 const queryTextSchema = z.string().optional().catch(undefined);
 const moveSourceSchema = z.union([z.literal('local'), z.string().regex(NODE_ID)]).optional();
 
@@ -65,11 +65,25 @@ export const superwagieMachineWorkExtension = ({
       await sessions.assertIdle(id);
     },
   });
+  const targetCapabilities = async (nodeId) => {
+    if (!hub.liveOfNode) return null;
+    const live = hub.liveOfNode(nodeId);
+    if (live.status) return live.status.capabilities;
+    if (live.reach === 'needs_update') return [];
+    if (!hub.demandNodeStatus) return null;
+    const probed = await hub.demandNodeStatus(nodeId, NODE_SESSION_READ_TIMEOUT_MS);
+    if (probed) return probed.capabilities;
+    const after = hub.liveOfNode(nodeId);
+    if (after.status) return after.status.capabilities;
+    return after.reach === 'needs_update' ? [] : null;
+  };
   const mover = createMoveCoordinator({
     journal,
     requestNode: hub.requestNode,
     prepareMachineFileSeal: hub.prepareMachineFileSeal,
     logger,
+    targetCapabilities,
+    rereadNodeProjects: hub.rereadNodeProjects,
     getRelayIdentity: hub.getRelayIdentity,
     openMachineFilePayload: hub.openMachineFilePayload,
     nodeServerId: async (id) => (await hub.knownNodes()).find((node) => node.id === id)?.serverId ?? null,
@@ -175,7 +189,7 @@ export const superwagieMachineWorkExtension = ({
         const parsed = moveSchema.safeParse(req.body);
         if (!parsed.success) throw new IntakeError('invalid_request', 'Name the project folder there', 400);
         const { source, target } = await movePlaces(req);
-        res.json(await mover.move(source, target, sessionIdOf(req.params.sessionId), parsed.data.projectDirectory, parsed.data.push));
+        res.json(await mover.move(source, target, sessionIdOf(req.params.sessionId), parsed.data.projectDirectory, parsed.data.push, parsed.data.destination ?? 'existing'));
       }));
       app.post(MOVE_PEER_ROUTE, async (req, res, next) => {
         if (areRemoteMachinesBlocked()) return res.status(403).json({ error: REMOTE_MACHINES_BLOCKED_ERROR, code: 'enterprise_mode' });

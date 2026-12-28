@@ -6,10 +6,11 @@ const RAW_PATH = new RegExp(`(?:^|[\\s("'\`\\[：:])((?:file://|[a-z]:[/\\\\]|~|
 const CODE_SPAN = /`([^`\n]+)`/g;
 const MARKDOWN_TARGET = /\]\(([^)\n]+)\)/g;
 const FILE_URL = /file:\/\/[^\s)"'`<>]+/gi;
+const INTERNAL_ARTIFACT_PATH = /\/(?:planning|generation|renders|assets|sources|runtime|audio|fonts|qa|资料|工程|素材)\/|\/supervideo-[^/]+\/|\/style-selection\./i;
 
 const trimCandidate = (value: string): string => value
   .trim()
-  .replace(/^[("'`]+|[)"'`，。；;、]+$/g, '')
+  .replace(/^[("'`“”‘’]+|[)"'`“”‘’，。；;、]+$/g, '')
   .replace(/[.,;:]+$/g, '');
 
 const decode = (value: string): string => {
@@ -35,13 +36,15 @@ const normalizeCandidate = (raw: string, directory: string): SessionArtifact | n
     return null;
   }
   candidate = trimCandidate(candidate).replace(/\\/g, '/');
-  if (!candidate || !ARTIFACT_EXTENSION.test(candidate)) return null;
-  if (/\/planning\/|\/generation\/|\/style-selection\./i.test(candidate)) return null;
+  if (!candidate || candidate.includes('…') || !ARTIFACT_EXTENSION.test(candidate)) return null;
+  if (INTERNAL_ARTIFACT_PATH.test(candidate)) return null;
   if (!candidate.startsWith('/') && !candidate.startsWith('~/') && !/^[A-Za-z]:\//.test(candidate)) {
     candidate = `${directory.replace(/\\/g, '/').replace(/\/+$/, '')}/${candidate}`;
   }
+  if (INTERNAL_ARTIFACT_PATH.test(candidate)) return null;
   const name = decode(candidate.slice(candidate.lastIndexOf('/') + 1));
-  return name ? { path: candidate, name } : null;
+  if (!name || name.startsWith('.') || name.startsWith('~$')) return null;
+  return { path: candidate, name };
 };
 
 /** Paths an assistant put in its answer, in the order they appear. */

@@ -18,13 +18,19 @@ export type SidebarRefLink = {
   /** Theme PR colour; absent shows it muted (state unknown). */
   color?: string | null;
   url: string | null;
+  directory?: string | null;
+  sessionId?: string | null;
 };
 
 // The tooltip is portaled, but React events still bubble through the row or
 // header that owns it: each link keeps its pointer and clicks to itself, so
 // opening it never selects, toggles or drags what sits underneath.
 // A click opens the item in the Tracker, read through `directory`'s project; Cmd or Ctrl opens the link.
-export const SidebarRefLinks: React.FC<{ items: readonly SidebarRefLink[]; directory: string | null }> = ({ items, directory }) => {
+export const SidebarRefLinks: React.FC<{
+  items: readonly SidebarRefLink[];
+  directory: string | null;
+  sessionId?: string | null;
+}> = ({ items, directory, sessionId }) => {
   const openTrackerItem = useOpenTrackerItem();
   return (
     <div className="flex min-w-0 flex-col gap-1">
@@ -44,7 +50,7 @@ export const SidebarRefLinks: React.FC<{ items: readonly SidebarRefLink[]; direc
           onKeyDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.stopPropagation();
-            if (item.url) openTrackerItem(item.url, directory, event);
+            if (item.url) openTrackerItem(item.url, item.directory ?? directory, event, item.sessionId ?? sessionId);
           }}
         >
           <span className="flex min-w-0 items-center gap-1.5 group-hover/ref:underline group-disabled/ref:no-underline">
