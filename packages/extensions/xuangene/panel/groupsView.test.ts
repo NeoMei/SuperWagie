@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
-  applyGroupBindings, applyGroupInvites, createGroupListsState, groupBindingTitle, normalizeGroupInviteDetail,
+  applyGroupBindings, applyGroupInvites, bindingRoleLabel, createGroupListsState, groupBindingTitle, groupBindings,
+  normalizeGroupInviteDetail,
 } from './groupsView.ts';
+import type { GroupBinding } from './groups.ts';
 
 const detailPayload = {
   ok: true,
@@ -100,5 +102,37 @@ describe('groupBindingTitle', () => {
     expect(groupBindingTitle(base)).toBe('[星河项目]开发工程师');
     expect(groupBindingTitle({ ...base, sessionTitle: '  自定义标题 ' })).toBe('自定义标题');
     expect(groupBindingTitle({ ...base, sessionTitle: '' })).toBe('[星河项目]开发工程师');
+  });
+});
+
+const binding = (overrides: Partial<GroupBinding> = {}): GroupBinding => ({
+  workspaceId: 'ws-1', groupId: 'grp-1', groupName: '星河项目', memberId: 'mem-1', memberName: '开发工程师',
+  sessionId: 'ses_1', sessionTitle: '[星河项目]开发工程师', directory: '/repo/a', joinedAt: null, ...overrides,
+});
+
+describe('groupBindings', () => {
+  test('merges the same group in input order and keeps groups in first-seen order', () => {
+    const first = binding({ memberId: 'mem-1', sessionId: 'ses_1' });
+    const other = binding({ groupId: 'grp-2', groupName: '飞星项目', memberId: 'mem-2', sessionId: 'ses_2' });
+    const second = binding({ memberId: 'mem-3', sessionId: 'ses_3', memberName: '项目经理' });
+    expect(groupBindings([first, other, second])).toEqual([
+      { groupId: 'grp-1', groupName: '星河项目', bindings: [first, second] },
+      { groupId: 'grp-2', groupName: '飞星项目', bindings: [other] },
+    ]);
+  });
+
+  test('uses the first non-empty trimmed groupName and falls back to an empty string', () => {
+    const blank = binding({ groupId: 'grp-1', groupName: '  ' });
+    const named = binding({ groupId: 'grp-1', groupName: ' 星河项目 ', memberId: 'mem-2', sessionId: 'ses_2' });
+    expect(groupBindings([blank, named])[0]?.groupName).toBe('星河项目');
+    expect(groupBindings([blank])[0]?.groupName).toBe('');
+    expect(groupBindings([])).toEqual([]);
+  });
+});
+
+describe('bindingRoleLabel', () => {
+  test('prefers memberName and falls back to groupBindingTitle when empty', () => {
+    expect(bindingRoleLabel(binding({ memberName: ' 开发工程师 ', sessionTitle: '自定义标题' }))).toBe('开发工程师');
+    expect(bindingRoleLabel(binding({ memberName: '  ', sessionTitle: '自定义标题' }))).toBe('自定义标题');
   });
 });

@@ -28,7 +28,8 @@ import {
   type GroupBinding, type GroupInvite, type GroupInviteDetail, type GroupJoinEffects,
 } from './groups.ts';
 import {
-  applyGroupBindings, applyGroupInvites, createGroupListsState, groupBindingTitle, normalizeGroupInviteDetail,
+  applyGroupBindings, applyGroupInvites, bindingRoleLabel, createGroupListsState, groupBindingTitle, groupBindings,
+  normalizeGroupInviteDetail,
 } from './groupsView.ts';
 
 const host = connectHost();
@@ -151,6 +152,10 @@ button{font:inherit;color:inherit}
 .rmore{align-self:flex-start;border:none;background:none;padding:0;font-size:10.5px;color:var(--oc-muted);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
 .rmore:hover{color:var(--oc-fg)}
 .pgroups{display:flex;flex-direction:column;gap:6px}
+.grole{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 0 2px}
+.grole .gnm{flex:1 1 auto;min-width:0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grole .acts{flex:none;flex-wrap:nowrap;margin:0 0 0 auto;justify-content:flex-end}
+.gsep{height:1px;background:var(--oc-border);margin:0}
 /* padding and the negative margin must stay equal (7/7): the block's content
    then lines up with an ungrouped row and the fill reaches into the card. */
 .pblock{display:flex;flex-direction:column;gap:4px;padding:5px 7px;margin:0 -7px;border-radius:7px;background:color-mix(in srgb,var(--oc-fg) 4%,transparent)}
@@ -3128,35 +3133,44 @@ const groupSectionsView = (): HTMLElement | null => {
   }
 
   if (bindingsVisible) {
+    const cards = groupBindings(groupLists.bindings);
     const section = el('div', 'rgroup');
     section.dataset.role = 'group-bindings';
     const head = el('div', 'sh');
-    head.append(el('span', 'sdot'), el('b', '', t('group.bindingsTitle')), el('span', 'n', String(groupLists.bindings.length)), el('span', 'rule'));
+    head.append(el('span', 'sdot'), el('b', '', t('group.bindingsTitle')), el('span', 'n', String(cards.length)), el('span', 'rule'));
     section.append(head);
-    for (const binding of groupLists.bindings) {
-      const row = el('div', 'it');
-      row.dataset.role = 'group-binding';
+    for (const card of cards) {
+      const cardEl = el('div', 'it');
+      cardEl.dataset.role = 'group-binding-card';
+      cardEl.dataset.groupId = card.groupId;
+      const groupLabel = card.groupName || groupBindingTitle(card.bindings[0]!);
       const title = el('div', 't');
-      const display = groupBindingTitle(binding);
-      const titleText = el('b', '', display);
-      titleText.title = display;
+      const titleText = el('b', '', groupLabel);
+      titleText.title = groupLabel;
       title.append(titleText);
-      row.append(title);
-      const tail = binding.directory.trim() ? pathTail(binding.directory) : '';
-      if (tail) row.append(el('div', 'm', tail));
-      const acts = el('div', 'acts');
-      acts.append(button(t('group.openSession'), 'pri', () => { void openGroupBindingSession(binding); }));
-      acts.append(button(t('group.rejoin'), '', () => {
-        openGroupJoinDialog({
-          memberId: binding.memberId,
-          workspaceId: binding.workspaceId,
-          rebind: true,
-          title: groupBindingTitle(binding),
-          directory: binding.directory.trim(),
-        });
-      }));
-      row.append(acts);
-      section.append(row);
+      cardEl.append(title);
+      card.bindings.forEach((binding, index) => {
+        if (index > 0) cardEl.append(el('div', 'gsep'));
+        const row = el('div', 'grole');
+        row.dataset.role = 'group-binding';
+        const roleLabel = bindingRoleLabel(binding);
+        const name = el('span', 'gnm', roleLabel);
+        name.title = roleLabel;
+        const acts = el('div', 'acts');
+        acts.append(button(t('group.openSession'), 'pri', () => { void openGroupBindingSession(binding); }));
+        acts.append(button(t('group.rejoin'), '', () => {
+          openGroupJoinDialog({
+            memberId: binding.memberId,
+            workspaceId: binding.workspaceId,
+            rebind: true,
+            title: groupBindingTitle(binding),
+            directory: binding.directory.trim(),
+          });
+        }));
+        row.append(name, acts);
+        cardEl.append(row);
+      });
+      section.append(cardEl);
     }
     wrap.append(section);
   }

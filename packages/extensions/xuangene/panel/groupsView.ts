@@ -99,3 +99,31 @@ export const groupBindingTitle = (binding: GroupBinding): string => {
   if (sessionTitle) return sessionTitle;
   return `[${binding.groupName.trim()}]${binding.memberName.trim()}`;
 };
+
+export type BindingGroup = {
+  groupId: string;
+  groupName: string;
+  bindings: GroupBinding[];
+};
+
+export const groupBindings = (bindings: readonly GroupBinding[]): BindingGroup[] => {
+  const groups = new Map<string, BindingGroup>();
+  for (const binding of bindings) {
+    const existing = groups.get(binding.groupId);
+    if (existing) {
+      existing.bindings.push(binding);
+      if (!existing.groupName) existing.groupName = binding.groupName.trim();
+    } else {
+      groups.set(binding.groupId, {
+        groupId: binding.groupId,
+        groupName: binding.groupName.trim(),
+        bindings: [binding],
+      });
+    }
+  }
+  return [...groups.values()];
+};
+
+export const bindingRoleLabel = (binding: GroupBinding): string => (
+  binding.memberName.trim() || groupBindingTitle(binding)
+);
