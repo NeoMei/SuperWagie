@@ -1001,6 +1001,7 @@ export const createSuperPilotRuntime = ({
   let latestPlatformIdentity = null;
   let lastResolvedUniHubMeta = null;
   let lastUniHubBillingError = null;
+  let lastUniHubPlannerError = null;
   let cachedAuthorizedPlanner = null;
   const deniedPlannerModelsByKey = new Map();
   let routingPolicy = 'local_first'; // 'local_first' (default: Local AX/ANE-OCR/Sherpa -> UniHub fallback) | 'cloud_only'
@@ -2280,10 +2281,15 @@ export const createSuperPilotRuntime = ({
       }
       if (res.status === 402) {
         lastUniHubBillingError = 'UniHub 视觉模型积分余额不足（HTTP 402），请前往犇马账户/模型中心补充额度后再试。';
+        lastUniHubPlannerError = null;
         return null;
       }
-      if (!res.ok) return null;
+      if (!res.ok) {
+        lastUniHubPlannerError = `UniHub 规划模型暂不可用（HTTP ${res.status}），请检查网关或模型权限后重试。`;
+        return null;
+      }
       lastUniHubBillingError = null;
+      lastUniHubPlannerError = null;
       lastPlannerModelUsed = activeModel;
       const data = await res.json().catch(() => null);
       const msgObj = data?.choices?.[0]?.message;
@@ -2295,6 +2301,7 @@ export const createSuperPilotRuntime = ({
       const content = msgObj?.content;
       return typeof content === 'string' && content.trim() ? content.trim() : null;
     } catch {
+      lastUniHubPlannerError = 'UniHub 规划模型请求失败或超时，请稍后重试。';
       return null;
     } finally {
       clearTimeout(timer);
@@ -2726,6 +2733,7 @@ export const createSuperPilotRuntime = ({
 
   const runSkydiveClosedLoop = async ({ goal, viaVoice = false, maxSteps = 12 } = {}) => {
     const myRunToken = ++activeLoopToken;
+    lastUniHubPlannerError = null;
     const executedHistory = [];
     const trajectory = createTrajectory();
     const workingMemoryNotes = [];
@@ -2740,8 +2748,8 @@ export const createSuperPilotRuntime = ({
       const bin = discoverBskBinary({ env, platform, resourcesPath, excludedDirs: [shimDir] });
       if (!bin.found) return null;
       const { stdout } = await execFileImpl(bin.binaryPath, args, {
-        env: { ...env, BSK_HOME: resolveBskHome(env), BSK_SCOPE: 'superpilot', BSK_SESSION: '', BSK_AUTO_START: '0' },
-        timeout: 1500, maxBuffer: 256 * 1024, windowsHide: true,
+        env: { BSK_HOME: resolveBskHome(env), BSK_SCOPE: 'superpilot', BSK_SESSION: '', BSK_AUTO_START: '0' },
+        timeout: 4000, maxBuffer: 256 * 1024, windowsHide: true, shell: false,
       });
       return JSON.parse(stdout);
     });
@@ -4582,6 +4590,19 @@ export const createSuperPilotRuntime = ({
               void maybeSpeakReply('UniHub 积分余额不足，请补充额度后再试。', { viaVoice });
               return;
             }
+            if (lastUniHubPlannerError) {
+              const errMsg = lastUniHubPlannerError;
+              recordConversationTurn('assistant', errMsg);
+              pushFeedItem({
+                kind: 'action',
+                role: 'assistant',
+                lane: 'UniHub 连接提示',
+                ok: false,
+                text: errMsg,
+              });
+              void maybeSpeakReply('模型服务暂时不可用，请稍后再试。', { viaVoice });
+              return;
+            }
             if (attachScreen && !viaVoice) {
               await recognizeScreen({ prompt: clean, recordInFeed: true });
               return;
@@ -4764,6 +4785,7 @@ export const createSuperPilotRuntime = ({
       const data = await res.json().catch(() => null);
       return typeof data?.text === 'string' && data.text.trim() ? data.text.trim() : null;
     } catch {
+      lastUniHubPlannerError = 'UniHub 规划模型请求失败或超时，请稍后重试。';
       return null;
     } finally {
       clearTimeout(timer);

@@ -2313,15 +2313,16 @@ describe('computer-use config ownership', () => {
       expect(seenModels.filter((m) => m === 'gui-plus')).toHaveLength(0);
       expect(seenModels).toContain('qwen3-vl-plus');
 
-      // 2. HTTP 500: must not emit the "上次输出不是合法 JSON" repair prompt when rawPlan is null.
+      // 2. HTTP 500: must not emit the "上次输出不是合法 JSON" repair prompt when rawPlan is null,
+      // and must not fall through to recognizeScreen for another doomed UniHub call.
       mode = '500_fail';
       apiKeyTag = '500_fail';
       seenModels.length = 0;
       seenSystemPrompts.length = 0;
-      await runtime.superpilot.sendChat({ text: '点击保存', attachScreen: true, viaVoice: false });
+      const s500 = await runtime.superpilot.sendChat({ text: '点击保存', attachScreen: true, viaVoice: false });
       expect(seenSystemPrompts.some((p) => p.includes('上次输出不是合法 JSON'))).toBe(false);
-      // 2 calls from callUniHubMultimodalJson + 1 from recognizeScreen fallback (down from 5 with JSON repair loop).
-      expect(seenModels).toHaveLength(3);
+      expect(seenModels).toHaveLength(2);
+      expect(s500.feed.some((row) => row.lane === 'UniHub 连接提示' && row.text.includes('HTTP 500'))).toBe(true);
 
       // 3. HTTP 402: must stop after token reduction without a second outer callUniHubMultimodalJson retry.
       mode = '402_billing';

@@ -310,4 +310,11 @@ the catalog (such as `gui-plus` returning `model_not_allowed`). Empty
 `response_format` retries run only when `response_format` was actually
 sent and the gateway returned 400/422. HTTP 402 billing failures bypass
 the outer 350 ms retry, and null planner responses bypass the invalid-JSON
-repair retry.
+repair retry. Non-billing planner HTTP or network errors also stop before
+falling back to `recognizeScreen`, avoiding an extra doomed capture and
+model request while reporting the error clearly.
+
+`readPage` now uses a 4000 ms timeout and the same clean minimal
+`BSK_HOME`/`BSK_SCOPE` environment as `runLocalTool` (up from 1500 ms) so
+transient BrowserSkill 0.6 snapshot latency under load does not drop
+browser tasks back to pixel clicking.
