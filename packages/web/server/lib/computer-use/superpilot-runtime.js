@@ -1500,14 +1500,9 @@ export const createSuperPilotRuntime = ({
       void ensureSenseVoiceInstalled().catch(() => null);
     }
     ensureMascotBackgroundLoop();
-    if (!env.VITEST && env.NODE_ENV !== 'test' && env.SUPERPILOT_HUD_DISABLED !== '1') {
-      const shouldShowMascot = isRestart ? Boolean(preserveState?.mascotVisible) : true;
-      if (shouldShowMascot) {
-        await syncMascotHudState({
-          visibleOverride: true,
-          ...(isRestart ? {} : { bubble: '咴~ 小傻犇领航员已就位！点我可展开快捷操作' }),
-        }).catch(() => null);
-      }
+    // Only restore a mascot explicitly opened during this host session.
+    if (isRestart && preserveState?.mascotVisible && env.SUPERPILOT_HUD_DISABLED !== '1') {
+      await syncMascotHudState({ visibleOverride: true }).catch(() => null);
     }
     lastError = null;
     onConfigChanged();

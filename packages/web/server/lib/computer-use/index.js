@@ -51,6 +51,7 @@ export const createComputerUseRuntime = ({
   openchamberDataDir,
   opencodeConfigDir = '',
   env = process.env,
+  isDesktopHost = process.type === 'browser' && Boolean(process.versions.electron),
   platform = process.platform,
   arch = process.arch,
   resourcesPath = process.resourcesPath || '',
@@ -218,7 +219,8 @@ export const createComputerUseRuntime = ({
     await Promise.allSettled([
       startGuestDaemon(CUA_GUEST_ID),
       startGuestDaemon(BROWSERSKILL_GUEST_ID),
-      startGuestDaemon(SUPERPILOT_GUEST_ID),
+      // Standalone test servers can also set OPENCHAMBER_RUNTIME=desktop.
+      ...(isDesktopHost ? [startGuestDaemon(SUPERPILOT_GUEST_ID)] : []),
     ]);
     await refreshCliShims();
   };

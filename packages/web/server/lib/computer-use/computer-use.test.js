@@ -1,6 +1,6 @@
 import { EventEmitter, once } from 'node:events';
 import net from 'node:net';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -295,6 +295,24 @@ describe('computer-use runtime manager and MCP bridge', () => {
     await expect(enterpriseRuntime.superpilot.startDaemon()).rejects.toThrow(/ENTERPRISE_MODE/);
   });
 
+  it('keeps SuperPilot stopped on a standalone server even with desktop runtime flags', async () => {
+    const root = makeTempRoot();
+    const runtime = createComputerUseRuntime({
+      openchamberDataDir: root,
+      env: { HOME: root, OPENCHAMBER_RUNTIME: 'desktop', PATH: '' },
+      ...makeMcpStore(),
+    });
+    let starts = 0;
+    runtime.superpilot.discoverBinary = () => ({ found: true });
+    runtime.superpilot.startDaemon = async () => { starts += 1; };
+    try {
+      await runtime.startDaemonsAtStartup();
+      expect(starts).toBe(0);
+    } finally {
+      await runtime.stop();
+    }
+  });
+
   it('spawns bundled SuperPilot daemon on macOS arm64, syncs MCP, injects UniHub binding, and routes live guest API requests', async () => {
     const bundledSuperPilotDir = fileURLToPath(
       new URL('../../../../electron/resources/superpilot', import.meta.url),
@@ -308,20 +326,39 @@ describe('computer-use runtime manager and MCP bridge', () => {
     const dataDir = path.join(root, 'data');
     const mcp = makeMcpStore();
     const delegatedInstructions = [];
+    const visibilityRequests = [];
 
     const runtime = createComputerUseRuntime({
+      isDesktopHost: true,
       openchamberDataDir: dataDir,
       opencodeConfigDir: path.join(root, 'opencode-config'),
       platform: 'darwin',
       arch: 'arm64',
       env: {
         ...process.env,
+        VITEST: '',
+        NODE_ENV: 'production',
+        SUPERPILOT_HUD_DISABLED: '0',
         HOME: root,
         OPENCHAMBER_RUNTIME: 'desktop',
         OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: bundledSuperPilotDir,
       },
       ...mcp,
       superPilotOverrides: {
+        // Exercise production host logic while keeping the native HUD off the test desktop.
+        spawnImpl: (cmd, args, options) => spawn(cmd, args, {
+          ...options, env: { ...options.env, SUPERPILOT_HUD_DISABLED: '1', SUPERPILOT_TTS_DISABLED: '1' },
+        }),
+        connect: (...args) => {
+          const socket = net.createConnection(...args);
+          const write = socket.write.bind(socket);
+          socket.write = (line, ...rest) => {
+            const request = JSON.parse(line);
+            if (request.method === 'pilot.mascot_control') visibilityRequests.push(request.params.visible);
+            return write(line, ...rest);
+          };
+          return socket;
+        },
         resolveUniHubBinding: async () => ({
           baseUrl: 'https://llmrouter.quukk.com/v1',
           apiKey: 'uh-test-superwagie-key',
@@ -348,6 +385,17 @@ describe('computer-use runtime manager and MCP bridge', () => {
       expect(statusRes.status).toBe(200);
       const statusBody = JSON.parse(statusRes.body);
       expect(statusBody.running).toBe(true);
+      expect(statusBody.mascotVisible).toBe(false);
+      expect(visibilityRequests).toEqual([]);
+      for (const visible of [true, false]) {
+        await runtime.handleGuestRequest({
+          guest: { id: SUPERPILOT_GUEST_ID },
+          method: 'POST',
+          path: '/api/superpilot/mascot',
+          body: JSON.stringify({ visible }),
+        });
+      }
+      expect(visibilityRequests).toEqual([true, false]);
       expect(statusBody.embedded).toBe(true);
       expect(statusBody.unihubConfigured).toBe(true);
       expect(statusBody.autoHideOnStart).toBe(false);
@@ -922,6 +970,7 @@ describe('computer-use config ownership', () => {
 
     const fakeIdentity = { type: 'session', token: 'unihub-session-tok-1' };
     const runtime = createComputerUseRuntime({
+      isDesktopHost: true,
       openchamberDataDir: dataDir,
       opencodeConfigDir: path.join(root, 'opencode-config'),
       platform: 'darwin',
@@ -1204,6 +1253,7 @@ describe('computer-use config ownership', () => {
     let hold = false;
     let released = false;
     const runtime = createComputerUseRuntime({
+      isDesktopHost: true,
       openchamberDataDir: path.join(root, 'data'),
       opencodeConfigDir: path.join(root, 'opencode-config'),
       platform: 'darwin', arch: 'arm64',
@@ -1393,6 +1443,7 @@ describe('computer-use config ownership', () => {
     let transcriptions = 0;
     let holdBinding = false;
     const runtime = createComputerUseRuntime({
+      isDesktopHost: true,
       openchamberDataDir: path.join(root, 'data'),
       opencodeConfigDir: path.join(root, 'opencode-config'),
       platform: 'darwin',
@@ -1484,6 +1535,7 @@ describe('computer-use config ownership', () => {
     let stopCount = 0;
     let modelCalls = 0;
     const runtime = createComputerUseRuntime({
+      isDesktopHost: true,
       openchamberDataDir: path.join(root, 'data'),
       opencodeConfigDir: path.join(root, 'opencode-config'),
       platform: 'darwin',
@@ -1580,6 +1632,7 @@ describe('computer-use config ownership', () => {
     let firstCallAborted = false;
 
     const runtime = createComputerUseRuntime({
+      isDesktopHost: true,
       openchamberDataDir: dataDir,
       opencodeConfigDir: path.join(root, 'opencode-config'),
       platform: 'darwin',
@@ -1750,6 +1803,7 @@ describe('computer-use config ownership', () => {
     let vlmStep = 0;
 
     const runtime = createComputerUseRuntime({
+      isDesktopHost: true,
       openchamberDataDir: dataDir,
       opencodeConfigDir: path.join(root, 'opencode-config'),
       platform: 'darwin',
@@ -1882,6 +1936,7 @@ describe('computer-use config ownership', () => {
     let plannerTurn = 0;
 
     const runtime = createComputerUseRuntime({
+      isDesktopHost: true,
       openchamberDataDir: dataDir,
       opencodeConfigDir: path.join(root, 'opencode-config'),
       platform: 'darwin',
@@ -1996,6 +2051,7 @@ describe('computer-use config ownership', () => {
     const mcp = makeMcpStore();
 
     const runtime = createComputerUseRuntime({
+      isDesktopHost: true,
       openchamberDataDir: dataDir,
       opencodeConfigDir: path.join(root, 'opencode-config'),
       platform: 'darwin',
