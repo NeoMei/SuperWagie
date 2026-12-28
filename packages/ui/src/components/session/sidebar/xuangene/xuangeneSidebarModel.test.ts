@@ -2,10 +2,11 @@ import { describe, expect, test } from 'bun:test';
 
 import type { I18nContextValue } from '@/lib/i18n/react-context';
 
-import { newArrivals, parseXuangeneTasks, pendingTaskIds, withoutDismissedTasks, xuangeneDefaultCollapsedFolders, xuangeneFolderDeletable, xuangeneFolderKey, xuangeneFolders, xuangeneGroupTasks, xuangeneStopTargets, xuangeneTaskMeta, xuangeneTickPlan, xuangeneVisibleSection, type XgSidebarGroup, type XgSidebarSection, type XgSidebarTask } from './xuangeneSidebarModel';
+import { findXuangeneTaskForSession, newArrivals, parseXuangeneTasks, pendingTaskIds, withoutDismissedTasks, xuangeneDefaultCollapsedFolders, xuangeneFolderDeletable, xuangeneFolderKey, xuangeneFolders, xuangeneGroupTasks, xuangeneStopTargets, xuangeneTaskMeta, xuangeneTickPlan, xuangeneVisibleSection, type XgSidebarGroup, type XgSidebarSection, type XgSidebarTask } from './xuangeneSidebarModel';
 
 type RawTask = {
   taskId: string;
+  issueId?: string | null;
   issueTitle?: string | null;
   issueNumber?: number | string | null;
   status?: string | null;
@@ -421,6 +422,61 @@ describe('xuangeneVisibleSection', () => {
   });
 });
 
+describe('findXuangeneTaskForSession', () => {
+  const section = parseXuangeneTasks(JSON.stringify({
+    ok: true,
+    payload: {
+      workspaceId: 'ws_1',
+      pending: [{ taskId: 'p1', issueId: 'iss_p1', sessionId: 'ses_p', createdAt: '2026-12-02T01:00:00Z' }],
+      claimed: [{ taskId: 'c1', issueId: 'iss_c1', sessionId: 'ses_c', claimedAt: '2026-12-02T02:00:00Z' }],
+      running: [{ taskId: 'r1', issueId: 'iss_r1', sessionId: 'ses_r', claimedAt: '2026-12-02T03:00:00Z' }],
+      completed: [
+        { taskId: 'd1', issueId: 'iss_d1', sessionId: 'ses_d', completedAt: '2026-12-02T04:00:00Z' },
+        { taskId: 'no-issue', issueId: '', sessionId: 'ses_no_issue', completedAt: '2026-12-02T05:00:00Z' },
+      ],
+    },
+  }));
+  if (!section || section.kind !== 'groups') throw new Error('expected groups');
+
+  test('maps raw issueId onto the task and finds tasks across buckets', () => {
+    expect(findXuangeneTaskForSession(section, 'ses_p')?.taskId).toBe('p1');
+    expect(findXuangeneTaskForSession(section, 'ses_p')?.issueId).toBe('iss_p1');
+    expect(findXuangeneTaskForSession(section, 'ses_c')?.taskId).toBe('c1');
+    expect(findXuangeneTaskForSession(section, 'ses_c')?.issueId).toBe('iss_c1');
+    expect(findXuangeneTaskForSession(section, 'ses_r')?.taskId).toBe('r1');
+    const completed = findXuangeneTaskForSession(section, 'ses_d');
+    expect(completed?.taskId).toBe('d1');
+    expect(completed?.issueId).toBe('iss_d1');
+    expect(completed?.workspaceId).toBe('ws_1');
+    expect(findXuangeneTaskForSession(section, 'ses_no_issue')?.issueId).toBeNull();
+  });
+
+  test('prefers an unfinished match over completed, then the newest activity with createdAt fallback', () => {
+    const base = findXuangeneTaskForSession(section, 'ses_d')!;
+    const olderOpen = { ...base, taskId: 'open-old', bucket: 'running' as const, time: '2026-12-01T01:00:00Z', createdAt: null };
+    const newerOpen = { ...base, taskId: 'open-new', bucket: 'running' as const, time: null, createdAt: '2026-12-01T03:00:00Z' };
+    const newerStill = { ...base, taskId: 'open-newer', bucket: 'pending' as const, time: '2026-12-01T04:00:00Z', createdAt: null };
+    const custom: XgSidebarSection = {
+      kind: 'groups',
+      total: 4,
+      groups: [{ id: 'running', count: 4, projects: [{ projectId: null, projectTitle: null, tasks: [base, olderOpen, newerOpen, newerStill], directories: [] }] }],
+    };
+    expect(findXuangeneTaskForSession(custom, 'ses_d')?.taskId).toBe('open-newer');
+    const withoutPending: XgSidebarSection = {
+      ...custom,
+      groups: [{ ...custom.groups[0], projects: [{ projectId: null, projectTitle: null, tasks: [base, olderOpen, newerOpen], directories: [] }] }],
+    };
+    expect(findXuangeneTaskForSession(withoutPending, 'ses_d')?.taskId).toBe('open-new');
+  });
+
+  test('returns null for null, message or non-matching sections and null session id', () => {
+    expect(findXuangeneTaskForSession(null, 'ses_p')).toBeNull();
+    expect(findXuangeneTaskForSession({ kind: 'message', total: 0, messageId: 'empty' }, 'ses_p')).toBeNull();
+    expect(findXuangeneTaskForSession(section, 'ses_missing')).toBeNull();
+    expect(findXuangeneTaskForSession(section, null)).toBeNull();
+  });
+});
+
 describe('xuangeneFolderKey', () => {
   test('case and separator differences point at one folder', () => {
     expect(xuangeneFolderKey('D:\\Repo\\')).toBe(xuangeneFolderKey('d:/repo'));
@@ -447,6 +503,7 @@ describe('xuangeneTaskMeta', () => {
   const t: I18nContextValue['t'] = (key, params) => (params?.time ? `${key}|${params.time}` : String(key));
   const row = (overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
     taskId: 'tsk_meta',
+    issueId: null,
     workspaceId: null,
     workspaceName: null,
     title: 'Task',
@@ -491,7 +548,7 @@ describe('arrival diff', () => {
   // The wire helper above builds raw CLI rows; these functions work on the
   // already-parsed row the sidebar renders.
   const arrivalTask = (taskId: string): XgSidebarTask => ({
-    taskId, workspaceId: null, workspaceName: null, title: taskId, issueNumber: null, sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null, projectId: null, projectTitle: null, runUrl: null, bucket: 'pending',
+    taskId, issueId: null, workspaceId: null, workspaceName: null, title: taskId, issueNumber: null, sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null, projectId: null, projectTitle: null, runUrl: null, bucket: 'pending',
   });
 
   test('newArrivals returns only ids the caller has not seen', () => {
@@ -787,6 +844,7 @@ describe('xuangeneDefaultCollapsedFolders', () => {
 describe('xuangeneFolderDeletable', () => {
   const row = (overrides: Partial<XgSidebarTask> = {}): XgSidebarTask => ({
     taskId: 'tsk',
+    issueId: null,
     workspaceId: null,
     workspaceName: null,
     title: 'Task',

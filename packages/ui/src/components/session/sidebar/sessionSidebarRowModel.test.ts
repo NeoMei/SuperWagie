@@ -902,7 +902,7 @@ describe('buildSessionSidebarRowModel', () => {
 });
 
 const xgTask = (overrides: Partial<XgSidebarTask>): XgSidebarTask => ({
-  taskId: 't', workspaceId: null, workspaceName: null, title: 't', issueNumber: null,
+  taskId: 't', issueId: null, workspaceId: null, workspaceName: null, title: 't', issueNumber: null,
   sessionId: null, directory: null, time: null, createdAt: null, status: null, attempt: null,
   projectId: null, projectTitle: null, runUrl: null, bucket: 'completed', ...overrides,
 });
@@ -1022,7 +1022,7 @@ describe('Xuangene sidebar group', () => {
 
   test('workspace suffix appears only when the section lists more than one workspace', () => {
     const taskRow = (taskId: string, workspaceId: string, workspaceName: string): XgSidebarTask => ({
-      taskId, workspaceId, workspaceName, title: taskId, sessionId: null, directory: '/repo',
+      taskId, issueId: null, workspaceId, workspaceName, title: taskId, sessionId: null, directory: '/repo',
       time: '2026-12-02T10:00:00Z', createdAt: null, status: null, attempt: null, issueNumber: null,
       projectId: null, projectTitle: null, runUrl: null, bucket: 'running',
     });

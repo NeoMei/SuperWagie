@@ -9,6 +9,8 @@ export const XUANGENE_GUEST_ID = 'openchamber-builtin-xuangene';
 
 export type XgSidebarTask = {
   taskId: string;
+  /** The platform's issue UUID, used by the collab entry; null when the CLI omitted it. */
+  issueId: string | null;
   /** The workspace the service listed this task in; null for the old-CLI fallback. */
   workspaceId: string | null;
   workspaceName: string | null;
@@ -154,6 +156,7 @@ export const XUANGENE_HEADER_KEY = 'xuangene:header';
 // once and every row below works on a typed task.
 const taskSchema = z.object({
   taskId: z.string(),
+  issueId: z.string().nullish(),
   issueTitle: z.string().nullish(),
   issueNumber: z.union([z.number(), z.string()]).nullish(),
   status: z.string().nullish(),
@@ -236,6 +239,7 @@ const toTask = (
   const project = row.project;
   return {
     taskId: row.taskId,
+    issueId: text(row.issueId),
     workspaceId,
     workspaceName,
     bucket: groupId,
@@ -562,6 +566,38 @@ export const parseXuangeneTasks = (body: string | null): XgParsedTasks | null =>
 
 /** The ids of the tasks waiting for a run, in the order they were listed. */
 export const pendingTaskIds = (tasks: XgSidebarTask[]): string[] => tasks.map((task) => task.taskId);
+
+/**
+ * The task behind a Xuangene session, for session-level entries such as the
+ * collab button. A live round beats an older finished one; ties go to the
+ * latest activity (falling back to `createdAt` when `time` is unreadable).
+ */
+export const findXuangeneTaskForSession = (
+  section: XgSidebarSection | null,
+  sessionId: string | null,
+): XgSidebarTask | null => {
+  if (!section || section.kind !== 'groups' || !sessionId) return null;
+  const activity = (task: XgSidebarTask): number => {
+    const primary = timeOf(task.time);
+    return primary !== Number.NEGATIVE_INFINITY ? primary : timeOf(task.createdAt);
+  };
+  let best: XgSidebarTask | null = null;
+  for (const group of section.groups) {
+    for (const task of xuangeneGroupTasks(group)) {
+      if (task.sessionId !== sessionId) continue;
+      if (!best) {
+        best = task;
+        continue;
+      }
+      const bestFinished = best.bucket === 'completed' ? 1 : 0;
+      const taskFinished = task.bucket === 'completed' ? 1 : 0;
+      if (taskFinished !== bestFinished ? taskFinished < bestFinished : activity(task) > activity(best)) {
+        best = task;
+      }
+    }
+  }
+  return best;
+};
 
 /** The tasks the caller has not listed before, in the order they were listed. */
 export const newArrivals = (seen: ReadonlySet<string>, tasks: XgSidebarTask[]): XgSidebarTask[] => (
