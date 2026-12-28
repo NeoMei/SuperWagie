@@ -74,16 +74,23 @@ const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecu
 };
 
 it('requires a fresh independent assertion even for an immediate done, and fails closed', async () => {
-  for (const verdict of [done, { satisfied: false }, { satisfied: true, source: 'ax', evidence: 'missing' },
-    { satisfied: true, source: 'ax', evidence: 'Saved' }]) {
+  for (const verdict of [
+    done,
+    { satisfied: false },
+    { satisfied: true, source: 'ax', evidence: 'missing' },
+    { satisfied: true, source: 'ax', evidence: '正文显示「Saved」和「不存在」' },
+    { satisfied: true, source: 'ax', evidence: '正文显示「Saved」' },
+    { satisfied: true, source: 'ax', evidence: 'Saved' },
+  ]) {
+    const expectOk = verdict.evidence === 'Saved' || verdict.evidence === '正文显示「Saved」';
     const { feed, requests, reads } = await simulate({ plans: [done], verdict,
       frames: [frame(1), frame(2, [{ id: 3, label: 'Saved' }])] });
     expect(reads).toBe(2);
     expect(requests).toHaveLength(2);
     expect(JSON.stringify(requests[1])).toContain('frame2');
     expect(JSON.stringify(requests[1])).not.toMatch(/frame1|Verified success/);
-    expect(feed.at(-1).ok).toBe(verdict.evidence === 'Saved');
-    expect(feed.at(-1).text === done.reply).toBe(verdict.evidence === 'Saved');
+    expect(feed.at(-1).ok).toBe(expectOk);
+    expect(feed.at(-1).text === done.reply).toBe(expectOk);
   }
 });
 
