@@ -20,7 +20,7 @@ const supports = (model, purpose) => {
   return purpose === 'vision' && values.includes('chat') && model.input_modalities?.includes('image');
 };
 const PREFERRED_PURPOSE_MODELS = {
-  'computer-use': [/^gui-plus-2026/i, /^gui-plus\b/i, /^doubao-.*ui-tars/i, /^ui-tars/i, /^qwen3-vl-plus\b/i, /^qwen3\.8-max\b/i],
+  'computer-use': [/^deepseek-flash\b/i, /^doubao-seed-2-1-lite/i, /^gui-plus-2026/i, /^gui-plus\b/i, /^doubao-.*ui-tars/i, /^ui-tars/i, /^qwen3-vl-plus\b/i, /^qwen3\.8-max\b/i],
   'image-generation': [/^doubao-seedream-5[._-]5\b/i, /^doubao-seedream\b/i],
   ocr: [/^PaddleOCR-VL-1[._-]8\b/i, /^PaddleOCR-VL\b/i],
 };

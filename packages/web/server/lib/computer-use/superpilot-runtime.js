@@ -3321,8 +3321,11 @@ export const createSuperPilotRuntime = ({
           pushFeedItem({ kind: 'action', role: 'assistant', ok: false, text: finalSummary });
           break;
         }
+        const historyParts = snap?.target_crop_jpeg_b64 && snap?.target_crop_bounds?.width > 0 && snap?.target_crop_bounds?.height > 0
+          ? [userPromptParts[0], { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${snap.target_crop_jpeg_b64}` } }]
+          : userPromptParts;
         trajectory.append({ frameId, diff: diffNotes.join(' | ') || curFocusedSig || activeTargetOwner,
-          parts: userPromptParts, plan, actions: rawActions.slice(0, 1) });
+          parts: historyParts, plan, actions: rawActions.slice(0, 1) });
         let reobserve = false;
         let mutatedUiThisTurn = false;
         let stoppedLoopEarly = false;
