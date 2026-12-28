@@ -23,16 +23,27 @@ const serviceProxyReqSchema = z.object({
 async function withDomHarness(
   options: {
     electron?: boolean;
+    initialStorage?: Record<string, string>;
     handoffPayload?: {
       status: 'handoff' | 'direct' | 'signed-out';
       centralUserId: string | null;
       url?: string;
-      reason?: 'legacy_password_required';
+      reason?: 'legacy_password_required' | 'environment_mismatch';
+      diagnostic?: {
+        httpStatus?: number;
+        code?: string;
+        requestId?: string;
+        authorityOrigin?: string;
+        targetOrigin?: string;
+      };
     };
   },
   run: (ctx: { headerSlot: HTMLDivElement; container: HTMLDivElement; requests: Array<{ url: string; body: string }> }) => Promise<void>,
 ) {
   const dom = new Window({ url: 'http://agentwiki-pane.test', settings: { disableIframePageLoading: true } });
+  for (const [k, v] of Object.entries(options.initialStorage ?? {})) {
+    dom.localStorage.setItem(k, v);
+  }
   const originals = new Map<string, PropertyDescriptor | undefined>();
   for (const [key, value] of Object.entries({
     window: dom,
@@ -394,6 +405,102 @@ test('does not interrupt active #register flow with automatic login retry timer'
 
       const afterRegisterNavCalls = requests.filter((r) => r.url.includes('/api/platform-account/agentwiki/web-handoff')).length;
       expect(afterRegisterNavCalls).toBe(initialHandoffCalls);
+    },
+  );
+});
+
+test('stays silent on environment mismatch when AgentWiki is already signed in, shows dismissible notice when signed out, and remembers dismissal', async () => {
+  const mismatchKey = 'https://unihub-test.quukk.com|https://agentwiki.quukk.com';
+  const mismatchPayload = {
+    status: 'direct' as const,
+    centralUserId: 'central-mismatch-1',
+    reason: 'environment_mismatch' as const,
+    diagnostic: {
+      code: 'environment_mismatch',
+      authorityOrigin: 'https://unihub-test.quukk.com',
+      targetOrigin: 'https://agentwiki.quukk.com',
+    },
+  };
+
+  // Case 1: Already signed into AgentWiki -> no banner even after auth confirmation
+  await withDomHarness(
+    { electron: true, handoffPayload: mismatchPayload },
+    async ({ container }) => {
+      expect(container.querySelector('[data-agentwiki-handoff-notice]')).toBeNull();
+      const webview = container.querySelector('webview');
+      expect(webview).not.toBeNull();
+      Object.assign(webview!, {
+        getURL: () => 'https://agentwiki.quukk.com/dashboard',
+        executeJavaScript: async () => true,
+      });
+      await act(async () => {
+        webview!.dispatchEvent(Object.assign(new Event('did-navigate'), { url: 'https://agentwiki.quukk.com/dashboard' }));
+        await new Promise((resolve) => setTimeout(resolve, 160));
+      });
+      expect(container.querySelector('[data-agentwiki-handoff-notice]')).toBeNull();
+    },
+  );
+
+  // Case 2: Signed out of AgentWiki -> shows mismatch notice and persists dismiss key
+  await withDomHarness(
+    { electron: true, handoffPayload: mismatchPayload },
+    async ({ container }) => {
+      const webview = container.querySelector('webview');
+      expect(webview).not.toBeNull();
+      await act(async () => {
+        webview!.dispatchEvent(Object.assign(new Event('did-navigate'), { url: 'https://agentwiki.quukk.com/?intent=workspace#login' }));
+      });
+      const notice = container.querySelector('[data-agentwiki-handoff-notice="mismatch"]');
+      expect(notice).not.toBeNull();
+      expect(notice?.textContent).toContain('unihub-test.quukk.com → agentwiki.quukk.com');
+
+      const dismissBtn = Array.from(notice!.querySelectorAll('button')).find(
+        (b) => b.getAttribute('aria-label') === '关闭' || b.getAttribute('aria-label') === 'Dismiss',
+      );
+      expect(dismissBtn).toBeDefined();
+      await act(async () => {
+        dismissBtn?.click();
+      });
+      expect(container.querySelector('[data-agentwiki-handoff-notice]')).toBeNull();
+      expect(globalThis.localStorage.getItem('openchamber.agentwiki.dismissedMismatchKey')).toBe(mismatchKey);
+    },
+  );
+
+  // Case 3: Subsequent mount stays silent when dismissed mismatch key is persisted
+  await withDomHarness(
+    {
+      electron: true,
+      initialStorage: { 'openchamber.agentwiki.dismissedMismatchKey': mismatchKey },
+      handoffPayload: mismatchPayload,
+    },
+    async ({ container }) => {
+      const webview = container.querySelector('webview');
+      expect(webview).not.toBeNull();
+      await act(async () => {
+        webview!.dispatchEvent(Object.assign(new Event('did-navigate'), { url: 'https://agentwiki.quukk.com/?intent=workspace#login' }));
+      });
+      expect(container.querySelector('[data-agentwiki-handoff-notice]')).toBeNull();
+    },
+  );
+
+  // Case 4: Standard failed handoff shows diagnostic details immediately
+  await withDomHarness(
+    {
+      electron: true,
+      handoffPayload: {
+        status: 'direct',
+        centralUserId: 'central-fail-1',
+        diagnostic: {
+          httpStatus: 401,
+          code: 'UNAUTHENTICATED',
+          requestId: 'req-401-xyz',
+        },
+      },
+    },
+    async ({ container }) => {
+      const notice = container.querySelector('[data-agentwiki-handoff-notice="failed"]');
+      expect(notice).not.toBeNull();
+      expect(notice?.textContent).toContain('HTTP 401 · UNAUTHENTICATED · req-401-xyz');
     },
   );
 });
