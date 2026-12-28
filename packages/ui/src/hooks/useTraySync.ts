@@ -27,9 +27,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGitStore } from '@/stores/useGitStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { resolveProjectForSessionDirectory, normalizeProjectPath } from '@/lib/projectResolution';
-import { CHAT_DRAFT_PROJECT_ID, isChatDirectoryPath } from '@/lib/chatDirectories';
-import { isSpaceDirectory } from '@/lib/spaces/space-route';
-import { sessionHasSidebarRow } from '@/lib/sidebarSessionRows';
+import { canOpenUnreadSession, isSessionPlacedBySidebar, sessionHasSidebarRow } from '@/lib/sidebarSessionRows';
 import { isSessionPinned } from '@/lib/sessionPins';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { findWorktreeHoldingDirectory } from '@/lib/worktrees/worktreePaths';
@@ -316,11 +314,20 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
     lineage.descendantsOf(rootId, 'active').map((session) => session.id)
   );
 
-  // Count the full root list, independently of the tray's visibility and limit.
+  const projects = useProjectsStore.getState().projects;
+  const worktreesByProject = useSessionUIStore.getState().availableWorktreesByProject;
+  const pinnedIds = useSessionPinnedStore.getState().ids;
+  const hasSidebarRow = (session: Session): boolean => sessionHasSidebarRow(session, {
+    isPlaced: isSessionPlacedBySidebar(session, projects, worktreesByProject),
+    isPinned: isSessionPinned(pinnedIds, session.directory, session.id),
+  });
+
+  // Count only unread top-level sessions that can actually be opened from the
+  // sidebar/bell, so the Dock badge matches the bell badge and tray list.
   const ui = useUIStore.getState();
-  // Only top-level sessions are ever unread (`isSessionUnread`); a subtask
-  // reports to its parent.
-  const dockBadgeCount = ui.dockBadgeEnabled ? allSessions.filter(isSessionUnread).length : 0;
+  const dockBadgeCount = ui.dockBadgeEnabled
+    ? allSessions.filter((session) => isSessionUnread(session) && canOpenUnreadSession(session, { projects, worktreesByProject, pinnedIds })).length
+    : 0;
   if (!includeTray) {
     return { sessions: [], approvals: [], instanceName, usage: { mode: 'usage', groups: [] }, dockBadgeCount };
   }
@@ -349,28 +356,12 @@ const buildSnapshot = (instanceName: string, includeTray: boolean): TraySnapshot
     return 'idle';
   };
 
-  const projects = useProjectsStore.getState().projects;
-  const worktreesByProject = useSessionUIStore.getState().availableWorktreesByProject;
-
   // The tray is a short recent-work list, not a dump of everything the store
   // keeps: a session belongs here when it has a sidebar row
   // (`sessionHasSidebarRow`). Sessions from unconfigured directories (an eval
   // run in /tmp, a deleted scratch folder) have none, cannot be opened or
   // removed from there, and would otherwise take the tray's limited slots.
   // Pending approvals stay listed below regardless.
-  const pinnedIds = useSessionPinnedStore.getState().ids;
-  const isPlacedBySidebar = (session: Session): boolean => {
-    const directory = resolveGlobalSessionDirectory(session);
-    // A managed chat keeps its identity when its directory no longer sits under
-    // the chats root, so the project id admits it too.
-    if (isChatDirectoryPath(directory) || session.projectID === CHAT_DRAFT_PROJECT_ID) return true;
-    if (isSpaceDirectory(directory)) return true;
-    return resolveProjectForSessionDirectory(projects, worktreesByProject, directory) !== null;
-  };
-  const hasSidebarRow = (session: Session): boolean => sessionHasSidebarRow(session, {
-    isPlaced: isPlacedBySidebar(session),
-    isPinned: isSessionPinned(pinnedIds, session.directory, session.id),
-  });
 
   const sessions: TraySession[] = allSessions
     .filter((s) => s?.id && !s.parentID) // root rows; sub-session work rolls up

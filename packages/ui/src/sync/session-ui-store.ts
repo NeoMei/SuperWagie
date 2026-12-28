@@ -72,6 +72,7 @@ import {
 } from "./session-directory-resolution"
 import { markSessionViewed } from "./notification-store"
 import { setActiveSession } from "./sync-context"
+import { clearSessionUnreadBoundary, rememberUnreadBoundary, hasManualUnread } from "./session-unread"
 import {
   adoptSessionMove,
   createSession as createSessionAction,
@@ -1688,7 +1689,17 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
     }
 
     // Mark session viewed in notification store + update active session ref
+    if (previousSessionId && previousSessionId !== id) {
+      clearSessionUnreadBoundary(previousSessionId)
+    }
     if (id) {
+      const openingSession = useGlobalSessionsStore.getState().entityById.get(id)
+      // Preserve a manual-unread highlight on the latest turn even when the
+      // session's idle watermark had already been viewed.
+      if (openingSession && hasManualUnread(openingSession) && openingSession.time.idle !== undefined
+        && (openingSession.time.viewed ?? -1) >= openingSession.time.idle) {
+        rememberUnreadBoundary(id, { previousViewed: undefined, idle: openingSession.time.idle })
+      }
       markSessionViewed(id)
       setActiveSession(resolvedDir ?? "", id)
     } else {

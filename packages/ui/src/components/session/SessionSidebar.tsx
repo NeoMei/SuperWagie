@@ -704,6 +704,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
         }}
         view={{
           unreadOpen: unreadOpen && !mobileVariant && !isVSCode && !hideDirectoryControls,
+          onCloseUnread: () => setUnreadOpen(false),
           isVisible,
           hasSessionSearchQuery,
           normalizedSessionSearchQuery,
