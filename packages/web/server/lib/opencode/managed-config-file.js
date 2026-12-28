@@ -7,6 +7,7 @@ import { formatModelSelection } from './config-v2.js';
 import { MANAGED_CONFIG_FILE_NAME } from './instance-dir.js';
 import { titleModelOf } from '../small-model/title-model.js';
 import { materializeSessionSkillGuidancePlugin } from './session-skill-guidance-plugin.js';
+import { materializeProductIdentityPlugin } from './product-identity-plugin.js';
 import { materializeSkillModelPolicyPlugin } from './skill-model-policy-plugin.js';
 import { materializeAgentShellPlugin } from '../environment/agent-shell.js';
 import { isEnterpriseMode } from '../enterprise-mode.js';
@@ -207,6 +208,7 @@ export const createManagedConfigRuntime = ({
     if (platformModelRuntime?.enabled()) directories.push(await platformModelRuntime.materializePlugin());
     directories.push(await materializeSessionTitlePlugin({ fsPromises, path, instanceDir }));
     directories.push(await materializeSessionSkillGuidancePlugin({ fsPromises, path, instanceDir }));
+    directories.push(await materializeProductIdentityPlugin({ fsPromises, path, instanceDir }));
     directories.push(await materializeAgentShellPlugin({ fsPromises, path, instanceDir }));
     if ((allowAccountKeyProviders || platformModelRuntime?.enabled()) && !isEnterpriseMode({ env })) {
       directories.push(await materializeSkillModelPolicyPlugin({ fsPromises, path, instanceDir }));

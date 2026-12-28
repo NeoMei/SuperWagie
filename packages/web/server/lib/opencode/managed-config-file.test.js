@@ -40,6 +40,7 @@ const createHarness = async ({
   const builtinDirectories = [
     path.join(dataDir, 'session-title', 'openchamber-session-title'),
     path.join(dataDir, 'session-skill-guidance', 'openchamber-session-skill-guidance'),
+    path.join(dataDir, 'product-identity', 'superwagie-product-identity'),
     path.join(dataDir, 'agent-shell-env', 'openchamber-agent-shell-env'),
   ];
   const current = { settings };
@@ -149,6 +150,7 @@ describe('managed OpenCode config file', () => {
     const builtinDirectories = [
     path.join(dataDir, 'session-title', 'openchamber-session-title'),
     path.join(dataDir, 'session-skill-guidance', 'openchamber-session-skill-guidance'),
+    path.join(dataDir, 'product-identity', 'superwagie-product-identity'),
     path.join(dataDir, 'agent-shell-env', 'openchamber-agent-shell-env'),
   ];
     const toolsOff = { agentControlToolEnabled: false, agentScheduleToolEnabled: false, agentWebToolEnabled: false, agentKnowledgeToolEnabled: false, agentLibraryToolEnabled: false, agentRenderToolEnabled: false, agentSecretToolEnabled: false };
@@ -217,7 +219,7 @@ describe('managed OpenCode config file', () => {
     current.settings = { agentControlToolEnabled: false, agentScheduleToolEnabled: false, agentWebToolEnabled: true, agentMemoryToolEnabled: false, agentKnowledgeToolEnabled: false, agentLibraryToolEnabled: false, agentRenderToolEnabled: false };
     await runtime.refreshManagedConfigFile();
 
-    expect((await readConfigFile()).plugins).toHaveLength(7);
+    expect((await readConfigFile()).plugins).toHaveLength(8);
     expect(agentToolRuntime.materializePlugin).toHaveBeenCalledWith({
       includeControl: false,
       includeSchedule: false,
