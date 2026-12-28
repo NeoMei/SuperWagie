@@ -361,3 +361,14 @@ passing upstream models on `llmrouter-test` Channel #3 (`gui-plus`,
 - `qwen4-max` (`reasoning_effort: "low"`, 2.2–2.6 s, dual err 0) and
   `glm-5.4` (2.1–3.0 s, dual err 0) are recognized as multimodal reasoning
   models and lead the planning rank alongside `k3.2-flash`.
+
+### MiniMax official (`MiniMax-M4`, `MiniMax-M3`) and Volcengine Ark 2.x VLMs
+
+Direct vendor verification confirmed `MiniMax-M4` / `MiniMax-M3` on
+`https://api.minimaxi.com/v1` and `doubao-seed-2-2-turbo-261215` (dual
+err 0 with `reasoning_effort: "none"`) / `doubao-seed-2-1-lite-260915`
+(1.56–1.86 s, err 1/1) on `https://ark.cn-beijing.volces.com/api/v3`.
+`extractJsonFromText` now strips `<think>...</think>` blocks (observed on
+`MiniMax-M3`) before parsing JSON, and multimodal detection and
+`reasoning_effort` (`none` for fast grounding, `low` for planning) now
+cover `doubao-seed-2*`, `coze-2*`, and `MiniMax-M3/M4`.

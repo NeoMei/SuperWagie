@@ -417,7 +417,7 @@ export const extractJsonFromText = (raw) => {
     }
   }
 
-  const cleaned = repairVlmQuirks(raw.replace(/```json|```/gi, '').trim());
+  const cleaned = repairVlmQuirks(raw.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/```json|```/gi, '').trim());
   const direct = tryParseObject(cleaned);
   if (direct) return translateGuiPlusToolCall(direct) || direct;
   const start = cleaned.indexOf('{');
@@ -2016,8 +2016,11 @@ export const createSuperPilotRuntime = ({
     'gui-plus-2026-02-26',
     'deepseek-flash', // DeepSeek V4.1 Flash (513-884ms visual, err=0-2 with thinking disabled)
     'qwen3-vl-plus',
+    'doubao-seed-2-1-lite-260915', // 1.56-1.86s, err=1/1, ¥0.80/¥2.70
+    'MiniMax-M3', // 1.49-1.83s, err=0/1
     'kimi-k3.2-flash',
     'k3.2-flash',
+    'doubao-seed-2-2-turbo-261215', // 2.0-2.4s, dual err=0 (reasoning_effort: none)
     'doubao-1.5-ui-tars',
     'ui-tars-2',
     'ui-tars-1.5',
@@ -2030,9 +2033,11 @@ export const createSuperPilotRuntime = ({
   const PREFERRED_THINKING_CUA_MODELS = [
     'gui-plus-2026-02-26',
     'qwen4-max', // 2.2-2.6s, dual 0 error on 1280x800 UI benchmark
+    'doubao-seed-2-2-turbo-261215', // 1.6-3.3s, err=0-1
     'k3.2-flash',
     'kimi-k3.2-flash',
     'glm-5.4', // 2.1-3.0s, dual 0 error
+    'MiniMax-M4', // 1.9-4.2s, err=0-2
     'deepseek-flash',
     'qwen3.8-max',
     'kimi-k3.1-pro',
@@ -2053,9 +2058,9 @@ export const createSuperPilotRuntime = ({
     if (Array.isArray(m?.input_modalities) && m.input_modalities.includes('image')) {
       return true;
     }
-    // GUI-specialized, VL/Omni, Qwen 3.5+/4, DeepSeek Flash, Kimi K2.5/K3, GLM-5.3-Flash / GLM-5.4+
-    // were verified to accept `image_url` on LLMRouter (while `glm-5.3` is text-only).
-    return /(?:^gui-plus|ui-tars|vl|vision|omni|gemini|gpt-4o|gpt-5|claude|^qwen3\.[5-9]|^qwen4|^deepseek-flash|^kimi-k2\.5|^kimi-k3|^k3(?:\.\d|-|$)|^kimi-for-coding|^glm-5\.\d+-flash|^glm-5\.[4-9])/i.test(id);
+    // GUI-specialized, VL/Omni, Qwen 3.5+/4, DeepSeek Flash, Kimi K2.5/K3, GLM-5.3-Flash / GLM-5.4+,
+    // Doubao Seed 2.x / Coze 2.2, and MiniMax M3/M4 accept `image_url` natively.
+    return /(?:^gui-plus|ui-tars|vl|vision|omni|gemini|gpt-4o|gpt-5|claude|^qwen3\.[5-9]|^qwen4|^deepseek-flash|^kimi-k2\.5|^kimi-k3|^k3(?:\.\d|-|$)|^kimi-for-coding|^glm-5\.\d+-flash|^glm-5\.[4-9]|^doubao-seed-|^coze-2|^minimax-m[34])/i.test(id);
   };
   const modelRequiresDefaultTemperature = (id) =>
     /^(?:k3(?:\.\d|-|$)|kimi-k3|kimi-k2\.7|kimi-for-coding)/i.test(String(id || ''));
@@ -2278,7 +2283,9 @@ export const createSuperPilotRuntime = ({
           delete reqBody.reasoning_effort;
         } else {
           delete reqBody.thinking;
-          if (/^(?:qwen3\.[6-9]|qwen4)/i.test(targetModel)) {
+          if (/^(?:doubao-seed-2|coze-2)/i.test(targetModel)) {
+            reqBody.reasoning_effort = useThinkingPlanner ? 'low' : 'none';
+          } else if (/^(?:qwen3\.[6-9]|qwen4)/i.test(targetModel)) {
             reqBody.reasoning_effort = 'low';
           } else {
             delete reqBody.reasoning_effort;

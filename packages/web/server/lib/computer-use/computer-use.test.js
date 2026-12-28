@@ -2258,6 +2258,37 @@ describe('computer-use config ownership', () => {
       },
       ...makeMcpStore(),
       superPilotOverrides: {
+        connect: (...args) => {
+          const socket = net.createConnection(...args);
+          const write = socket.write.bind(socket);
+          socket.write = (line, ...rest) => {
+            const { id, method } = JSON.parse(line);
+            if (method === 'pilot.inspect_screen') {
+              const ax = Array.from({ length: 8 }, (_, idx) => ({
+                id: idx + 1, role: 'Button', label: `Btn${idx + 1}`, cx: 100 + idx * 80, cy: 40, width: 60, height: 28,
+              }));
+              queueMicrotask(() => socket.emit('data', Buffer.from(JSON.stringify({
+                id,
+                result: {
+                  ok: true,
+                  display: { width: 1000, height: 600, origin_x: 0, origin_y: 0 },
+                  image_size: { width: 1000, height: 600 },
+                  capture_bounds: { x: 0, y: 0, width: 1000, height: 600 },
+                  jpeg_b64: Buffer.from('fixture-jpeg').toString('base64'),
+                  frontmost_window: { pid: 99999, window_id: 1, owner_name: 'DemoApp', window_title: 'Fixture', masked: false },
+                  active_windows: [{ pid: 99999, window_id: 1, owner_name: 'DemoApp', window_title: 'Fixture', masked: false }],
+                  ax_elements: ax,
+                  som_targets: ax,
+                  menu_items: ['文件 > 新建'],
+                  outcome: { stored: { frame_id: 1, width: 1000, height: 600, masked_windows: 0 } },
+                },
+              }) + '\n')));
+              return true;
+            }
+            return write(line, ...rest);
+          };
+          return socket;
+        },
         resolveUniHubBinding: async () => ({
           baseUrl: 'https://llmrouter-test.quukk.com/v1',
           apiKey: `uh-test-${apiKeyTag}`,
@@ -2367,6 +2398,37 @@ describe('computer-use config ownership', () => {
       },
       ...makeMcpStore(),
       superPilotOverrides: {
+        connect: (...args) => {
+          const socket = net.createConnection(...args);
+          const write = socket.write.bind(socket);
+          socket.write = (line, ...rest) => {
+            const { id, method } = JSON.parse(line);
+            if (method === 'pilot.inspect_screen') {
+              const ax = Array.from({ length: 8 }, (_, idx) => ({
+                id: idx + 1, role: 'Button', label: `Btn${idx + 1}`, cx: 100 + idx * 80, cy: 40, width: 60, height: 28,
+              }));
+              queueMicrotask(() => socket.emit('data', Buffer.from(JSON.stringify({
+                id,
+                result: {
+                  ok: true,
+                  display: { width: 1000, height: 600, origin_x: 0, origin_y: 0 },
+                  image_size: { width: 1000, height: 600 },
+                  capture_bounds: { x: 0, y: 0, width: 1000, height: 600 },
+                  jpeg_b64: Buffer.from('fixture-jpeg').toString('base64'),
+                  frontmost_window: { pid: 99999, window_id: 1, owner_name: 'DemoApp', window_title: 'Fixture', masked: false },
+                  active_windows: [{ pid: 99999, window_id: 1, owner_name: 'DemoApp', window_title: 'Fixture', masked: false }],
+                  ax_elements: ax,
+                  som_targets: ax,
+                  menu_items: ['文件 > 新建'],
+                  outcome: { stored: { frame_id: 1, width: 1000, height: 600, masked_windows: 0 } },
+                },
+              }) + '\n')));
+              return true;
+            }
+            return write(line, ...rest);
+          };
+          return socket;
+        },
         resolveUniHubBinding: async () => ({
           baseUrl: 'https://llmrouter-test.quukk.com/v1',
           apiKey: `uh-test-${apiKeyTag}`,
@@ -2415,9 +2477,10 @@ describe('computer-use config ownership', () => {
       expect(dsBody).toBeTruthy();
       expect(dsBody.thinking).toEqual({ type: 'disabled' });
 
-      // 3. Real malformed outputs captured from `gui-plus-2026-02-26` must still parse cleanly.
+      // 3. Real malformed outputs captured from `gui-plus-2026-02-26` and `MiniMax-M3` must still parse cleanly.
       expect(extractJsonFromText('```json\n{"found":true,"point":[868, 38]}}\n```')).toEqual({ found: true, point: [868, 38] });
       expect(extractJsonFromText('{"found":true,"point":93, 323]')).toEqual({ found: true, point: [93, 323] });
+      expect(extractJsonFromText('<think>reasoning with {ignored}</think>\n{"found":true,"point":[867,38]}')).toEqual({ found: true, point: [867, 38] });
     } finally {
       await runtime.stop();
     }
