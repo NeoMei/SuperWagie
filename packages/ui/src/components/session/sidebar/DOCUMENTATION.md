@@ -269,14 +269,21 @@ metadata-only changes update rows. See `lib/multirun/DOCUMENTATION.md`.
 The full web and desktop sidebar can switch from the project tree to unread
 sessions using the bell next to Search. The bell stays visible when the list
 is empty and appears pressed while the list is open. Its badge shows only
-positive counts. The list and its count use the Dock's
-global unread-root rule, including sessions outside registered project rows.
-Opening the list leaves read marks alone. Opening a row takes its directory
-from the session and records the view through ordinary chat navigation.
-Failed turns and sessions with a pending request lead the list. Other rows
-group by local update date. Only existing current recaps appear, with the
-same preference and running-turn exclusions as the tree. VS Code uses its
-compact workspace header; hosted and native mobile use their session sheet.
+positive counts. The bell, its list, and the Dock badge share the sidebar's
+openable-session rule (`canOpenUnreadSession` in `lib/sidebarSessionRows.ts`),
+so `/btw` forks, unconfigured or deleted directories, and records without a
+resolvable directory are excluded from every unread count. Opening the list
+leaves read marks alone and shows each row's unread reason (`Waiting`, `Failed`,
+`Replied`, or `Marked unread`), completion time, optional recap, and a
+`Mark all read` action. Opening a row guards dirty guest pages, takes its
+directory from the ownership index or session record, records the previous
+viewed watermark in memory (`sync/session-unread.ts`) so the opened chat can
+show and scroll to a `New messages` divider, and closes the list when the last
+unread item is opened or marked read. Failed turns and sessions with a pending
+request lead the list. Other rows group by local completion/update date. Only
+existing current recaps appear, with the same preference and running-turn
+exclusions as the tree. VS Code uses its compact workspace header; hosted and
+native mobile use their session sheet.
 
 ## In work
 

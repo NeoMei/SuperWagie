@@ -39,7 +39,13 @@ import { streamPerfCount, streamPerfMark, streamPerfMeasure } from '@/stores/uti
 import type { StreamPhase } from './message/types';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { getContextObligatoryMessages } from '@/lib/contextObligatoryMessages';
+import { useI18n } from '@/lib/i18n';
 import { useSessionPartsForMessages } from '@/sync/sync-context';
+import {
+    consumeSessionUnreadScroll,
+    findFirstUnreadMessageId,
+    useSessionUnreadBoundary,
+} from '@/sync/session-unread';
 import type { ReviewTransferDirection } from '@/lib/reviewFlow';
 import { resolveTimelineIsAtEnd } from './lib/scroll/timelineScrollAnchoring';
 import { estimateTimelineRowSize, type RowSizeMetrics } from './lib/turns/rowSizeEstimate';
@@ -773,7 +779,29 @@ type TimelineRowContextValue = {
     // its entry as it is.
     streamingTailKey: string | null;
     liveTail: LiveTailStore;
+    unreadMarkerRowKey: string | null;
 };
+
+const UnreadMessagesDivider = React.memo(() => {
+    const { t } = useI18n();
+    const label = t('chat.unread.divider');
+    return (
+        <div
+            data-unread-messages-divider=""
+            role="separator"
+            aria-label={label}
+            className="chat-message-column mx-auto flex w-full items-center gap-3 px-4 py-2 sm:px-6"
+        >
+            <span className="h-px flex-1 bg-primary/35" />
+            <span className="shrink-0 rounded-full bg-primary/10 px-2.5 py-0.5 typography-micro font-medium text-primary">
+                {label}
+            </span>
+            <span className="h-px flex-1 bg-primary/35" />
+        </div>
+    );
+});
+
+UnreadMessagesDivider.displayName = 'UnreadMessagesDivider';
 
 const TimelineRowContext = React.createContext<TimelineRowContextValue | null>(null);
 
@@ -816,9 +844,11 @@ const TimelineRow = React.memo(({ row }: { row: RenderRow }) => {
     const sessionIsWorking = live ? (liveSnapshot?.sessionIsWorking ?? false) : false;
     const activeStreamingMessageId = live ? (liveSnapshot?.activeStreamingMessageId ?? null) : null;
     const activeStreamingPhase = live ? (liveSnapshot?.activeStreamingPhase ?? null) : null;
+    const showUnreadDivider = context.unreadMarkerRowKey === row.key;
+    let body: React.ReactNode = null;
     if (row.kind === 'ungrouped' || entry.kind === 'ungrouped') {
         if (entry.kind !== 'ungrouped') return null;
-        return (
+        body = (
             <UngroupedMessageRow
                 message={entry.message}
                 nextMessage={entry.nextMessage}
@@ -831,10 +861,9 @@ const TimelineRow = React.memo(({ row }: { row: RenderRow }) => {
                 reviewTransferDirection={context.reviewTransferDirection}
             />
         );
-    }
-    streamPerfCount('ui.message_list_entry.render');
-    if (row.kind === 'turn-head') {
-        return (
+    } else {
+        streamPerfCount('ui.message_list_entry.render');
+        body = row.kind === 'turn-head' ? (
             <TurnHeadRow
                 row={row}
                 entry={entry}
@@ -843,22 +872,28 @@ const TimelineRow = React.memo(({ row }: { row: RenderRow }) => {
                 onUserAnimationConsumed={context.onUserAnimationConsumed}
                 reviewTransferDirection={context.reviewTransferDirection}
             />
+        ) : (
+            <TurnRow
+                row={row}
+                entry={entry}
+                scrollToBottom={context.scrollToBottom}
+                sessionIsWorking={sessionIsWorking}
+                isActivityExpanded={isActivityExpanded}
+                onToggleTurnActivity={context.onToggleTurnActivity}
+                shouldAnimateUserMessage={context.shouldAnimateUserMessage}
+                onUserAnimationConsumed={context.onUserAnimationConsumed}
+                activeStreamingMessageId={activeStreamingMessageId}
+                activeStreamingPhase={activeStreamingPhase}
+                reviewTransferDirection={context.reviewTransferDirection}
+            />
         );
     }
+    if (!showUnreadDivider) return body;
     return (
-        <TurnRow
-            row={row}
-            entry={entry}
-            scrollToBottom={context.scrollToBottom}
-            sessionIsWorking={sessionIsWorking}
-            isActivityExpanded={isActivityExpanded}
-            onToggleTurnActivity={context.onToggleTurnActivity}
-            shouldAnimateUserMessage={context.shouldAnimateUserMessage}
-            onUserAnimationConsumed={context.onUserAnimationConsumed}
-            activeStreamingMessageId={activeStreamingMessageId}
-            activeStreamingPhase={activeStreamingPhase}
-            reviewTransferDirection={context.reviewTransferDirection}
-        />
+        <>
+            <UnreadMessagesDivider />
+            {body}
+        </>
     );
 });
 
@@ -1755,6 +1790,47 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
         };
     }, [alignViewportAnchor, findAnchorElement, findMessageElement, messageIndexMap, resolveScrollContainer, revealFoldedMessage, rowIndexByKey, scrollHistoryIndexIntoView, scrollMessageElementIntoView, settleNavigationTarget, turnIndexMap, ref]);
 
+    const unreadBoundary = useSessionUnreadBoundary(sessionKey);
+    const unreadMarkerMessageId = React.useMemo(
+        () => findFirstUnreadMessageId(displayMessages, unreadBoundary),
+        [displayMessages, unreadBoundary],
+    );
+    const unreadMarkerRowKey = React.useMemo(() => {
+        if (!unreadMarkerMessageId) return null;
+        const rowIndex = messageIndexMap.get(unreadMarkerMessageId);
+        return rowIndex !== undefined ? (rows[rowIndex]?.key ?? null) : null;
+    }, [messageIndexMap, rows, unreadMarkerMessageId]);
+
+    React.useEffect(() => {
+        if (!unreadBoundary?.scrollPending || !unreadMarkerMessageId) return;
+        const index = messageIndexMap.get(unreadMarkerMessageId);
+        if (index === undefined) return;
+        const list = listRef.current;
+        if (!list) return;
+        consumeSessionUnreadScroll(sessionKey);
+        revealFoldedMessage(unreadMarkerMessageId);
+        const frame = window.requestAnimationFrame(() => {
+            const container = resolveScrollContainer();
+            const divider = container?.querySelector<HTMLElement>('[data-unread-messages-divider]');
+            if (divider) {
+                divider.scrollIntoView({ behavior: 'auto', block: 'center' });
+                return;
+            }
+            if (scrollMessageElementIntoView(unreadMarkerMessageId, 'auto')) return;
+            scrollHistoryIndexIntoView(index);
+        });
+        return () => window.cancelAnimationFrame(frame);
+    }, [
+        messageIndexMap,
+        resolveScrollContainer,
+        revealFoldedMessage,
+        scrollHistoryIndexIntoView,
+        scrollMessageElementIntoView,
+        sessionKey,
+        unreadBoundary?.scrollPending,
+        unreadMarkerMessageId,
+    ]);
+
     const rowContext = React.useMemo(() => ({
         scrollToBottom: stableScrollToBottom,
         turnExpansionStore,
@@ -1764,6 +1840,7 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
         reviewTransferDirection,
         streamingTailKey: trailingStreamingEntry?.key ?? null,
         liveTail,
+        unreadMarkerRowKey,
     }), [
         liveTail,
         onUserAnimationConsumed,
@@ -1773,6 +1850,7 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
         toggleTurnActivity,
         trailingStreamingEntry?.key,
         turnExpansionStore,
+        unreadMarkerRowKey,
     ]);
 
     return (
