@@ -82,14 +82,16 @@ test.each([
     stages.push('prompt');
   });
   const text = 'The user completely replaced the draft.';
+  const syntheticParts = [{ text: '<system-reminder>\nGuide the user.\n</system-reminder>', synthetic: true as const }];
   try {
     const result = await startGuestSession({
-      directory: '/project-a', creationIntent: kind, t: (key) => key, assertAuthorized: () => {},
+      directory: '/project-a', creationIntent: kind, syntheticParts, t: (key) => key, assertAuthorized: () => {},
       request: { providerId: 'creation', id: 'Work', title: 'Draft', url: `https://superwagie.local/work/${kind}`, projectId: 'b', navigation: 'open', text },
     });
     expect(result).toMatchObject({ sessionId: created.id, sent: 'sent' });
     expect(activate).toHaveBeenCalledWith(created.id, skill, '/project-b');
     expect(send.mock.calls[0]?.[0]).toBe(text);
+    expect(send.mock.calls[0]?.[6]).toEqual(syntheticParts);
     expect(stages).toEqual(['activate', 'prompt']);
     expect(useSessionUIStore.getState().currentSessionId).toBe(created.id);
   } finally {

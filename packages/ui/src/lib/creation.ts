@@ -56,6 +56,13 @@ export const CREATION_TITLE_KEY = {
   page: 'creation.title.page',
 } satisfies Record<CreationIntent, I18nKey>;
 
+export const CREATION_OPENING_KEY = {
+  doc: 'creation.opening.doc',
+  deck: 'creation.opening.deck',
+  video: 'creation.opening.video',
+  page: 'creation.opening.page',
+} satisfies Record<CreationIntent, I18nKey>;
+
 export const CREATION_PROMPT_KEY = {
   doc: 'creation.prompt.doc',
   deck: 'creation.prompt.deck',

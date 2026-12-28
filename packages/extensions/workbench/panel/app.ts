@@ -164,12 +164,52 @@ const state: State = {
   noteEdits: new Map(),
 };
 
+const COMPOSER_MIN_HEIGHT = 60;
+const COMPOSER_AUTO_MAX_HEIGHT = 280;
 let composerDraftRevision = 0;
 let composerComposing = false;
 let composerSubmitting = false;
+let composerManualHeight: number | null = null;
+let composerAppliedHeight = '';
+let stopComposerResize: (() => void) | null = null;
 let deferredRedraw: 'page' | 'form' | null = null;
 
-const composerInput = (): HTMLInputElement | null => root.querySelector<HTMLInputElement>('#wb-composer');
+const composerInput = (): HTMLTextAreaElement | null => root.querySelector<HTMLTextAreaElement>('#wb-composer');
+
+const parsePx = (value: string): number | null => {
+  const match = /^(\d+(?:\.\d+)?)px$/.exec(value.trim());
+  if (!match) return null;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+};
+
+const captureManualComposerHeight = (input: HTMLTextAreaElement): boolean => {
+  const inlineHeight = input.style.height;
+  if (!inlineHeight || inlineHeight === composerAppliedHeight) return false;
+  const manual = parsePx(inlineHeight);
+  if (manual === null) return false;
+  composerManualHeight = Math.max(COMPOSER_MIN_HEIGHT, Math.round(manual));
+  composerAppliedHeight = inlineHeight;
+  return true;
+};
+
+const syncComposerHeight = (input: HTMLTextAreaElement): void => {
+  if (composerManualHeight !== null) {
+    const target = `${Math.max(COMPOSER_MIN_HEIGHT, Math.round(composerManualHeight))}px`;
+    if (input.style.height !== target) input.style.height = target;
+    composerAppliedHeight = input.style.height;
+    return;
+  }
+  const previousScrollTop = input.scrollTop;
+  input.style.height = '0px';
+  const measured = input.scrollHeight > 0 ? input.scrollHeight + 2 : 0;
+  const target = measured > COMPOSER_MIN_HEIGHT
+    ? `${Math.min(measured, COMPOSER_AUTO_MAX_HEIGHT)}px`
+    : '';
+  input.style.height = target;
+  input.scrollTop = previousScrollTop;
+  composerAppliedHeight = input.style.height;
+};
 
 const restoreComposerDraft = async (): Promise<void> => {
   try {
@@ -177,7 +217,10 @@ const restoreComposerDraft = async (): Promise<void> => {
     if (!stored.success || composerDraftRevision !== 0 || composerComposing) return;
     state.composerDraft = stored.data;
     const input = composerInput();
-    if (input) input.value = stored.data;
+    if (input) {
+      input.value = stored.data;
+      syncComposerHeight(input);
+    }
   } catch {
     // The draft remains editable when device storage is unavailable.
   }
@@ -1001,8 +1044,12 @@ const submitComposer = async (text: string, action: 'task' | 'start'): Promise<v
     }
     // The draft must be cleared before navigation unmounts the guest.
     if (result.sent === 'sent' && revision === composerDraftRevision && !composerComposing) {
+      composerManualHeight = null;
       const input = composerInput();
-      if (input) input.value = '';
+      if (input) {
+        input.value = '';
+        syncComposerHeight(input);
+      }
       await updateComposerDraft('');
     }
     await host.openSession(result.sessionId);
@@ -1029,17 +1076,22 @@ const renderHome = (): HTMLElement => {
 
   // Composer
   const composer = el('section', 'composer');
-  const input = el('input');
+  const input = el('textarea');
   input.id = 'wb-composer';
+  input.rows = 1;
   input.placeholder = t('composerPlaceholder');
   input.setAttribute('aria-label', t('composerLabel'));
   input.value = state.composerDraft;
   input.addEventListener('input', () => {
+    syncComposerHeight(input);
     if (!composerComposing) void updateComposerDraft(input.value);
   });
+  input.addEventListener('pointerup', () => { captureManualComposerHeight(input); });
+  input.addEventListener('mouseup', () => { captureManualComposerHeight(input); });
   input.addEventListener('compositionstart', () => { composerComposing = true; });
   input.addEventListener('compositionend', () => {
     composerComposing = false;
+    syncComposerHeight(input);
     void updateComposerDraft(input.value);
     // Let the browser deliver the final input event before replacing its field.
     if (deferredRedraw) {
@@ -1048,6 +1100,17 @@ const renderHome = (): HTMLElement => {
       }, 0);
     }
   });
+  let composerWidth = 0;
+  const composerObserver = new ResizeObserver(([entry]) => {
+    if (!entry) return;
+    if (captureManualComposerHeight(input)) return;
+    if (entry.contentRect.width !== composerWidth) {
+      composerWidth = entry.contentRect.width;
+      if (composerManualHeight === null) syncComposerHeight(input);
+    }
+  });
+  composerObserver.observe(input);
+  stopComposerResize = () => { composerObserver.disconnect(); };
   composer.append(input);
 
   const row = el('div', 'composer-row');
@@ -1070,10 +1133,16 @@ const renderHome = (): HTMLElement => {
       const text = raw.trim().slice(0, 16_000);
       void (async () => {
         let clearedRevision: number | null = null;
+        let previousManualHeight: number | null = null;
         // Clear before navigation unmounts the guest; restore below if opening fails.
         if (text && !composerComposing) {
+          previousManualHeight = composerManualHeight;
+          composerManualHeight = null;
           const currentInput = composerInput();
-          if (currentInput) currentInput.value = '';
+          if (currentInput) {
+            currentInput.value = '';
+            syncComposerHeight(currentInput);
+          }
           await updateComposerDraft('');
           clearedRevision = composerDraftRevision;
         }
@@ -1081,8 +1150,12 @@ const renderHome = (): HTMLElement => {
           await host.openPage('openchamber-builtin-creation', entry.kind, text ? { text } : undefined);
         } catch {
           if (clearedRevision !== null && composerDraftRevision === clearedRevision && !composerComposing) {
+            composerManualHeight = previousManualHeight;
             const currentInput = composerInput();
-            if (currentInput && !currentInput.value) currentInput.value = raw;
+            if (currentInput && !currentInput.value) {
+              currentInput.value = raw;
+              syncComposerHeight(currentInput);
+            }
             await updateComposerDraft(raw);
           }
           showNotice(() => t('creationFailed'), 'warn');
@@ -1505,12 +1578,17 @@ const drawPage = (): void => {
   const focused = document.activeElement;
   const noteFocus = focused instanceof HTMLTextAreaElement && focused.classList.contains('note-body')
     ? { id: focused.id, start: focused.selectionStart, end: focused.selectionEnd, scrollTop: focused.scrollTop } : null;
-  const composerFocus = focused instanceof HTMLInputElement && focused.id === 'wb-composer'
+  const currentComposer = composerInput();
+  if (currentComposer) captureManualComposerHeight(currentComposer);
+  const composerScrollTop = currentComposer?.scrollTop ?? 0;
+  const composerFocus = focused instanceof HTMLTextAreaElement && focused.id === 'wb-composer'
     ? { start: focused.selectionStart, end: focused.selectionEnd } : null;
   redrawing = true;
   try {
     stopNoteReorder?.();
     stopNoteReorder = null;
+    stopComposerResize?.();
+    stopComposerResize = null;
     root.replaceChildren();
     installStyles();
     if (noticeCopy) hostNotice.element.textContent = noticeCopy();
@@ -1526,9 +1604,11 @@ const drawPage = (): void => {
       input.setSelectionRange(noteFocus.start, noteFocus.end);
       input.scrollTop = noteFocus.scrollTop;
     }
-    if (composerFocus) {
-      const composer = composerInput();
-      if (composer) {
+    const composer = composerInput();
+    if (composer) {
+      syncComposerHeight(composer);
+      composer.scrollTop = composerScrollTop;
+      if (composerFocus) {
         composer.focus({ preventScroll: true });
         composer.setSelectionRange(composerFocus.start, composerFocus.end);
       }
@@ -1545,8 +1625,13 @@ const render = (preserve = false): void => {
     return;
   }
   deferredRedraw = null;
-  if (preserveDrafts) preserveFormState(root, drawPage);
-  else drawPage();
+  if (preserveDrafts) {
+    preserveFormState(root, drawPage);
+    const composer = composerInput();
+    if (composer) syncComposerHeight(composer);
+  } else {
+    drawPage();
+  }
 };
 
 let stopSessions: (() => void) | null = null;
@@ -1701,5 +1786,6 @@ window.addEventListener('pagehide', () => {
   stopSessions?.();
   flushNoteEdits();
   stopNoteReorder?.();
+  stopComposerResize?.();
   host.dispose();
 });

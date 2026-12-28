@@ -108,7 +108,7 @@ const mount = async (device?: Device, sent: StartSessionSent = 'sent', openPageO
   for (let index = 0; index < 5; index++) await tick();
   const document = window.document;
   const composer = () => {
-    const input = document.querySelector<HTMLInputElement>('#wb-composer');
+    const input = document.querySelector<HTMLTextAreaElement>('#wb-composer');
     if (!input) throw new Error('Missing composer');
     return input;
   };
@@ -123,7 +123,7 @@ const mount = async (device?: Device, sent: StartSessionSent = 'sent', openPageO
 describe('workbench composer draft', () => {
   test('keeps the typed task through a background refresh and carries it into execution', async () => {
     const { window, document: doc, messages, send } = await mount();
-    const composer = doc.querySelector<HTMLInputElement>('#wb-composer');
+    const composer = doc.querySelector<HTMLTextAreaElement>('#wb-composer');
     if (!composer) throw new Error('Missing composer');
     composer.value = '整理周五评审材料';
     composer.dispatchEvent(new window.Event('input', { bubbles: true }));
@@ -134,7 +134,7 @@ describe('workbench composer draft', () => {
     send({ channel: 'openchamber.sdk', v: 1, type: 'session', payload: { session: { id: 'ses-x', title: 'Background', busy: true } } });
     for (let index = 0; index < 5; index++) await tick();
 
-    const afterRefresh = doc.querySelector<HTMLInputElement>('#wb-composer');
+    const afterRefresh = doc.querySelector<HTMLTextAreaElement>('#wb-composer');
     expect(afterRefresh?.value).toBe('整理周五评审材料');
     expect(doc.activeElement).toBe(afterRefresh);
     expect(afterRefresh?.selectionStart).toBe(3);
@@ -255,5 +255,97 @@ describe('workbench composer draft', () => {
 
     expect(page.composer().value).toBe('  做一个荷塘月色的讲课 ppt  ');
     expect(device.values.get(draftKey)).toBe('  做一个荷塘月色的讲课 ppt  ');
+  });
+
+  test('uses a wrapping vertically resizable textarea and supports Shift+Enter newlines', async () => {
+    const page = await mount();
+    const field = page.composer();
+    expect(field.tagName).toBe('TEXTAREA');
+    const style = page.document.getElementById('wb-style')?.textContent ?? '';
+    expect(style).toContain('.composer textarea{');
+    expect(style).toContain('resize:vertical');
+    expect(style).toContain('overflow-wrap:anywhere');
+    expect(style).toContain('white-space:pre-wrap');
+
+    page.type('第一行背景说明\n第二行详细要求\n第三行验收标准');
+    const shiftEnter = new page.window.KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, cancelable: true });
+    field.dispatchEvent(shiftEnter);
+    await tick();
+    expect(shiftEnter.defaultPrevented).toBe(false);
+    expect(page.messages.filter((message) => message.type === 'start-session')).toHaveLength(0);
+
+    const enter = new page.window.KeyboardEvent('keydown', { key: 'Enter', cancelable: true });
+    field.dispatchEvent(enter);
+    await tick();
+    expect(enter.defaultPrevented).toBe(true);
+    expect(page.messages.find((message) => message.type === 'start-session')).toMatchObject({
+      payload: {
+        title: '第一行背景说明',
+        text: '第一行背景说明\n第二行详细要求\n第三行验收标准',
+      },
+    });
+  });
+
+  test('auto-grows with multiline content up to a cap and shrinks back when cleared', async () => {
+    const page = await mount();
+    let mockScrollHeight = 44;
+    Object.defineProperty(page.window.HTMLTextAreaElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get() {
+        return mockScrollHeight;
+      },
+    });
+
+    page.type('短任务');
+    expect(page.composer().style.height).toBe('');
+
+    mockScrollHeight = 148;
+    page.type('第一段内容\n第二段内容\n第三段内容\n第四段内容');
+    expect(page.composer().style.height).toBe('150px');
+
+    mockScrollHeight = 520;
+    page.type('很长很长的多段落内容\n'.repeat(20));
+    expect(page.composer().style.height).toBe('280px');
+
+    mockScrollHeight = 44;
+    page.type('短任务');
+    expect(page.composer().style.height).toBe('');
+  });
+
+  test('preserves manually resized height across typing and background refreshes until submitted', async () => {
+    const page = await mount();
+    let mockScrollHeight = 96;
+    Object.defineProperty(page.window.HTMLTextAreaElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get() {
+        return mockScrollHeight;
+      },
+    });
+
+    page.type('第一段\n第二段');
+    expect(page.composer().style.height).toBe('98px');
+
+    // Simulate user dragging the native vertical resize handle taller than auto-grow cap.
+    const field = page.composer();
+    field.style.height = '340px';
+    field.dispatchEvent(new page.window.Event('mouseup', { bubbles: true }));
+
+    // Typing shorter text must not snap the box back down.
+    mockScrollHeight = 44;
+    page.type('保留手工拉高的输入框');
+    expect(page.composer().style.height).toBe('340px');
+
+    // Background session refresh rebuilds DOM and must preserve manual height + scrollTop.
+    page.composer().scrollTop = 48;
+    page.send({ channel: 'openchamber.sdk', v: 1, type: 'session', payload: { session: { id: 'ses-y', title: 'Background', busy: true } } });
+    for (let index = 0; index < 5; index++) await tick();
+    expect(page.composer().style.height).toBe('340px');
+    expect(page.composer().scrollTop).toBe(48);
+
+    // Submitting clears the draft and resets the manual height back to compact auto sizing.
+    page.composer().dispatchEvent(new page.window.KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
+    await tick();
+    expect(page.composer().value).toBe('');
+    expect(page.composer().style.height).toBe('');
   });
 });

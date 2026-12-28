@@ -1,39 +1,23 @@
 import { GUEST_COMPOSE_TEXT_MAX } from '@openchamber/sdk';
 import { toast } from 'sonner';
 
-import { CREATION_PROMPT_KEY, CREATION_TITLE_KEY, CREATION_WORK_URL_PREFIX, type CreationIntent } from '@/lib/creation';
+import { CREATION_OPENING_KEY, CREATION_PROMPT_KEY, CREATION_TITLE_KEY, CREATION_WORK_URL_PREFIX, type CreationIntent } from '@/lib/creation';
 import { startGuestSession } from '@/lib/guests/start-session';
 import { formatMessage, useI18nStore, type I18nKey, type I18nParams } from '@/lib/i18n';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { wrapSystemReminder } from '@/lib/systemReminder';
 
 type Translate = (key: I18nKey, params?: I18nParams) => string;
 
-const today = (): string => {
-  const date = new Date();
-  return `${date.getFullYear()}-${`${date.getMonth() + 1}`.padStart(2, '0')}-${`${date.getDate()}`.padStart(2, '0')}`;
-};
-
-export const buildCreationBrief = (kind: CreationIntent, title: string, t: Translate, requestText?: string): string => [
-  `# ${title}`,
-  '',
-  `- ${t('creation.brief.kind', { kind })}`,
-  `- ${t('creation.brief.created', { date: today() })}`,
-  '',
-  `## ${t('creation.brief.user')}`,
-  '',
-  requestText?.trim() || t('creation.brief.empty'),
-  '',
-].join('\n');
-
 export const buildCreationPrompt = (kind: CreationIntent, requestText: string | undefined, t: Translate): string => {
-  const base = t(CREATION_PROMPT_KEY[kind]);
   const trimmed = requestText?.trim();
-  if (!trimmed) return base;
-  const emptySuffix = t('creation.prompt.userRequest', { text: '' });
-  const budget = Math.max(0, GUEST_COMPOSE_TEXT_MAX - base.length - emptySuffix.length);
-  return `${base}${t('creation.prompt.userRequest', { text: trimmed.slice(0, budget) })}`;
+  if (!trimmed) return t(CREATION_OPENING_KEY[kind]);
+  return trimmed.slice(0, GUEST_COMPOSE_TEXT_MAX);
 };
+
+export const buildCreationInstructions = (kind: CreationIntent, t: Translate): string =>
+  wrapSystemReminder(t(CREATION_PROMPT_KEY[kind]));
 
 type CreationStartRequest = { kind: CreationIntent; text?: string };
 type CreationStarter = (kind: CreationIntent, text?: string) => Promise<void>;
@@ -85,7 +69,7 @@ export const startCreationChat = async (kind: CreationIntent, initialText?: stri
     const response = await runtimeFetch('/api/creation/projects', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind, title, brief: buildCreationBrief(kind, title, t, requestText) }),
+      body: JSON.stringify({ kind, title }),
     });
     if (!response.ok) throw new Error(t('creation.start.projectFailed'));
     // SAFETY: the creation route returns this small envelope; a missing id is
@@ -104,6 +88,7 @@ export const startCreationChat = async (kind: CreationIntent, initialText?: stri
         navigation: 'open',
       },
       creationIntent: kind,
+      syntheticParts: [{ text: buildCreationInstructions(kind, t), synthetic: true }],
       directory: null,
       t: (key, params) => formatMessage(useI18nStore.getState().dictionary, key, params),
       assertAuthorized: () => {
