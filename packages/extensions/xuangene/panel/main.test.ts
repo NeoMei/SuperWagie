@@ -7,7 +7,7 @@ import { runInNewContext } from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { Window } from '../../../ui/node_modules/happy-dom/lib/index.js';
 import { guestMessageSchema } from '../../../sdk/src/schemas.ts';
-import type { GuestLoadState, GuestMessage, GuestModelOption, GuestProject, GuestSessionActivitiesSnapshot, GuestTaskDetail, HostMessage, HostReadyContext, HostResultPayload, StartSessionRequest } from '../../../sdk/src/index.ts';
+import type { GuestLoadState, GuestMessage, GuestModelOption, GuestProject, GuestSessionActivitiesSnapshot, GuestTaskDetail, HostMessage, HostReadyContext, HostResultPayload, StartSessionRequest, StartSessionResult } from '../../../sdk/src/index.ts';
 import { jsonRow, parseJson, type JsonRow, type JsonValue } from '../shared/json.ts';
 import type { RoleItem } from './tasks.ts';
 
@@ -35,7 +35,7 @@ const pendingTask = (directory: string | null) => ({
 /** Only the show-payload fields a handoff case needs to override. */
 type ShowTaskOverrides = { project?: unknown; workflowName?: string | null };
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown; storage?: Record<string, JsonValue>; releasePending?: boolean; storageFail?: boolean; autostartOk?: boolean; activities?: GuestSessionActivitiesSnapshot['activities']; openSession?: 'hold' | { code: 'HOST_UNAVAILABLE' | 'NO_SESSION' | 'NOT_FOUND' | 'REQUEST_FAILED' | 'HOST_REJECTED' }; cliIdentity?: JsonRow; cliHandoff?: JsonRow; identityProbe?: JsonRow; respondService?: (method: string, path: string, body: JsonRow | null) => JsonRow | null; failService?: (method: string, path: string) => string | null; holdIdentity?: boolean; setupJobId?: string; jobFor?: (id: string) => JsonRow | null | undefined; taskEvents?: (path: string, respond: (body: JsonRow) => void) => void }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown; storage?: Record<string, JsonValue>; releasePending?: boolean; storageFail?: boolean; autostartOk?: boolean; activities?: GuestSessionActivitiesSnapshot['activities']; openSession?: 'hold' | { code: 'HOST_UNAVAILABLE' | 'NO_SESSION' | 'NOT_FOUND' | 'REQUEST_FAILED' | 'HOST_REJECTED' }; cliIdentity?: JsonRow; cliHandoff?: JsonRow; identityProbe?: JsonRow; respondService?: (method: string, path: string, body: JsonRow | null) => JsonRow | null; failService?: (method: string, path: string) => string | null; holdIdentity?: boolean; setupJobId?: string; jobFor?: (id: string) => JsonRow | null | undefined; taskEvents?: (path: string, respond: (body: JsonRow) => void) => void; startSession?: (request: StartSessionRequest) => StartSessionResult }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -183,7 +183,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
       }
       if (message.type === 'start-session') {
         started.push(message.payload);
-        reply(message, { sessionId: 'ses_model', sent: 'sent' });
+        reply(message, options.startSession ? options.startSession(message.payload) : { sessionId: 'ses_model', sent: 'sent' });
         return;
       }
       if (message.type === 'pick-directory') {
@@ -3101,5 +3101,409 @@ describe('任务状态实时推送（panel）', () => {
     await settle();
     expect(taskReads(panel)).toBe(readsBefore + 1);
     expect(panel.document.body.textContent).toContain('退避后恢复 B');
+  });
+});
+
+describe('项目组工作台', () => {
+  const GROUP_ID = '11111111-1111-4111-8111-11111111111a';
+  const WS_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const inviteRow: JsonRow = {
+    memberId: 'mem-1', memberName: '开发工程师', duty: '负责开发', groupId: GROUP_ID, groupName: '星河项目',
+    rulesVersion: 3, desktopAgentId: 'agent-1', deviceName: 'MacBook', workspaceId: WS_ID, workspaceName: '主空间',
+  };
+  const bindingRow: JsonRow = {
+    workspaceId: WS_ID, groupId: GROUP_ID, groupName: '星河项目', memberId: 'mem-1', memberName: '开发工程师',
+    sessionId: 'ses_bound', sessionTitle: '[星河项目]开发工程师', directory: T5, joinedAt: '2026-12-25T08:00:00Z',
+  };
+  const T6 = 'D:\\cq\\work\\code\\testCode\\t6';
+  const bindingRow2: JsonRow = {
+    workspaceId: WS_ID, groupId: GROUP_ID, groupName: '星河项目', memberId: 'mem-2', memberName: '项目经理',
+    sessionId: 'ses_bound_2', sessionTitle: '[星河项目]项目经理', directory: T6, joinedAt: '2026-12-25T08:00:00Z',
+  };
+  const otherBindingRow: JsonRow = {
+    workspaceId: WS_ID, groupId: '22222222-2222-4222-8222-22222222222b', groupName: '飞星项目', memberId: 'mem-3',
+    memberName: '产品经理', sessionId: 'ses_other', sessionTitle: '[飞星项目]产品经理', directory: T6,
+    joinedAt: '2026-12-25T09:00:00Z',
+  };
+  const inviteDetail: JsonRow = {
+    ...inviteRow, sessionTitle: '[星河项目]开发工程师', firstPrompt: '首条 prompt',
+  };
+
+  const buttonByText = (document: Document, text: string): HTMLButtonElement => {
+    const found = [...document.querySelectorAll('button')].find((button) => button.textContent === text);
+    if (!found) throw new Error(`Missing button: ${text}`);
+    return found;
+  };
+
+  const refreshPanel = async (panel: Awaited<ReturnType<typeof mountPanel>>): Promise<void> => {
+    Object.defineProperty(panel.document, 'visibilityState', { value: 'visible', configurable: true });
+    panel.document.dispatchEvent(new panel.window.Event('visibilitychange'));
+    await settle(16);
+  };
+
+  const groupService = (
+    overrides: {
+      invites?: () => JsonRow | null;
+      bindings?: () => JsonRow | null;
+      invite?: () => JsonRow | null;
+      bind?: (body: JsonRow | null) => JsonRow;
+    } = {},
+  ) => (method: string, path: string, body: JsonRow | null): JsonRow | null => {
+    if (path === '/group/invites') return overrides.invites ? overrides.invites() : { ok: true, payload: { invites: [] } };
+    if (path === '/group/bindings') return overrides.bindings ? overrides.bindings() : { ok: true, payload: { bindings: [] } };
+    if (method === 'POST' && path === '/group/invite') {
+      return overrides.invite ? overrides.invite() : { ok: true, payload: inviteDetail };
+    }
+    if (method === 'POST' && path === '/group/bind') {
+      return overrides.bind ? overrides.bind(body) : { ok: true, payload: {} };
+    }
+    return null;
+  };
+
+  test('renders both group sections; ordinary failures keep the last rows and disabled hides them', async () => {
+    let invitesMode: 'ok' | 'disabled' | 'fail' = 'ok';
+    let bindingsMode: 'ok' | 'disabled' | 'fail' = 'ok';
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: groupService({
+        invites: () => {
+          if (invitesMode === 'disabled') return { ok: true, disabled: true };
+          if (invitesMode === 'fail') return { ok: false, code: 'daemon-unavailable', message: 'down' };
+          return { ok: true, payload: { invites: [inviteRow] } };
+        },
+        bindings: () => {
+          if (bindingsMode === 'disabled') return { ok: true, disabled: true };
+          if (bindingsMode === 'fail') return { ok: false, code: 'daemon-unavailable', message: 'down' };
+          return { ok: true, payload: { bindings: [bindingRow] } };
+        },
+      }),
+    });
+    await settle();
+    const text = () => panel.document.body.textContent ?? '';
+    expect(text()).toContain('待加入工作组');
+    expect(text()).toContain('开发工程师 · 星河项目');
+    expect(text()).toContain('负责开发');
+    expect(text()).toContain('MacBook');
+    expect(buttonByText(panel.document, '加入工作组')).toBeTruthy();
+    expect(text()).toContain('我的项目组');
+    const bindingCard = mustFind<HTMLElement>(panel.document, '[data-role="group-binding-card"]');
+    expect(mustFind<HTMLElement>(bindingCard, '.t b').textContent).toBe('星河项目');
+    expect(mustFind<HTMLElement>(bindingCard, '[data-role="group-binding"] .gnm').textContent).toBe('开发工程师');
+    expect(buttonByText(panel.document, '打开会话')).toBeTruthy();
+    expect(buttonByText(panel.document, '重新加入')).toBeTruthy();
+    const joinButton = buttonByText(panel.document, '加入工作组');
+    const openButton = buttonByText(panel.document, '打开会话');
+    const rejoinButton = buttonByText(panel.document, '重新加入');
+    expect(joinButton.classList.contains('pri')).toBe(true);
+    expect(openButton.classList.contains('pri')).toBe(true);
+    expect(rejoinButton.classList.contains('pri')).toBe(false);
+    const invite = mustFind<HTMLElement>(panel.document, '[data-role="group-invite"]');
+    expect(mustFind<HTMLElement>(invite, '.tags > .tag').textContent).toBe('主空间');
+    expect(mustFind<HTMLElement>(invite, '.m').textContent).toBe('负责开发 · MacBook');
+
+    invitesMode = 'fail';
+    bindingsMode = 'fail';
+    await refreshPanel(panel);
+    expect(text()).toContain('待加入工作组');
+    expect(text()).toContain('我的项目组');
+
+    invitesMode = 'disabled';
+    bindingsMode = 'disabled';
+    await refreshPanel(panel);
+    expect(text()).not.toContain('待加入工作组');
+    expect(text()).not.toContain('我的项目组');
+  });
+
+  test('joining calls invite -> startSession -> bind(rebind=false) in order', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: groupService({ invites: () => ({ ok: true, payload: { invites: [inviteRow] } }) }),
+    });
+    await settle();
+    buttonByText(panel.document, '加入工作组').click();
+    await settle(14);
+    const dialog = mustFind<HTMLElement>(panel.document, '.dlg[data-role="group-join"], .mask[data-role="group-join"] .dlg');
+    expect(dialog.textContent).toContain('加入工作组');
+    expect(dialog.textContent).toContain('负责开发');
+
+    // While the dialog owns the screen, polling must not rebuild it.
+    const input = mustFind<HTMLInputElement>(dialog, '.field input');
+    input.value = T5;
+    input.dispatchEvent(new panel.window.Event('input'));
+    await refreshPanel(panel);
+    expect(mustFind<HTMLInputElement>(panel.document, '.field input').value).toBe(T5);
+
+    buttonByText(panel.document, '确认加入').click();
+    await settle(20);
+    expect(panel.started).toHaveLength(1);
+    const request = panel.started[0];
+    expect(request?.providerId).toBe('xuangene');
+    expect(request?.id).toBe('mem-1');
+    expect(request?.title).toBe('[星河项目]开发工程师');
+    expect(request?.text).toBe('首条 prompt');
+    expect(request?.url).toBe(`https://xuangene.local/project-group/${GROUP_ID}/mem-1`);
+    expect(request?.directory).toBe(T5);
+    expect(request?.navigation).toBe('preserve');
+    expect(request?.metadata).toEqual({
+      openchamber: { xuangene: { projectGroup: { groupId: GROUP_ID, memberId: 'mem-1', workspaceId: WS_ID } } },
+    });
+    const groupPosts = panel.serviceCalls
+      .filter((call) => call.method === 'POST' && (call.path === '/group/invite' || call.path === '/group/bind'))
+      .map((call) => call.path);
+    expect(groupPosts.slice(0, 2)).toEqual(['/group/invite', '/group/bind']);
+    const bound = panel.serviceCalls.find((call) => call.path === '/group/bind');
+    expect(bound?.body).toEqual({
+      memberId: 'mem-1', sessionId: 'ses_model', directory: T5, promptDispatched: true, rebind: false, workspaceId: WS_ID,
+    });
+    expect(panel.document.querySelector('[data-role="group-join"]')).toBeNull();
+    expect(panel.toasts).toContain('已加入工作组');
+    expect(panel.opened).toEqual(['ses_model']);
+  });
+
+  test('invite row omits the workspace tag when workspaceName is empty', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: groupService({
+        invites: () => ({ ok: true, payload: { invites: [{ ...inviteRow, workspaceName: '   ' }] } }),
+      }),
+    });
+    await settle();
+    const invite = mustFind<HTMLElement>(panel.document, '[data-role="group-invite"]');
+    expect(invite.querySelector('.tags')).toBeNull();
+    expect(buttonByText(panel.document, '加入工作组').classList.contains('pri')).toBe(true);
+  });
+
+  test('invite row shows the workspace tag exactly like a task row', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: groupService({ invites: () => ({ ok: true, payload: { invites: [inviteRow] } }) }),
+    });
+    await settle();
+    const invite = mustFind<HTMLElement>(panel.document, '[data-role="group-invite"]');
+    expect(mustFind<HTMLElement>(invite, '.tags > .tag').textContent).toBe('主空间');
+    expect(invite.querySelector('.tags > .tag')?.classList.contains('tag')).toBe(true);
+  });
+
+  test('closing with Escape dismisses the dialog and refreshes the lists', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: groupService({ invites: () => ({ ok: true, payload: { invites: [inviteRow] } }) }),
+    });
+    await settle();
+    buttonByText(panel.document, '加入工作组').click();
+    await settle(14);
+    expect(panel.document.querySelector('[data-role="group-join"]')).not.toBeNull();
+    panel.document.dispatchEvent(new panel.window.KeyboardEvent('keydown', { key: 'Escape' }));
+    await settle(16);
+    expect(panel.document.querySelector('[data-role="group-join"]')).toBeNull();
+  });
+
+  test('startSession failure and prompt-not-sent never call bind', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: groupService({ invites: () => ({ ok: true, payload: { invites: [inviteRow] } }) }),
+      startSession: () => ({ sessionId: null, sent: 'skipped', directory: T5, failure: 'session-create-failed' }),
+    });
+    await settle();
+    buttonByText(panel.document, '加入工作组').click();
+    await settle(14);
+    const input = mustFind<HTMLInputElement>(panel.document, '.field input');
+    input.value = T5;
+    input.dispatchEvent(new panel.window.Event('input'));
+    buttonByText(panel.document, '确认加入').click();
+    await settle(18);
+    expect(panel.started).toHaveLength(1);
+    expect(panel.serviceCalls.some((call) => call.path === '/group/bind')).toBe(false);
+    expect(panel.document.body.textContent).toContain('没能在这个目录建出会话');
+    expect(panel.document.querySelector('[data-role="group-join"]')).not.toBeNull();
+    expect(panel.opened).toEqual([]);
+
+    const noPrompt = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: groupService({ invites: () => ({ ok: true, payload: { invites: [inviteRow] } }) }),
+      startSession: () => ({ sessionId: 'ses_model', sent: 'no-model', directory: T5 }),
+    });
+    await settle();
+    buttonByText(noPrompt.document, '加入工作组').click();
+    await settle(14);
+    const secondInput = mustFind<HTMLInputElement>(noPrompt.document, '.field input');
+    secondInput.value = T5;
+    secondInput.dispatchEvent(new noPrompt.window.Event('input'));
+    buttonByText(noPrompt.document, '确认加入').click();
+    await settle(18);
+    expect(noPrompt.started).toHaveLength(1);
+    expect(noPrompt.serviceCalls.some((call) => call.path === '/group/bind')).toBe(false);
+    expect([...noPrompt.document.querySelectorAll('button')].some((button) => button.textContent === '重试绑定')).toBe(false);
+    expect(noPrompt.opened).toEqual([]);
+  });
+
+  test('bind failure retries on the same session and promotes a conflict to rebind without creating a session', async () => {
+    let bindCalls = 0;
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: groupService({
+        invites: () => ({ ok: true, payload: { invites: [inviteRow] } }),
+        bind: () => {
+          bindCalls += 1;
+          if (bindCalls === 1) return { ok: false, code: 'server', message: '500' };
+          if (bindCalls === 2) return { ok: false, code: 'conflict', message: 'already bound' };
+          return { ok: true, payload: {} };
+        },
+      }),
+    });
+    await settle();
+    buttonByText(panel.document, '加入工作组').click();
+    await settle(14);
+    const input = mustFind<HTMLInputElement>(panel.document, '.field input');
+    input.value = T5;
+    input.dispatchEvent(new panel.window.Event('input'));
+    buttonByText(panel.document, '确认加入').click();
+    await settle(18);
+    expect(panel.started).toHaveLength(1);
+    expect(bindCalls).toBe(1);
+    expect(panel.document.body.textContent).toContain('500');
+    expect(buttonByText(panel.document, '重试绑定')).toBeTruthy();
+    expect(panel.opened).toEqual([]);
+
+    buttonByText(panel.document, '重试绑定').click();
+    await settle(18);
+    expect(bindCalls).toBe(3);
+    expect(panel.started).toHaveLength(1);
+    const binds = panel.serviceCalls.filter((call) => call.path === '/group/bind');
+    expect(binds).toHaveLength(3);
+    expect(binds[0]?.body).toMatchObject({ sessionId: 'ses_model', rebind: false, promptDispatched: true });
+    expect(binds[1]?.body).toMatchObject({ sessionId: 'ses_model', rebind: false, promptDispatched: true });
+    expect(binds[2]?.body).toMatchObject({ sessionId: 'ses_model', rebind: true, promptDispatched: true });
+    expect(panel.document.querySelector('[data-role="group-join"]')).toBeNull();
+    expect(panel.opened).toEqual(['ses_model']);
+  });
+
+  test('rejoin flow uses rebind=true and starts a new session', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: groupService({ bindings: () => ({ ok: true, payload: { bindings: [bindingRow] } }) }),
+    });
+    await settle();
+    buttonByText(panel.document, '重新加入').click();
+    await settle(14);
+    expect(panel.document.body.textContent).toContain('重新加入项目组');
+    buttonByText(panel.document, '确认加入').click();
+    await settle(18);
+    expect(panel.started).toHaveLength(1);
+    const bound = panel.serviceCalls.find((call) => call.path === '/group/bind');
+    expect(bound?.body).toMatchObject({
+      memberId: 'mem-1', sessionId: 'ses_model', directory: T5, promptDispatched: true, rebind: true, workspaceId: WS_ID,
+    });
+    expect(panel.opened).toEqual(['ses_model']);
+  });
+
+  test('open-session failure toasts and the row keeps its rejoin entry', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      openSession: { code: 'NO_SESSION' },
+      respondService: groupService({ bindings: () => ({ ok: true, payload: { bindings: [bindingRow] } }) }),
+    });
+    await settle();
+    buttonByText(panel.document, '打开会话').click();
+    await settle(12);
+    expect(panel.opened).toEqual(['ses_bound']);
+    expect(panel.toasts).toContain('找不到这个会话，可能已删除或属于其他运行环境');
+    expect(buttonByText(panel.document, '重新加入')).toBeTruthy();
+  });
+
+  test('same-group bindings render as one card with role rows and no directory text', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: groupService({ bindings: () => ({ ok: true, payload: { bindings: [bindingRow, bindingRow2] } }) }),
+    });
+    await settle();
+    const section = mustFind<HTMLElement>(panel.document, '[data-role="group-bindings"]');
+    expect(mustFind<HTMLElement>(section, '.sh .n').textContent).toBe('1');
+    const cards = [...section.querySelectorAll<HTMLElement>('[data-role="group-binding-card"]')];
+    expect(cards).toHaveLength(1);
+    const card = cards[0]!;
+    expect(mustFind<HTMLElement>(card, '.t b').textContent).toBe('星河项目');
+    expect(card.querySelector('.t .tag')).toBeNull();
+    const rows = [...card.querySelectorAll<HTMLElement>('[data-role="group-binding"]')];
+    expect(rows.map((row) => mustFind<HTMLElement>(row, '.gnm').textContent)).toEqual(['开发工程师', '项目经理']);
+    expect(card.querySelectorAll('.gsep')).toHaveLength(1);
+    const cardText = card.textContent ?? '';
+    expect(cardText).not.toContain(T5);
+    expect(cardText).not.toContain(T6);
+    expect(cardText.toLowerCase()).not.toContain('t5');
+    expect(cardText.toLowerCase()).not.toContain('t6');
+  });
+
+  test('different groups render one card each and the badge counts groups', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: groupService({
+        bindings: () => ({ ok: true, payload: { bindings: [bindingRow, otherBindingRow] } }),
+      }),
+    });
+    await settle();
+    const section = mustFind<HTMLElement>(panel.document, '[data-role="group-bindings"]');
+    expect(mustFind<HTMLElement>(section, '.sh .n').textContent).toBe('2');
+    const cards = [...section.querySelectorAll<HTMLElement>('[data-role="group-binding-card"]')];
+    expect(cards.map((card) => mustFind<HTMLElement>(card, '.t b').textContent)).toEqual(['星河项目', '飞星项目']);
+  });
+
+  test('each role row opens and rejoins with its own binding', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: groupService({ bindings: () => ({ ok: true, payload: { bindings: [bindingRow, bindingRow2] } }) }),
+    });
+    await settle();
+    const rows = [...panel.document.querySelectorAll<HTMLElement>('[data-role="group-binding"]')];
+    expect(rows).toHaveLength(2);
+    const rowButton = (row: HTMLElement, text: string): HTMLButtonElement => {
+      const found = [...row.querySelectorAll('button')].find((button) => button.textContent === text);
+      if (!found) throw new Error(`Missing row button: ${text}`);
+      return found;
+    };
+
+    rowButton(rows[0]!, '打开会话').click();
+    await settle(12);
+    rowButton(rows[1]!, '打开会话').click();
+    await settle(12);
+    expect(panel.opened).toEqual(['ses_bound', 'ses_bound_2']);
+
+    rowButton(rows[1]!, '重新加入').click();
+    const dialog = mustFind<HTMLElement>(panel.document, '.mask[data-role="group-join"] .dlg');
+    expect(mustFind<HTMLElement>(dialog, '.sum .k').textContent).toBe('[星河项目]项目经理');
+    await settle(14);
+    const loaded = mustFind<HTMLElement>(panel.document, '.mask[data-role="group-join"] .dlg');
+    expect(mustFind<HTMLInputElement>(loaded, '.field input').value).toBe(T6);
+    const inviteCalls = panel.serviceCalls.filter((call) => call.method === 'POST' && call.path === '/group/invite');
+    expect(inviteCalls[0]?.body).toMatchObject({ memberId: 'mem-2', workspaceId: WS_ID });
+
+    const cancel = [...loaded.querySelectorAll('button')].find((button) => button.textContent === '取消');
+    cancel?.click();
+    await settle(12);
+    const freshRows = [...panel.document.querySelectorAll<HTMLElement>('[data-role="group-binding"]')];
+    rowButton(freshRows[0]!, '重新加入').click();
+    const secondDialog = mustFind<HTMLElement>(panel.document, '.mask[data-role="group-join"] .dlg');
+    expect(mustFind<HTMLElement>(secondDialog, '.sum .k').textContent).toBe('[星河项目]开发工程师');
+    await settle(14);
+    const secondLoaded = mustFind<HTMLElement>(panel.document, '.mask[data-role="group-join"] .dlg');
+    expect(mustFind<HTMLInputElement>(secondLoaded, '.field input').value).toBe(T5);
+    const secondCall = panel.serviceCalls.filter((call) => call.method === 'POST' && call.path === '/group/invite')[1];
+    expect(secondCall?.body).toMatchObject({ memberId: 'mem-1', workspaceId: WS_ID });
+  });
+
+  test('single-role card has no separator and keeps open-session primary', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: groupService({ bindings: () => ({ ok: true, payload: { bindings: [bindingRow] } }) }),
+    });
+    await settle();
+    const cards = [...panel.document.querySelectorAll<HTMLElement>('[data-role="group-binding-card"]')];
+    expect(cards).toHaveLength(1);
+    const card = cards[0]!;
+    expect(card.querySelectorAll('[data-role="group-binding"]')).toHaveLength(1);
+    expect(card.querySelectorAll('.gsep')).toHaveLength(0);
+    const buttons = [...card.querySelectorAll('button')];
+    expect(buttons.find((button) => button.textContent === '打开会话')?.classList.contains('pri')).toBe(true);
+    expect(buttons.find((button) => button.textContent === '重新加入')?.classList.contains('pri')).toBe(false);
   });
 });

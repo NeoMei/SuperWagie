@@ -75,6 +75,33 @@ describe('xuangeneRevealTarget', () => {
     expect(xuangeneRevealTarget(null, 'ses_run')).toBeNull();
   });
 
+  test('没有任务时会话按目录定位到璇玑文件夹里的会话行', () => {
+    expect(xuangeneRevealTarget(section, 'ses_local', { directory: 'd:\\work\\T6\\', projectGroup: false })).toEqual({
+      sessionId: 'ses_local',
+      rowKey: 'xuangene:folder:d:/work/t6:session:ses_local',
+      folderKey: 'xuangene:folder:d:/work/t6',
+    });
+    expect(xuangeneRevealTarget(section, 'ses_group', { directory: 'D:\\work\\PG\\', projectGroup: true })).toEqual({
+      sessionId: 'ses_group',
+      rowKey: 'xuangene:folder:d:/work/pg:session:ses_group',
+      folderKey: 'xuangene:folder:d:/work/pg',
+    });
+  });
+
+  test('目录缺失、为空或既没有任务文件夹也不是项目组会话时没有目标', () => {
+    expect(xuangeneRevealTarget(section, 'ses_group', { directory: null, projectGroup: true })).toBeNull();
+    expect(xuangeneRevealTarget(section, 'ses_group', { directory: '   ', projectGroup: true })).toBeNull();
+    expect(xuangeneRevealTarget(section, 'ses_plain', { directory: 'D:\\work\\plain' })).toBeNull();
+  });
+
+  test('任务与会话目录同时匹配时任务优先', () => {
+    expect(xuangeneRevealTarget(section, 'ses_run', { directory: 'D:\\work\\t6', projectGroup: true })).toEqual({
+      taskId: 'tsk_run',
+      rowKey: 'xuangene:task:tsk_run',
+      folderKey: 'xuangene:folder:d:/work/t6',
+    });
+  });
+
   test('消息态与待办里的任务都不定位', () => {
     expect(xuangeneRevealTarget({ kind: 'message', total: 0, messageId: 'empty' }, 'ses_run')).toBeNull();
     const pendingOnly = parseXuangeneTasks(envelope({

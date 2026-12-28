@@ -7,7 +7,7 @@ import path from 'node:path';
 import { jsonRow, jsonText, parseJson, type JsonRow, type JsonValue } from '../shared/json.ts';
 import { createChannelProbe } from './channel.ts';
 import {
-  HOST_OS, detectManagedBy, installTargetPath, resolveBinary, runCli, type ManagedBy,
+  HOST_OS, detectManagedBy, installTargetPath, resolveBinary, runCli, type ManagedBy, type RunResult,
 } from './cli.ts';
 import { InstallError, acquireInstallLock } from './install.ts';
 import {
@@ -24,10 +24,11 @@ import {
 import { CLI_UPDATE_TIMEOUT_MS, cliUpdate } from './update.ts';
 import {
   collectWorkspaceDeliveries, collectWorkspaceTasks, createTaskReplyCache, createWorkspaceCooldown, interpretRun,
-  interpretWorkspaceList, isNotFoundRetryableAck, maxCharsFrom, statDirectory, taskBindArgs, taskClaimArgs,
-  taskDeliveriesArgs, taskDeliveryAckArgs, taskListArgs, taskShowArgs, workspaceListArgs,
-  type BindRequest, type DeliveryAckRequest, type TaskReply, type WorkspaceProbe,
+  interpretWorkspaceList, isNotFoundRetryableAck, maxCharsFrom, parseDeliveryAckRequest, statDirectory, taskBindArgs,
+  taskClaimArgs, taskDeliveriesArgs, taskDeliveryAckArgs, taskListArgs, taskShowArgs, workspaceListArgs,
+  type BindRequest, type TaskReply, type WorkspaceProbe,
 } from './tasks.ts';
+import { createGroupRoutes } from './groupRoutes.ts';
 import { clampWait, createTeamEventsClient, readDaemonStatus } from './teamEvents.ts';
 import {
   clampServiceWait, createTaskEventsDaemonClient, createTaskEventsHub, createTaskEventsLoop,
@@ -505,6 +506,35 @@ const deliveryCooldown = createWorkspaceCooldown();
 const teamEvents = createTeamEventsClient({
   readStatus: () => readDaemonStatus({ resolveBinary, managedByOf, runCli }),
 });
+const groupDeliveryCooldown = createWorkspaceCooldown();
+const groupEventsClient = createTeamEventsClient({
+  readStatus: () => readDaemonStatus({ resolveBinary, managedByOf, runCli }),
+}, { statusKey: 'group_events', path: '/kf/group/events' });
+const runGroupCli = async (args: string[]): Promise<RunResult> => {
+  const binary = resolveBinary();
+  if (!binary) {
+    return {
+      code: 2,
+      stdout: '',
+      stderr: JSON.stringify({ error: 'no xuangene binary to run group commands', code: 'cli-not-installed' }),
+      timedOut: false,
+    };
+  }
+  return runCli(binary, args, TASK_TIMEOUT_MS, await managedByOf(binary));
+};
+const groupRoutes = createGroupRoutes({
+  runGroupCli,
+  workspaceList: async () => {
+    const binary = resolveBinary();
+    if (!binary) {
+      return { kind: 'failed', reply: { ok: false, code: 'cli-not-installed', message: 'no xuangene binary to run group commands' } };
+    }
+    const managedBy = await managedByOf(binary);
+    return workspaceProbe(binary, managedBy, await binaryFingerprint(binary));
+  },
+  groupEvents: groupEventsClient,
+  cooldown: groupDeliveryCooldown,
+});
 
 const taskEventsHub = createTaskEventsHub({ invalidate: () => tasksCache.invalidate() });
 const taskEventsLoop = createTaskEventsLoop({
@@ -615,24 +645,6 @@ const guardedDaemon = async (req: http.IncomingMessage, args: string[]): Promise
 
 const taskIdOf = (body: JsonRow | null): string => jsonText(body?.taskId)?.trim() ?? '';
 
-const deliveryAckOf = (body: JsonRow | null): DeliveryAckRequest | null => {
-  const messageId = jsonText(body?.messageId)?.trim() ?? '';
-  const workspaceId = jsonText(body?.workspaceId)?.trim() ?? '';
-  const leaseToken = jsonText(body?.leaseToken)?.trim() ?? '';
-  if (!messageId || !workspaceId || !leaseToken) return null;
-  const status = jsonText(body?.status);
-  if (status === 'delivered') return { messageId, workspaceId, leaseToken, status };
-  if (status !== 'failed') return null;
-  const retryable = body?.retryable;
-  if (retryable !== true && retryable !== false) return null;
-  const request: DeliveryAckRequest = { messageId, workspaceId, leaseToken, status, retryable };
-  const code = jsonText(body?.code)?.trim();
-  if (code) request.code = code;
-  const error = jsonText(body?.error)?.trim();
-  if (error) request.error = error;
-  return request;
-};
-
 const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
   if (req.headers.authorization !== `Bearer ${token}`) {
     json(res, 401, { ok: false, code: 'unauthorized' });
@@ -709,8 +721,21 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     return;
   }
 
+  if (url.pathname.startsWith('/group/')) {
+    const method = req.method ?? 'GET';
+    const body = method === 'POST' ? await readBody(req) : null;
+    const result = await groupRoutes({ method, path: url.pathname, query: url.searchParams, body });
+    if (result) {
+      if (result.headers) {
+        for (const [name, value] of Object.entries(result.headers)) res.setHeader(name, value);
+      }
+      json(res, result.status, result.body);
+      return;
+    }
+  }
+
   if (route === 'POST /deliveries/ack') {
-    const request = deliveryAckOf(await readBody(req));
+    const request = parseDeliveryAckRequest(await readBody(req));
     const args = request ? taskDeliveryAckArgs(request) : null;
     if (!args) {
       json(res, 400, {

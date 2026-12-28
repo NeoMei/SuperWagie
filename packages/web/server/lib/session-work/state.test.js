@@ -45,6 +45,19 @@ describe('session work state', () => {
     }, { requestAt: 8, now: 10 })).toBeNull();
   });
 
+  it('leaves a xuangene project-group session out of work, even after done and a new message', () => {
+    const projectGroup = { groupId: 'grp_01', memberId: 'mem_01', workspaceId: 'ws_01' };
+    const groupSession = { openchamber: { xuangene: { projectGroup } } };
+    expect(openPatch(groupSession, { requestAt: 5, now: 10 })).toBeNull();
+    // Not even a close record on the same session reopens it.
+    expect(openPatch({
+      openchamber: { xuangene: { projectGroup }, work: { state: 'done', doneAt: 7 } },
+    }, { requestAt: 8, now: 10 })).toBeNull();
+    // A missing or empty projectGroup leaves the ordinary path alone.
+    expect(openPatch({ openchamber: { xuangene: { projectGroup: null } } }, { requestAt: 5, now: 10 }))
+      .toMatchObject({ openchamber: { work: { state: 'open' } } });
+  });
+
   it('keeps ordinary sessions on the existing path with the xuangene key present', () => {
     expect(openPatch({ openchamber: { goal: { id: 'g' }, xuangene: {} } }, { requestAt: 5, now: 10 })).toEqual({
       openchamber: { work: { state: 'open', openedAt: 10, openedBy: 'auto', doneAt: null, suggestDoneAt: null } },

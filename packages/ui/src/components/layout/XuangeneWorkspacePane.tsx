@@ -57,6 +57,14 @@ const platformMessageSchema = z.union([
   z.object({ type: z.literal('xuangene:logout') }).passthrough(),
   z.object({
     type: z.literal(COLLAB_MENTION_TYPE),
+    kind: z.literal('project_group'),
+    groupId: z.string(),
+    memberId: z.string(),
+    memberName: z.string(),
+    workspaceId: z.string(),
+  }).passthrough(),
+  z.object({
+    type: z.literal(COLLAB_MENTION_TYPE),
     nodeId: z.string(),
     nodeName: z.string(),
   }).passthrough(),
@@ -192,6 +200,7 @@ export const XuangeneWorkspacePane: React.FC<XuangeneWorkspacePaneProps> = ({
   const platformPanelId = `${panelId}-platform-panel`;
 
   const activeUrlRef = React.useRef(`${webOrigin ?? 'https://www.xuangene.com'}/login`);
+  const lastHandledMentionRef = React.useRef<string | null>(null);
   const initialStartedRef = React.useRef(false);
   const initialResolvedRef = React.useRef(false);
   const syncedCentralUserRef = React.useRef<string | null>(null);
@@ -329,15 +338,23 @@ export const XuangeneWorkspacePane: React.FC<XuangeneWorkspacePaneProps> = ({
     const mention = parseCollabMentionHash(rawNextUrl);
     if (mention) {
       nextUrl = stripCollabMentionHash(rawNextUrl);
-      handleCollabMention(mention);
-      const webview = webviewRef.current;
-      if (webview) {
-        try {
-          void Promise.resolve(webview.executeJavaScript(CLEAR_COLLAB_MENTION_HASH_SCRIPT)).catch(() => {});
-        } catch {
-          // Webview not ready; activeUrlRef already carries the clean URL.
+      // did-navigate-in-page and did-stop-loading can both report the same mention
+      // URL before the guest runs the clear script; insert and clear it only once.
+      const mentionKey = rawNextUrl.slice(rawNextUrl.indexOf('#'));
+      if (lastHandledMentionRef.current !== mentionKey) {
+        lastHandledMentionRef.current = mentionKey;
+        handleCollabMention(mention);
+        const webview = webviewRef.current;
+        if (webview) {
+          try {
+            void Promise.resolve(webview.executeJavaScript(CLEAR_COLLAB_MENTION_HASH_SCRIPT)).catch(() => {});
+          } catch {
+            // Webview not ready; activeUrlRef already carries the clean URL.
+          }
         }
       }
+    } else {
+      lastHandledMentionRef.current = null;
     }
     activeUrlRef.current = nextUrl;
     if (!initialResolvedRef.current) return;

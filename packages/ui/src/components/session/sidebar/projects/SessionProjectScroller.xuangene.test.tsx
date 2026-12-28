@@ -328,6 +328,7 @@ const makeModel = (overrides: Partial<Model> = {}): Model => {
     },
     xuangeneReveal: null,
     xuangeneHighlightTaskId: null,
+    xuangeneHighlightSessionId: null,
     getProjectGroupsForDirectory: () => [],
     ...overrides,
   } as Model;
@@ -635,6 +636,64 @@ describe('SessionProjectScroller xuangene folder wiring', () => {
     expect(confirmCalls[0]?.title).toContain('Repo');
     expect(confirmCalls[0]?.message).toContain('1 session');
     expect(archivedCalls).toEqual([['active']]);
+  });
+
+  test('a revealed session row in a Xuangene folder gets the warning highlight marker', async () => {
+    const folder = makeFolderRow();
+    const sessionRow = {
+      kind: 'session' as const,
+      key: 'xuangene:folder:/repo:session:ses_pg',
+      estimateSize: 30,
+      node: node(session('ses_pg')),
+      depth: 0,
+      projectId: null,
+      groupDirectory: '/repo',
+      ownerKey: null,
+      selectionScopeKey: null,
+      archived: false,
+      renderContext: 'project' as const,
+      secondaryMeta: null,
+    };
+    await renderScroller(makeModel({
+      rowModel: {
+        ...makeModel().rowModel,
+        rows: [folder, sessionRow],
+        rowIndexByKey: new Map([[folder.key, 0], [sessionRow.key, 1]]),
+        sessionById: new Map([['ses_pg', session('ses_pg')]]),
+      },
+      xuangeneHighlightSessionId: 'ses_pg',
+    }));
+    const highlighted = container?.querySelector<HTMLElement>('[data-xuangene-highlight="true"]');
+    expect(highlighted).not.toBeNull();
+    expect(highlighted?.className).toContain('--status-warning');
+  });
+
+  test('a session row outside Xuangene folders is not highlighted for a Xuangene session reveal', async () => {
+    const folder = makeFolderRow();
+    const sessionRow = {
+      kind: 'session' as const,
+      key: 'project:proj-reg:session:ses_pg',
+      estimateSize: 30,
+      node: node(session('ses_pg')),
+      depth: 0,
+      projectId: 'proj-reg',
+      groupDirectory: '/repo',
+      ownerKey: null,
+      selectionScopeKey: null,
+      archived: false,
+      renderContext: 'project' as const,
+      secondaryMeta: null,
+    };
+    await renderScroller(makeModel({
+      rowModel: {
+        ...makeModel().rowModel,
+        rows: [folder, sessionRow],
+        rowIndexByKey: new Map([[folder.key, 0], [sessionRow.key, 1]]),
+        sessionById: new Map([['ses_pg', session('ses_pg')]]),
+      },
+      xuangeneHighlightSessionId: 'ses_pg',
+    }));
+    expect(container?.querySelector('[data-xuangene-highlight="true"]')).toBeNull();
   });
 
   test('archive all falls back to groups built by directory when the section is not rendered yet', async () => {

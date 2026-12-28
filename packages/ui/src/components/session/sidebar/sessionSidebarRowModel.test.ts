@@ -1162,13 +1162,16 @@ describe('Xuangene folder rows', () => {
   });
 
   const directorySessionsInput = (): SessionSidebarRowModelArgs => {
-    const input = args([project([group([
-      sessionInDirectory('local', '/repo'),
-      sessionInDirectory('task-session', '/repo'),
-      sessionInDirectory('archived', '/repo', true),
-      sessionInDirectory('subdir', '/repo/sub'),
-    ], { directory: '/repo', folderScopeKey: '/repo' })])]);
+    const local = sessionInDirectory('local', '/repo');
+    const taskSession = sessionInDirectory('task-session', '/repo');
+    const archived = sessionInDirectory('archived', '/repo', true);
+    const subdir = sessionInDirectory('subdir', '/repo/sub');
+    const input = args([project([group([local, taskSession, archived, subdir], { directory: '/repo', folderScopeKey: '/repo' })])]);
     input.xuangene = directoryWithTask();
+    input.xuangeneLocalNodesByDirectory = new Map([
+      ['/repo', [local, taskSession, archived]],
+      ['/repo/sub', [subdir]],
+    ]);
     return input;
   };
 
@@ -1205,6 +1208,70 @@ describe('Xuangene folder rows', () => {
     expect(rows.some((row) => row.kind === 'xuangene-folder')).toBe(true);
     expect(rows.some((row) => row.kind === 'session')).toBe(false);
     expect(rows.some((row) => row.kind === 'xuangene-task')).toBe(false);
+  });
+
+  test('a directory that is not a project still lists its local sessions from the map before tasks', () => {
+    const local = sessionInDirectory('local', '/repo');
+    const input = args([]);
+    input.xuangene = directoryWithTask();
+    input.xuangeneLocalNodesByDirectory = new Map([['/repo', [local]]]);
+
+    const rows = buildSessionSidebarRowModel(input).rows;
+    const folderIndex = rows.findIndex((row) => row.kind === 'xuangene-folder');
+    const localIndex = rows.findIndex((row) => row.kind === 'session');
+    const taskIndex = rows.findIndex((row) => row.kind === 'xuangene-task');
+    const localRow = rows[localIndex];
+    expect(folderIndex).toBeGreaterThanOrEqual(0);
+    expect(localIndex).toBeGreaterThan(folderIndex);
+    expect(taskIndex).toBeGreaterThan(localIndex);
+    expect(localRow?.kind === 'session' ? localRow.node.session.id : 'missing').toBe('local');
+    expect(localRow?.kind === 'session' && localRow.projectId).toBeNull();
+    expect(localRow?.kind === 'session' && localRow.groupDirectory).toBe('/repo');
+  });
+
+  test('a project-group session in a directory without a task folder gets its own folder and is not listed again under projects', () => {
+    const projectGroupNode: SessionNode = {
+      session: {
+        ...sessionInDirectory('group-session', '/workspace/project-group').session,
+        metadata: { openchamber: { xuangene: { projectGroup: { groupId: 'grp_01', memberId: 'mem_01', workspaceId: 'ws_01' } } } },
+      },
+      children: [],
+      worktree: null,
+    };
+    const registeredProject: ProjectSection = {
+      project: { id: 'project-group', normalizedPath: '/workspace/project-group' },
+      groups: [group([projectGroupNode], { directory: '/workspace/project-group' })],
+    };
+    const input = args([registeredProject]);
+    input.xuangene = directoryWithTask();
+    input.xuangeneLocalNodesByDirectory = new Map([['/workspace/project-group', [projectGroupNode]]]);
+
+    const rows = buildSessionSidebarRowModel(input).rows;
+    expect(rows.some((row) => row.kind === 'project-header')).toBe(false);
+    expect(rows
+      .filter((row) => row.kind === 'xuangene-folder')
+      .map((row) => (row.kind === 'xuangene-folder'
+        ? [row.directory, row.collapseKey, row.collapsed, row.count, row.projectTitles]
+        : [])))
+      .toEqual([
+        ['/repo', xuangeneFolderKey('/repo'), false, 1, []],
+        ['/workspace/project-group', xuangeneFolderKey('/workspace/project-group'), false, 0, []],
+      ]);
+    expect(rows
+      .filter((row) => row.kind === 'session')
+      .map((row) => (row.kind === 'session' ? [row.node.session.id, row.projectId] : [])))
+      .toEqual([['group-session', 'project-group']]);
+  });
+
+  test('an ordinary session in a directory without a task folder gets no Xuangene folder', () => {
+    const ordinary = sessionInDirectory('ordinary', '/workspace/ordinary');
+    const input = args([]);
+    input.xuangene = directoryWithTask();
+    input.xuangeneLocalNodesByDirectory = new Map([['/workspace/ordinary', [ordinary]]]);
+
+    const rows = buildSessionSidebarRowModel(input).rows;
+    expect(rows.some((row) => row.kind === 'xuangene-folder' && row.directory === '/workspace/ordinary')).toBe(false);
+    expect(rows.some((row) => row.kind === 'session')).toBe(false);
   });
 
   test('a project without a matching Xuangene folder keeps its project section', () => {

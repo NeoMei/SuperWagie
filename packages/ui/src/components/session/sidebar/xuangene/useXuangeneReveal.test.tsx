@@ -3,6 +3,7 @@ import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
+import type { Session } from '@/lib/opencode/model';
 import type { XgSidebarSection } from './xuangeneSidebarModel';
 
 // React picks its renderer flavour from the document present when it loads.
@@ -51,6 +52,24 @@ const { parseXuangeneTasks, xuangeneFolderKey, XUANGENE_HEADER_KEY } = await imp
 const { getXuangeneReveal, revealXuangeneSession } = await import('./revealSession');
 const { useXuangeneReveal, XUANGENE_REVEAL_PENDING_MS } = await import('./useXuangeneReveal');
 
+const sessionRecord = (id: string, directory: string, projectGroup = false): Session => {
+  const record: Session = {
+    id,
+    projectID: 'project',
+    directory,
+    title: id,
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 1, updated: 1 },
+  };
+  if (projectGroup) {
+    record.metadata = {
+      openchamber: { xuangene: { projectGroup: { groupId: 'grp-1', memberId: 'mem-1', workspaceId: 'ws-1' } } },
+    };
+  }
+  return record;
+};
+
 const FOLDER_T3 = xuangeneFolderKey('/repo/t3');
 const FOLDER_T4 = xuangeneFolderKey('/repo/t4');
 
@@ -75,20 +94,20 @@ const sectionWith = (tasks: {
   return parsed;
 };
 
-type ProbeState = { xuangene: XgSidebarSection | null; showsXuangene: boolean };
+type ProbeState = { xuangene: XgSidebarSection | null; showsXuangene: boolean; sessions?: ReadonlyMap<string, Session> };
 let initialState: ProbeState = { xuangene: null, showsXuangene: true };
 let initialCollapsed: string[] = [];
 let applyProbeState: ((patch: Partial<ProbeState>) => void) | null = null;
 let collapsedNow: Set<string> = new Set();
 let revealNow: { rowKey: string; token: number } | null = null;
-let highlightNow: { taskId: string; token: number } | null = null;
+let highlightNow: { taskId: string; token: number } | { sessionId: string; token: number } | null = null;
 
 const Probe: React.FC = () => {
   const [state, setState] = React.useState<ProbeState>(() => initialState);
   const [collapsed, setCollapsed] = React.useState<Set<string>>(() => new Set(initialCollapsed));
   applyProbeState = (patch) => setState((current) => ({ ...current, ...patch }));
   collapsedNow = collapsed;
-  const result = useXuangeneReveal(state.xuangene, state.showsXuangene, setCollapsed);
+  const result = useXuangeneReveal(state.xuangene, state.showsXuangene, setCollapsed, state.sessions);
   revealNow = result.xuangeneReveal;
   highlightNow = result.xuangeneHighlight;
   return null;
@@ -324,5 +343,59 @@ describe('useXuangeneReveal', () => {
       clearSpy.mockRestore();
     }
     await advance(XUANGENE_REVEAL_PENDING_MS);
+  });
+
+  test('a project-group session reveal expands the header and folder, scrolls and highlights for two seconds', async () => {
+    const folder = xuangeneFolderKey('/repo/pg');
+    const section = sectionWith({
+      completed: [{ taskId: 'tsk_other', sessionId: 'ses_other', directory: '/repo/other', completedAt: '2026-12-02T01:00:00Z' }],
+    });
+    await mount(
+      { xuangene: section, showsXuangene: true, sessions: new Map([['ses_group', sessionRecord('ses_group', '/repo/pg', true)]]) },
+      [XUANGENE_HEADER_KEY, folder],
+    );
+    const seq = await revealSession('ses_group');
+    expect([...collapsedNow]).not.toContain(XUANGENE_HEADER_KEY);
+    expect([...collapsedNow]).not.toContain(folder);
+    expect(revealNow).toEqual({ rowKey: `${folder}:session:ses_group`, token: seq });
+    expect(highlightNow).toEqual({ sessionId: 'ses_group', token: seq });
+
+    await advance(2000);
+    expect(highlightNow).toBe(null);
+    expect(revealNow).toEqual({ rowKey: `${folder}:session:ses_group`, token: seq });
+  });
+
+  test('a session reveal waits for the session to reach the collection', async () => {
+    const folder = xuangeneFolderKey('/repo/late');
+    const section = sectionWith({
+      completed: [{ taskId: 'tsk_other', sessionId: 'ses_other', directory: '/repo/other', completedAt: '2026-12-02T01:00:00Z' }],
+    });
+    await mount({ xuangene: section, showsXuangene: true }, [XUANGENE_HEADER_KEY, folder]);
+    const seq = await revealSession('ses_late_group');
+    expect(revealNow).toBe(null);
+    expect(highlightNow).toBe(null);
+
+    await advance(1000);
+    await update({ sessions: new Map([['ses_late_group', sessionRecord('ses_late_group', '/repo/late', true)]]) });
+    expect([...collapsedNow]).not.toContain(XUANGENE_HEADER_KEY);
+    expect([...collapsedNow]).not.toContain(folder);
+    expect(revealNow).toEqual({ rowKey: `${folder}:session:ses_late_group`, token: seq });
+    expect(highlightNow).toEqual({ sessionId: 'ses_late_group', token: seq });
+  });
+
+  test('an ordinary session outside Xuangene folders has no reveal target', async () => {
+    const section = sectionWith({
+      completed: [{ taskId: 'tsk_other', sessionId: 'ses_other', directory: '/repo/other', completedAt: '2026-12-02T01:00:00Z' }],
+    });
+    await mount(
+      { xuangene: section, showsXuangene: true, sessions: new Map([['ses_plain', sessionRecord('ses_plain', '/repo/plain')]]) },
+      [XUANGENE_HEADER_KEY, FOLDER_T3],
+    );
+    await revealSession('ses_plain');
+    await advance(XUANGENE_REVEAL_PENDING_MS);
+    expect(revealNow).toBe(null);
+    expect(highlightNow).toBe(null);
+    expect(collapsedNow.has(XUANGENE_HEADER_KEY)).toBe(true);
+    expect(collapsedNow.has(FOLDER_T3)).toBe(true);
   });
 });

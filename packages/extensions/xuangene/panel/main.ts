@@ -23,6 +23,14 @@ import {
   submitBlock, taskSessionRequest, taskStatusFrom,
   type HandoffChoice, type HandoffDetail, type HandoffEffects, type HandoffView, type RetryDirectoryEffects,
 } from './handoff.ts';
+import {
+  retryGroupBind, runGroupJoin,
+  type GroupBinding, type GroupInvite, type GroupInviteDetail, type GroupJoinEffects,
+} from './groups.ts';
+import {
+  applyGroupBindings, applyGroupInvites, bindingRoleLabel, createGroupListsState, groupBindingTitle, groupBindings,
+  normalizeGroupInviteDetail,
+} from './groupsView.ts';
 
 const host = connectHost();
 const root = document.querySelector<HTMLElement>('#root');
@@ -144,6 +152,10 @@ button{font:inherit;color:inherit}
 .rmore{align-self:flex-start;border:none;background:none;padding:0;font-size:10.5px;color:var(--oc-muted);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
 .rmore:hover{color:var(--oc-fg)}
 .pgroups{display:flex;flex-direction:column;gap:6px}
+.grole{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 0 2px}
+.grole .gnm{flex:1 1 auto;min-width:0;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grole .acts{flex:none;flex-wrap:nowrap;margin:0 0 0 auto;justify-content:flex-end}
+.gsep{height:1px;background:var(--oc-border);margin:0}
 /* padding and the negative margin must stay equal (7/7): the block's content
    then lines up with an ungrouped row and the fill reaches into the card. */
 .pblock{display:flex;flex-direction:column;gap:4px;padding:5px 7px;margin:0 -7px;border-radius:7px;background:color-mix(in srgb,var(--oc-fg) 4%,transparent)}
@@ -332,6 +344,28 @@ let pickerMount: HTMLElement | null = null;
 /** Models offered by the host; null until it answers (or when it has none). */
 let modelOptions: GuestModelOption[] | null = null;
 let submitting = false;
+let groupLists = createGroupListsState();
+type GroupJoinTarget = {
+  memberId: string;
+  workspaceId: string;
+  rebind: boolean;
+  title: string;
+  directory: string;
+};
+type GroupJoinRetry = { sessionId: string; directory: string; rebind: boolean };
+type GroupJoinState = {
+  id: number;
+  target: GroupJoinTarget;
+  phase: 'loading' | 'shown' | 'submitting' | 'failed';
+  detail: GroupInviteDetail | null;
+  choice: HandoffChoice;
+  modelOptions: GuestModelOption[] | null;
+  error: string | null;
+  retry: GroupJoinRetry | null;
+};
+let groupJoin: GroupJoinState | null = null;
+let groupJoinSeq = 0;
+let groupPickerMount: HTMLElement | null = null;
 // Every task read spawns the CLI, so the fast poll must not drive one per tick.
 const TASKS_TTL_MS = 5_000;
 // `/tasks` cannot ride the status poll: at 30s idle it would show an arrival a
@@ -452,7 +486,8 @@ const hydrateFailures = (view: TaskBuckets): void => {
 
 /** A dialog or a hidden tab owns the screen: no poll, no repaint underneath it. */
 const screenOwned = (): boolean => (
-  document.visibilityState === 'hidden' || settingsOpen || handoff !== null || retryTarget !== null || reloginConfirm || wizardOpen
+  document.visibilityState === 'hidden' || settingsOpen || handoff !== null || retryTarget !== null || groupJoin !== null
+  || reloginConfirm || wizardOpen
 );
 
 // Turn activity of completed tasks' sessions: a collaboration message can wake
@@ -505,6 +540,17 @@ const syncSessionActivities = (view: TaskBuckets): void => {
   });
 };
 
+const loadGroups = async (): Promise<boolean> => {
+  const [invitesReply, bindingsReply] = await Promise.all([
+    requestJson('GET', '/group/invites').catch((): JsonRow => ({})),
+    requestJson('GET', '/group/bindings').catch((): JsonRow => ({})),
+  ]);
+  const invites = applyGroupInvites(groupLists, invitesReply);
+  const bindings = applyGroupBindings(invites.state, bindingsReply);
+  groupLists = bindings.state;
+  return invites.changed || bindings.changed;
+};
+
 const loadTasks = async (): Promise<void> => {
   // A dialog must never repaint under itself: its inputs would lose focus.
   if (tasksInflight || screenOwned()) return;
@@ -513,20 +559,22 @@ const loadTasks = async (): Promise<void> => {
   lastTasks = Date.now();
   // Failures always repaint; a successful body that has not changed does not.
   let changed = true;
+  const groupsPromise = loadGroups().catch(() => false);
   try {
     const payload = await requestJson('GET', '/tasks');
+    const groupsChanged = await groupsPromise;
     // The service answers 200 even for a failed CLI run; `ok: false` is the
     // discriminant. Never turn this into a status-code check.
     if (payload.ok === false) {
       const code = jsonText(payload.code) ?? 'task-list-failed';
       // The same code in a row has nothing new to draw.
-      changed = code !== tasksCode;
+      changed = code !== tasksCode || groupsChanged;
       tasksCode = code;
       return;
     }
     const body = JSON.stringify(payload);
     // A recovered read repaints too: the error line has to go away.
-    changed = body !== lastTasksBody || tasksCode !== null;
+    changed = body !== lastTasksBody || tasksCode !== null || groupsChanged;
     lastTasksBody = body;
     tasksCode = null;
     const view = normalizeTaskList(taskData(payload));
@@ -542,6 +590,7 @@ const loadTasks = async (): Promise<void> => {
     // Back in pending means somebody else's now; our old reason is stale.
     for (const taskId of failuresToClear(view.pending, failuresById)) void handoffEffects.clearFailure(taskId);
   } catch {
+    await groupsPromise;
     tasksCode = 'service-unavailable';
   } finally {
     tasksInflight = false;
@@ -2116,15 +2165,27 @@ const retryEffects: RetryDirectoryEffects = {
   },
 };
 
+type ChoiceController = {
+  get: () => HandoffChoice;
+  /** rerender=false keeps the caret in an input being typed in. */
+  set: (next: HandoffChoice, rerender: boolean) => void;
+  disabled: boolean;
+};
+
 /** The picker slot: a shortcut dropdown when there is one, or why there is none. */
-const fillDirectoryPicker = (mount: HTMLElement, view: HandoffView): void => {
+const fillDirectoryPicker = (
+  mount: HTMLElement,
+  choice: { directory: string },
+  disabled: boolean,
+  onChange: (directory: string) => void,
+): void => {
   mount.replaceChildren();
   const candidates = directoryCandidates({
     projects,
     tasks: taskState.list
       ? [...taskState.list.pending, ...taskState.list.claimed, ...taskState.list.running, ...taskState.list.completed]
       : [],
-    current: handoffChoice.directory,
+    current: choice.directory,
   });
   if (candidates.length > 0) {
     const select = document.createElement('select');
@@ -2139,19 +2200,94 @@ const fillDirectoryPicker = (mount: HTMLElement, view: HandoffView): void => {
       select.append(option);
     }
     const chosen = candidates.find((candidate) => (
-      normalizeDirectory(candidate.directory) === normalizeDirectory(handoffChoice.directory)
+      normalizeDirectory(candidate.directory) === normalizeDirectory(choice.directory)
     ));
     select.value = chosen?.directory ?? '';
-    select.disabled = !canCancel(view);
+    select.disabled = disabled;
     select.addEventListener('change', () => {
       if (!select.value) return;
-      handoffChoice = { ...handoffChoice, directory: select.value, directoryStatus: 'unknown' };
-      render();
+      onChange(select.value);
     });
     mount.append(select);
   }
   if (projectsState === 'error') mount.append(el('div', 'hint', t('handoff.projectsError')));
   else if (projectsState === 'ready' && projects.length === 0) mount.append(el('div', 'hint', t('handoff.projectsEmpty')));
+};
+
+const directoryField = (
+  controller: ChoiceController,
+  setPickerMount: (mount: HTMLElement) => void,
+  onValidityChange?: () => void,
+): HTMLElement => {
+  const field = el('label', 'field');
+  field.append(el('span', '', t('handoff.directory')));
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.value = controller.get().directory;
+  input.placeholder = t('handoff.directoryPlaceholder');
+  input.disabled = controller.disabled;
+  input.addEventListener('input', () => {
+    const current = controller.get();
+    controller.set({ ...current, directory: input.value, directoryStatus: 'unknown' }, false);
+    onValidityChange?.();
+  });
+  field.append(input);
+  if (canPickDirectory) {
+    const browse = button(t('handoff.browse'), 'browse', () => {
+      void host.pickDirectory().then((result) => {
+        // Cancel is not an error: the field keeps what the user typed.
+        if (!result.path) return;
+        const current = controller.get();
+        controller.set({ ...current, directory: result.path, directoryStatus: 'unknown' }, true);
+      }).catch(() => {});
+    });
+    browse.disabled = controller.disabled;
+    field.append(browse);
+  }
+  const picker = el('div');
+  setPickerMount(picker);
+  fillDirectoryPicker(picker, controller.get(), controller.disabled, (directory) => {
+    const current = controller.get();
+    controller.set({ ...current, directory, directoryStatus: 'unknown' }, true);
+  });
+  field.append(picker);
+  if (controller.get().directoryStatus === 'missing') field.append(el('div', 'error', t('handoff.directoryMissing')));
+  return field;
+};
+
+const modelField = (controller: ChoiceController, options: GuestModelOption[] | null): HTMLElement => {
+  const field = el('div', 'field model');
+  field.append(el('span', '', t('handoff.model')));
+  if (options && options.length > 0) {
+    const select = document.createElement('select');
+    const fallback = document.createElement('option');
+    fallback.value = '';
+    fallback.textContent = t('handoff.modelDefault');
+    select.append(fallback);
+    for (const option of options) {
+      const item = document.createElement('option');
+      item.value = option.id;
+      item.textContent = `${option.providerName} — ${option.name}`;
+      item.title = item.textContent;
+      select.append(item);
+    }
+    select.value = controller.get().model ?? '';
+    select.disabled = controller.disabled;
+    select.addEventListener('change', () => {
+      // Empty means "keep the host default": start-session must not receive ''.
+      const current = controller.get();
+      controller.set({
+        ...current,
+        model: select.value || null,
+        modelStatus: select.value ? 'ok' : 'default',
+      }, false);
+    });
+    field.append(select);
+  } else {
+    field.append(el('div', 'val', t('handoff.modelDefault')));
+  }
+  field.append(el('div', 'hint', t('handoff.modelHint')));
+  return field;
 };
 
 /**
@@ -2162,8 +2298,24 @@ const fillDirectoryPicker = (mount: HTMLElement, view: HandoffView): void => {
 const applyProjects = (state: GuestLoadState, list: GuestProject[]): void => {
   projectsState = state;
   projects = list;
-  if (handoff?.detail && pickerMount?.isConnected) fillDirectoryPicker(pickerMount, handoff);
-  else render();
+  let updatedPicker = false;
+  if (handoff?.detail && pickerMount?.isConnected) {
+    fillDirectoryPicker(pickerMount, handoffChoice, !canCancel(handoff), (directory) => {
+      handoffChoice = { ...handoffChoice, directory, directoryStatus: 'unknown' };
+      render();
+    });
+    updatedPicker = true;
+  }
+  if (groupJoin?.detail && groupPickerMount?.isConnected) {
+    const current = groupJoin;
+    fillDirectoryPicker(groupPickerMount, current.choice, groupFieldsDisabled(current), (directory) => {
+      if (!groupJoin || groupJoin.id !== current.id) return;
+      groupJoin = { ...groupJoin, choice: { ...groupJoin.choice, directory, directoryStatus: 'unknown' } };
+      render();
+    });
+    updatedPicker = true;
+  }
+  if (!updatedPicker) render();
 };
 
 const subscribeProjects = (): void => {
@@ -2456,68 +2608,20 @@ const handoffDialog = (view: HandoffView): HTMLElement => {
   confirm.disabled = !confirmable || submitBlock(handoffChoice) !== null || !canCancel(view);
 
   if (view.detail) {
-    const directory = el('label', 'field');
-    directory.append(el('span', '', t('handoff.directory')));
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.value = handoffChoice.directory;
-    input.placeholder = t('handoff.directoryPlaceholder');
-    input.disabled = !canCancel(view);
-    input.addEventListener('input', () => {
-      handoffChoice = { ...handoffChoice, directory: input.value, directoryStatus: 'unknown' };
-      confirm.disabled = submitBlock(handoffChoice) !== null || !canCancel(view);
-    });
-    directory.append(input);
-    if (canPickDirectory) {
-      const browse = button(t('handoff.browse'), 'browse', () => {
-        void host.pickDirectory().then((result) => {
-          // Cancel is not an error: the field keeps what the user typed.
-          if (!result.path) return;
-          handoffChoice = { ...handoffChoice, directory: result.path, directoryStatus: 'unknown' };
-          render();
-        }).catch(() => {});
-      });
-      browse.disabled = !canCancel(view);
-      directory.append(browse);
-    }
-    const picker = el('div');
-    pickerMount = picker;
-    fillDirectoryPicker(picker, view);
-    directory.append(picker);
-    if (handoffChoice.directoryStatus === 'missing') directory.append(el('div', 'error', t('handoff.directoryMissing')));
-    dialog.append(directory);
-
-    const model = el('div', 'field model');
-    model.append(el('span', '', t('handoff.model')));
-    if (modelOptions && modelOptions.length > 0) {
-      const select = document.createElement('select');
-      const fallback = document.createElement('option');
-      fallback.value = '';
-      fallback.textContent = t('handoff.modelDefault');
-      select.append(fallback);
-      for (const option of modelOptions) {
-        const item = document.createElement('option');
-        item.value = option.id;
-        item.textContent = `${option.providerName} — ${option.name}`;
-        item.title = item.textContent;
-        select.append(item);
-      }
-      select.value = handoffChoice.model ?? '';
-      select.disabled = !canCancel(view);
-      select.addEventListener('change', () => {
-        // Empty means "keep the host default": start-session must not receive ''.
-        handoffChoice = {
-          ...handoffChoice,
-          model: select.value || null,
-          modelStatus: select.value ? 'ok' : 'default',
-        };
-      });
-      model.append(select);
-    } else {
-      model.append(el('div', 'val', t('handoff.modelDefault')));
-    }
-    model.append(el('div', 'hint', t('handoff.modelHint')));
-    dialog.append(model);
+    const controller: ChoiceController = {
+      get: () => handoffChoice,
+      set: (next, rerender) => {
+        handoffChoice = next;
+        if (rerender) render();
+      },
+      disabled: !canCancel(view),
+    };
+    dialog.append(directoryField(
+      controller,
+      (mount) => { pickerMount = mount; },
+      () => { confirm.disabled = submitBlock(handoffChoice) !== null || !canCancel(view); },
+    ));
+    dialog.append(modelField(controller, modelOptions));
   }
 
   const footer = el('div', 'row end');
@@ -2792,6 +2896,345 @@ const renderWizard = (): void => {
   wizardNode = mask;
 };
 
+const groupFieldsDisabled = (view: GroupJoinState): boolean => view.phase === 'submitting' || view.retry !== null;
+
+const groupJoinEffects: GroupJoinEffects = {
+  directoryUsable,
+  create: async (request) => {
+    try {
+      return await host.startSession(request);
+    } catch {
+      return { sessionId: null, sent: 'skipped', directory: request.directory ?? '', failure: 'session-create-failed' };
+    }
+  },
+  bind: async (input) => {
+    try {
+      const body: JsonRow = {
+        memberId: input.memberId,
+        sessionId: input.sessionId,
+        directory: input.directory,
+        promptDispatched: input.promptDispatched,
+        rebind: input.rebind,
+        workspaceId: input.workspaceId,
+      };
+      const payload = await postJson('/group/bind', body);
+      return { ok: payload.ok !== false, code: jsonText(payload.code), message: jsonText(payload.message) };
+    } catch (err) {
+      return { ok: false, code: null, message: err instanceof Error ? err.message : String(err) };
+    }
+  },
+};
+
+const openGroupJoinDialog = (target: GroupJoinTarget): void => {
+  if (groupJoin?.phase === 'submitting') return;
+  clearTimeout(pollTimer);
+  groupJoinSeq += 1;
+  const id = groupJoinSeq;
+  groupJoin = {
+    id,
+    target,
+    phase: 'loading',
+    detail: null,
+    choice: { directory: target.directory, directoryStatus: 'unknown', model: null, modelStatus: 'default' },
+    modelOptions: null,
+    error: null,
+    retry: null,
+  };
+  groupPickerMount = null;
+  render();
+  void (async () => {
+    const [reply, models] = await Promise.all([
+      requestJson('POST', '/group/invite', { memberId: target.memberId, workspaceId: target.workspaceId })
+        .catch((): JsonRow => ({})),
+      readModelOptions(),
+    ]);
+    if (!groupJoin || groupJoin.id !== id) return;
+    const outcome = normalizeGroupInviteDetail(reply);
+    if (outcome.kind !== 'ok') {
+      groupJoin = {
+        ...groupJoin,
+        phase: 'failed',
+        error: `${t('group.loadFailed')}${handoffDiagnostic(outcome.code, outcome.message)}`,
+      };
+      render();
+      return;
+    }
+    groupJoin = { ...groupJoin, phase: 'shown', detail: outcome.detail, modelOptions: models };
+    render();
+  })().catch(() => {
+    if (groupJoin?.id === id) {
+      groupJoin = { ...groupJoin, phase: 'failed', error: t('group.loadFailed') };
+      render();
+    }
+  });
+};
+
+const closeGroupJoin = (): void => {
+  if (groupJoin?.phase === 'submitting') return;
+  groupJoin = null;
+  groupPickerMount = null;
+  render();
+  // schedule() stops while a dialog is open; refresh restarts the poll loop.
+  refreshWithTasks();
+};
+
+const submitGroupJoin = async (): Promise<void> => {
+  const current = groupJoin;
+  if (!current || current.phase !== 'shown' || !current.detail || current.retry) return;
+  if (submitBlock(current.choice) !== null) return;
+  groupJoin = { ...current, phase: 'submitting', error: null };
+  render();
+  try {
+    const outcome = await runGroupJoin({
+      detail: current.detail,
+      choice: current.choice,
+      rebind: current.target.rebind,
+    }, groupJoinEffects);
+    if (!groupJoin || groupJoin.id !== current.id) return;
+    if (outcome.ok) {
+      groupJoin = null;
+      groupPickerMount = null;
+      toast(t('group.done'), 'success');
+      refreshWithTasks();
+      // The join is bound, so the panel can hand the user over: this closes
+      // the panel, hence it runs after the state updates.
+      void host.openSession(outcome.sessionId).catch(() => {});
+      return;
+    }
+    const error = outcome.error;
+    if (error.kind === 'bind-failed') {
+      groupJoin = {
+        ...groupJoin,
+        phase: 'shown',
+        error: `${t('handoff.failureBind')}${handoffDiagnostic(error.code, error.message)}`,
+        retry: { sessionId: error.sessionId, directory: error.directory, rebind: current.target.rebind },
+      };
+    } else if (error.kind === 'prompt-not-sent') {
+      groupJoin = { ...groupJoin, phase: 'failed', error: t('handoff.promptNotSent'), retry: null };
+    } else if (error.kind === 'create-failed') {
+      groupJoin = {
+        ...groupJoin,
+        phase: 'failed',
+        error: error.failure === 'model-not-applied' ? t('handoff.failureModel') : t('handoff.failureCreate'),
+        retry: null,
+      };
+    } else if (error.kind === 'directory-missing') {
+      groupJoin = {
+        ...groupJoin,
+        phase: 'shown',
+        error: null,
+        choice: { ...groupJoin.choice, directoryStatus: 'missing' },
+        retry: null,
+      };
+    } else {
+      groupJoin = { ...groupJoin, phase: 'failed', error: t('group.invalidInvite'), retry: null };
+    }
+  } catch {
+    if (groupJoin?.id === current.id) {
+      groupJoin = { ...groupJoin, phase: 'shown', error: t('handoff.submitFailed'), retry: null };
+    }
+  } finally {
+    render();
+  }
+};
+
+const retryGroupBindCurrent = async (): Promise<void> => {
+  const current = groupJoin;
+  if (!current || current.phase !== 'shown' || !current.retry) return;
+  const retryInfo = current.retry;
+  groupJoin = { ...current, phase: 'submitting', error: null };
+  render();
+  try {
+    const result = await retryGroupBind({
+      memberId: current.target.memberId,
+      sessionId: retryInfo.sessionId,
+      directory: retryInfo.directory,
+      workspaceId: current.target.workspaceId,
+      rebind: retryInfo.rebind,
+      allowRebindOnConflict: true,
+    }, groupJoinEffects);
+    if (!groupJoin || groupJoin.id !== current.id) return;
+    if (result.ok) {
+      groupJoin = null;
+      groupPickerMount = null;
+      toast(t('group.done'), 'success');
+      refreshWithTasks();
+      // The join is bound, so the panel can hand the user over: this closes
+      // the panel, hence it runs after the state updates.
+      void host.openSession(retryInfo.sessionId).catch(() => {});
+      return;
+    }
+    groupJoin = {
+      ...groupJoin,
+      phase: 'shown',
+      error: `${t('handoff.failureBind')}${handoffDiagnostic(result.code, result.message)}`,
+    };
+  } catch {
+    if (groupJoin?.id === current.id) {
+      groupJoin = { ...groupJoin, phase: 'shown', error: t('handoff.submitFailed') };
+    }
+  } finally {
+    render();
+  }
+};
+
+const openGroupBindingSession = async (binding: GroupBinding): Promise<void> => {
+  try {
+    await host.openSession(binding.sessionId);
+  } catch (error) {
+    const code = error instanceof HostRequestError ? error.code : null;
+    if (code !== 'HOST_UNAVAILABLE') {
+      console.warn('openSession failed', error);
+      toast(t(code === 'NO_SESSION' || code === 'NOT_FOUND' ? 'tasks.openSessionNotFound' : 'tasks.openSessionFailed'), 'error');
+    }
+  }
+};
+
+const groupSectionsView = (): HTMLElement | null => {
+  const invitesVisible = !groupLists.invitesDisabled && groupLists.invites.length > 0;
+  const bindingsVisible = !groupLists.bindingsDisabled && groupLists.bindings.length > 0;
+  if (!invitesVisible && !bindingsVisible) return null;
+  const wrap = el('div', 'pgroups');
+
+  if (invitesVisible) {
+    const section = el('div', 'rgroup');
+    section.dataset.role = 'group-invites';
+    const head = el('div', 'sh');
+    head.append(el('span', 'sdot'), el('b', '', t('group.invitesTitle')), el('span', 'n', String(groupLists.invites.length)), el('span', 'rule'));
+    section.append(head);
+    for (const invite of groupLists.invites) {
+      const row = el('div', 'it');
+      row.dataset.role = 'group-invite';
+      const title = el('div', 't');
+      title.append(el('b', '', `${invite.memberName} · ${invite.groupName}`));
+      const workspaceName = invite.workspaceName.trim();
+      if (workspaceName) {
+        const tags = el('div', 'tags');
+        tags.append(el('span', 'tag', workspaceName));
+        title.append(tags);
+      }
+      row.append(title);
+      const meta = [invite.duty, invite.deviceName].filter((part) => Boolean(part));
+      if (meta.length > 0) row.append(el('div', 'm', meta.join(' · ')));
+      const acts = el('div', 'acts');
+      acts.append(button(t('group.join'), 'pri', () => {
+        openGroupJoinDialog({
+          memberId: invite.memberId,
+          workspaceId: invite.workspaceId,
+          rebind: false,
+          title: `${invite.memberName} · ${invite.groupName}`,
+          directory: '',
+        });
+      }));
+      row.append(acts);
+      section.append(row);
+    }
+    wrap.append(section);
+  }
+
+  if (bindingsVisible) {
+    const cards = groupBindings(groupLists.bindings);
+    const section = el('div', 'rgroup');
+    section.dataset.role = 'group-bindings';
+    const head = el('div', 'sh');
+    head.append(el('span', 'sdot'), el('b', '', t('group.bindingsTitle')), el('span', 'n', String(cards.length)), el('span', 'rule'));
+    section.append(head);
+    for (const card of cards) {
+      const cardEl = el('div', 'it');
+      cardEl.dataset.role = 'group-binding-card';
+      cardEl.dataset.groupId = card.groupId;
+      const groupLabel = card.groupName || groupBindingTitle(card.bindings[0]!);
+      const title = el('div', 't');
+      const titleText = el('b', '', groupLabel);
+      titleText.title = groupLabel;
+      title.append(titleText);
+      cardEl.append(title);
+      card.bindings.forEach((binding, index) => {
+        if (index > 0) cardEl.append(el('div', 'gsep'));
+        const row = el('div', 'grole');
+        row.dataset.role = 'group-binding';
+        const roleLabel = bindingRoleLabel(binding);
+        const name = el('span', 'gnm', roleLabel);
+        name.title = roleLabel;
+        const acts = el('div', 'acts');
+        acts.append(button(t('group.openSession'), 'pri', () => { void openGroupBindingSession(binding); }));
+        acts.append(button(t('group.rejoin'), '', () => {
+          openGroupJoinDialog({
+            memberId: binding.memberId,
+            workspaceId: binding.workspaceId,
+            rebind: true,
+            title: groupBindingTitle(binding),
+            directory: binding.directory.trim(),
+          });
+        }));
+        row.append(name, acts);
+        cardEl.append(row);
+      });
+      section.append(cardEl);
+    }
+    wrap.append(section);
+  }
+
+  return wrap;
+};
+
+const groupJoinDialog = (view: GroupJoinState): HTMLElement => {
+  const mask = el('div', 'mask');
+  mask.setAttribute('data-role', 'group-join');
+  const dialog = el('div', 'dlg');
+  dialog.append(el('h3', '', t(view.target.rebind ? 'group.rejoinTitle' : 'group.joinTitle')));
+
+  const summary = el('div', 'sum');
+  if (view.detail) {
+    summary.append(el('div', 'k', `${view.detail.memberName} · ${view.detail.groupName}`));
+    const meta = [view.detail.duty, view.detail.deviceName].filter((part) => Boolean(part));
+    if (meta.length > 0) summary.append(el('div', 'm', meta.join(' · ')));
+  } else {
+    summary.append(el('div', 'k', view.target.title));
+  }
+  dialog.append(summary);
+  if (view.error) dialog.append(el('div', 'error', view.error));
+  if (view.phase === 'loading') dialog.append(el('div', 'hint', t('group.loading')));
+
+  const busy = view.phase === 'submitting';
+  const retrying = view.retry !== null;
+  const primary = retrying
+    ? button(t('group.retryBind'), 'pri', () => { void retryGroupBindCurrent(); })
+    : button(t('group.confirm'), 'pri', () => { void submitGroupJoin(); });
+  primary.disabled = busy || (!retrying && submitBlock(view.choice) !== null);
+
+  if (view.detail) {
+    const controller: ChoiceController = {
+      get: () => (groupJoin?.id === view.id ? groupJoin.choice : view.choice),
+      set: (next, rerender) => {
+        if (!groupJoin || groupJoin.id !== view.id) return;
+        groupJoin = { ...groupJoin, choice: next };
+        if (rerender) render();
+      },
+      disabled: groupFieldsDisabled(view),
+    };
+    dialog.append(directoryField(
+      controller,
+      (mount) => { groupPickerMount = mount; },
+      () => {
+        if (busy || retrying) return;
+        primary.disabled = submitBlock(controller.get()) !== null || busy;
+      },
+    ));
+    dialog.append(modelField(controller, view.modelOptions));
+  }
+
+  const footer = el('div', 'row end');
+  const cancel = button(t('handoff.cancel'), '', closeGroupJoin);
+  cancel.disabled = busy;
+  footer.append(cancel);
+  if (view.detail) footer.append(primary);
+  dialog.append(footer);
+
+  mask.append(dialog);
+  return mask;
+};
+
 const openSessionTask = async (task: TaskItem, sessionId: string): Promise<void> => {
   openingTasks.add(task.taskId);
   render();
@@ -2848,6 +3291,8 @@ const render = (): void => {
     const problem = tasksProblem();
     if (problem) panel.append(el('div', 'error', problem));
     if (taskState.list) panel.append(tasksView(taskState.list, failuresById, preparingTasks, pendingDirectories, taskHandlers, activities));
+    const groups = groupSectionsView();
+    if (groups) panel.append(groups);
     if (confirmingStop) panel.append(el('div', 'hint', t('card.stopWarning')));
   }
 
@@ -2856,6 +3301,7 @@ const render = (): void => {
   panel.scrollTop = scrolled;
   if (handoff) panel.append(handoffDialog(handoff));
   if (retryTarget) panel.append(retryDirectoryDialog(retryTarget));
+  if (groupJoin) panel.append(groupJoinDialog(groupJoin));
   if (reloginConfirm) panel.append(reloginConfirmDialog());
   if (focused) root.querySelector<HTMLElement>(`[data-focus="${focused}"]`)?.focus();
 };
@@ -2925,6 +3371,7 @@ document.addEventListener('keydown', (event) => {
   if (reloginConfirm) { closeRelogin(); return; }
   if (handoff) { closeHandoff(); return; }
   if (retryTarget) closeRetry();
+  if (groupJoin) { closeGroupJoin(); return; }
   if (settingsOpen) collapseSettings(true);
 });
 

@@ -4,6 +4,7 @@ import { Icon } from '@/components/icon/Icon';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { findXuangeneTaskForSession } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
 import { openXuangenePanel } from '@/lib/guests/xuangene/openPanel';
+import { findXuangeneGroupBindingForSession, getXuangeneGroupBindings, subscribeXuangeneGroupBindings } from '@/lib/guests/xuangene/groupFeed';
 import { getXuangeneTasks, subscribeXuangeneTasks } from '@/lib/guests/xuangene/taskFeed';
 import {
   openXuangenePlatformUrl,
@@ -35,27 +36,59 @@ export const XuangeneCollabButton: React.FC<XuangeneCollabButtonProps> = React.m
 }) => {
   const { t } = useI18n();
   const snapshot = React.useSyncExternalStore(subscribeXuangeneTasks, getXuangeneTasks);
+  const groupBindings = React.useSyncExternalStore(subscribeXuangeneGroupBindings, getXuangeneGroupBindings);
+  if (!sessionId) return null;
   const task = findXuangeneTaskForSession(snapshot.section, sessionId);
-  const issueId = task?.issueId;
-  const workspaceId = task?.workspaceId;
-  if (!sessionId || !task || !issueId || !workspaceId) return null;
+  const taskMatch = task && task.issueId && task.workspaceId
+    ? { task, issueId: task.issueId, workspaceId: task.workspaceId }
+    : null;
+  const groupMatch = taskMatch ? null : findXuangeneGroupBindingForSession(groupBindings, sessionId);
+  if (!taskMatch && !groupMatch) return null;
 
   const label = t('chat.xuangeneCollab.tooltip');
   const handleClick = () => {
+    if (taskMatch) {
+      useXuangeneWorkspaceStore.getState().setCollabOrigin({
+        sessionId,
+        directory: directory ?? null,
+        issueId: taskMatch.issueId,
+        workspaceId: taskMatch.workspaceId,
+        taskId: taskMatch.task.taskId,
+        projectGroup: null,
+      });
+      openXuangenePanel(directory ?? null);
+      void (async () => {
+        try {
+          const origin = await resolveXuangenePlatformOrigin();
+          const params = new URLSearchParams({ issueId: taskMatch.issueId, workspaceId: taskMatch.workspaceId });
+          if (taskMatch.task.taskId) params.set('taskId', taskMatch.task.taskId);
+          await openXuangenePlatformUrl(`${origin}/kf-collab?${params.toString()}`, origin);
+        } catch {
+          // Best-effort shortcut: never throw inside the composer.
+        }
+      })();
+      return;
+    }
+    if (!groupMatch) return;
+    const projectGroup = {
+      groupId: groupMatch.groupId,
+      memberId: groupMatch.memberId,
+      workspaceId: groupMatch.workspaceId,
+    };
     useXuangeneWorkspaceStore.getState().setCollabOrigin({
       sessionId,
       directory: directory ?? null,
-      issueId,
-      workspaceId,
-      taskId: task.taskId,
+      issueId: null,
+      workspaceId: null,
+      taskId: null,
+      projectGroup,
     });
     openXuangenePanel(directory ?? null);
     void (async () => {
       try {
         const origin = await resolveXuangenePlatformOrigin();
-        const params = new URLSearchParams({ issueId, workspaceId });
-        if (task.taskId) params.set('taskId', task.taskId);
-        await openXuangenePlatformUrl(`${origin}/kf-collab?${params.toString()}`, origin);
+        const params = new URLSearchParams({ ...projectGroup });
+        await openXuangenePlatformUrl(`${origin}/kf-group-collab?${params.toString()}`, origin);
       } catch {
         // Best-effort shortcut: never throw inside the composer.
       }

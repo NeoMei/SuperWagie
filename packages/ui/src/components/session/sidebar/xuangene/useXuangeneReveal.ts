@@ -1,6 +1,8 @@
 import React from 'react';
 
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
+import type { Session } from '@/lib/opencode/model';
+import { isXuangeneProjectGroupSession } from '@/lib/guests/xuangene/projectGroupSession';
 import { useUIStore } from '@/stores/useUIStore';
 
 import {
@@ -14,7 +16,7 @@ import {
 export const XUANGENE_REVEAL_PENDING_MS = 5000;
 
 type XuangeneRevealRow = { rowKey: string; token: number };
-type XuangeneHighlight = { taskId: string; token: number };
+type XuangeneHighlight = { taskId: string; token: number } | { sessionId: string; token: number };
 
 type XuangeneRevealState = {
   xuangeneReveal: XuangeneRevealRow | null;
@@ -32,6 +34,7 @@ export const useXuangeneReveal = (
   xuangene: XgSidebarSection | null,
   showsXuangene: boolean,
   setCollapsedXuangene: React.Dispatch<React.SetStateAction<Set<string>>>,
+  sessionById?: ReadonlyMap<string, Session>,
 ): XuangeneRevealState => {
   const revealRequest = React.useSyncExternalStore(subscribeXuangeneReveal, getXuangeneReveal, getXuangeneReveal);
   const isSidebarOpen = useUIStore((state) => state.isSidebarOpen);
@@ -59,11 +62,15 @@ export const useXuangeneReveal = (
       abandon();
       return;
     }
-    const target = xuangeneRevealTarget(xuangene, revealRequest.sessionId);
+    const session = sessionById?.get(revealRequest.sessionId);
+    const target = xuangeneRevealTarget(xuangene, revealRequest.sessionId, session ? {
+      directory: session.directory,
+      projectGroup: isXuangeneProjectGroupSession(session),
+    } : null);
     // Not a Xuangene session any more, or deleted locally: only the session opens.
     if (!target) {
-      // The task snapshot can trail the session switch: retry as snapshots
-      // arrive instead of dropping the ask on the first miss.
+      // The task or session snapshot can trail the session switch: retry as
+      // snapshots arrive instead of dropping the ask on the first miss.
       if (pending.current?.seq !== revealRequest.seq) {
         clearPending();
         const timer = globalThis.setTimeout(() => {
@@ -87,8 +94,10 @@ export const useXuangeneReveal = (
       return next;
     });
     setXuangeneReveal({ rowKey: target.rowKey, token: revealRequest.seq });
-    setXuangeneHighlight({ taskId: target.taskId, token: revealRequest.seq });
-  }, [revealRequest, isSidebarOpen, setCollapsedXuangene, showsXuangene, xuangene, clearPending]);
+    setXuangeneHighlight('taskId' in target
+      ? { taskId: target.taskId, token: revealRequest.seq }
+      : { sessionId: target.sessionId, token: revealRequest.seq });
+  }, [revealRequest, isSidebarOpen, setCollapsedXuangene, showsXuangene, xuangene, sessionById, clearPending]);
 
   // Two seconds, restarted by a second ask for the same row.
   React.useEffect(() => {

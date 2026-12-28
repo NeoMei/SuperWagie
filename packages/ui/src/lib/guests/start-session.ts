@@ -54,9 +54,15 @@ type StartGuestSessionPlan =
       text?: string;
     };
 
-export const guestSessionTitle = (request: StartSessionRequest): string => (
-  `${request.id} ${request.title}`.trim()
+const isDataRow = (value: JsonValue | undefined): value is { [key: string]: JsonValue } => (
+  value !== null && value !== undefined && Object.getPrototypeOf(value) === Object.prototype
 );
+
+export const guestSessionTitle = (request: StartSessionRequest): string => {
+  const xuangene = request.metadata?.openchamber?.xuangene;
+  if (isDataRow(xuangene) && xuangene.projectGroup) return request.title.trim();
+  return `${request.id} ${request.title}`.trim();
+};
 
 export const guestWorktreeBranch = (id: string, kind: 'issue' | 'pull'): string => {
   const slug = id.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
@@ -117,10 +123,6 @@ export const modelVerdict = (
   if (actual === `${fallback.providerID}/${fallback.modelID}`) return 'rolled-back';
   return 'alias-or-third';
 };
-
-const isDataRow = (value: JsonValue | undefined): value is { [key: string]: JsonValue } => (
-  value !== null && value !== undefined && Object.getPrototypeOf(value) === Object.prototype
-);
 
 /**
  * Only `openchamber.xuangene.*` reaches the created session. Anything else is

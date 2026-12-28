@@ -153,9 +153,21 @@ export const createWorkNamer = ({
 
     const root = await findTaskRoot(session);
     const current = asText(root.title);
+    const branchKept = asText(rawBranch) ? BRANCH_KEPT : {};
+    // A project-group session's title is its member identity (`[group]role`),
+    // which the user relies on to find it in the sidebar; the agent must not name it.
+    if (openchamberOf(root).xuangene?.projectGroup) {
+      return {
+        task: 'session',
+        sessionId: root.id,
+        title: current,
+        named: false,
+        reason: 'This session is a Xuangene project-group session; its title is its group and role name, keep it.',
+        ...branchKept,
+      };
+    }
     const recorded = readWorkTitle(root);
     // The user named it, here or by renaming the session after the agent did.
-    const branchKept = asText(rawBranch) ? BRANCH_KEPT : {};
     if (recorded && (recorded.by === 'user' || recorded.title !== current)) {
       return { task: 'session', sessionId: root.id, title: current, named: false, reason: 'The user named this task; keep their name.', ...branchKept };
     }

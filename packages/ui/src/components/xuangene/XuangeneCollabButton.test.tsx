@@ -55,6 +55,25 @@ mock.module('@/lib/guests/xuangene/taskFeed', () => ({
   },
 }));
 
+type GroupBindingStub = {
+  groupId: string;
+  memberId: string;
+  workspaceId: string;
+  sessionId: string;
+};
+let groupSnapshot: GroupBindingStub[] = [];
+const groupListeners = new Set<() => void>();
+mock.module('@/lib/guests/xuangene/groupFeed', () => ({
+  getXuangeneGroupBindings: () => groupSnapshot,
+  subscribeXuangeneGroupBindings: (listener: () => void) => {
+    groupListeners.add(listener);
+    return () => groupListeners.delete(listener);
+  },
+  findXuangeneGroupBindingForSession: (bindings: GroupBindingStub[], sessionId: string | null) => (
+    sessionId === null ? null : bindings.find((binding) => binding.sessionId === sessionId) ?? null
+  ),
+}));
+
 const panelCalls: Array<string | null> = [];
 let panelReturnsNull = false;
 mock.module('@/lib/guests/xuangene/openPanel', () => ({
@@ -84,6 +103,7 @@ beforeEach(async () => {
   document.body.appendChild(container);
   root = createRoot(container);
   feedSnapshot = { section: buildSection([{ taskId: 'task-1' }]), pending: 0, revision: 1 };
+  groupSnapshot = [];
   panelCalls.length = 0;
   panelReturnsNull = false;
   browser.localStorage.clear();
@@ -107,6 +127,8 @@ afterEach(async () => {
   fetchSpy?.mockRestore();
   fetchSpy = null;
   feedListeners.clear();
+  groupListeners.clear();
+  groupSnapshot = [];
   resetXuangeneWorkspaceStoreForTests();
 });
 
@@ -176,6 +198,7 @@ describe('XuangeneCollabButton', () => {
 
     expect(useXuangeneWorkspaceStore.getState().collabOrigin).toEqual({
       sessionId: 'ses_xg', directory: '/repo/a', issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1',
+      projectGroup: null,
     });
     expect(panelCalls).toEqual(['/repo/a']);
     expect(useXuangeneWorkspaceStore.getState().segment).toBe('platform');
@@ -193,9 +216,68 @@ describe('XuangeneCollabButton', () => {
 
     expect(useXuangeneWorkspaceStore.getState().collabOrigin).toEqual({
       sessionId: 'ses_xg', directory: null, issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1',
+      projectGroup: null,
     });
     expect(panelCalls).toEqual([null]);
     expect(useXuangeneWorkspaceStore.getState().platformRequest?.url)
       .toBe(`${ORIGIN}/kf-collab?issueId=iss-1&workspaceId=ws-1&taskId=task-1`);
+  });
+
+  test('a task match wins over a group binding for the same session', async () => {
+    groupSnapshot = [{ groupId: 'grp-1', memberId: 'mem-1', workspaceId: 'ws-9', sessionId: 'ses_xg' }];
+    await mountButton();
+    await act(async () => {
+      findButton()?.click();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(useXuangeneWorkspaceStore.getState().collabOrigin).toEqual({
+      sessionId: 'ses_xg', directory: '/repo/a', issueId: 'iss-1', workspaceId: 'ws-1', taskId: 'task-1',
+      projectGroup: null,
+    });
+    expect(useXuangeneWorkspaceStore.getState().platformRequest?.url)
+      .toBe(`${ORIGIN}/kf-collab?issueId=iss-1&workspaceId=ws-1&taskId=task-1`);
+  });
+
+  test('group binding path records group origin with null task fields and opens /kf-group-collab', async () => {
+    feedSnapshot = { section: null, pending: 0, revision: 1 };
+    groupSnapshot = [{ groupId: 'grp-1', memberId: 'mem-7', workspaceId: 'ws-9', sessionId: 'ses_group' }];
+    await mountButton({ sessionId: 'ses_group' });
+    await act(async () => {
+      findButton()?.click();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+
+    expect(useXuangeneWorkspaceStore.getState().collabOrigin).toEqual({
+      sessionId: 'ses_group',
+      directory: '/repo/a',
+      issueId: null,
+      workspaceId: null,
+      taskId: null,
+      projectGroup: { groupId: 'grp-1', memberId: 'mem-7', workspaceId: 'ws-9' },
+    });
+    expect(panelCalls).toEqual(['/repo/a']);
+    expect(useXuangeneWorkspaceStore.getState().segment).toBe('platform');
+    expect(useXuangeneWorkspaceStore.getState().platformRequest?.url)
+      .toBe(`${ORIGIN}/kf-group-collab?groupId=grp-1&memberId=mem-7&workspaceId=ws-9`);
+  });
+
+  test('renders nothing when neither a task nor a group binding matches', async () => {
+    feedSnapshot = { section: null, pending: 0, revision: 1 };
+    groupSnapshot = [{ groupId: 'grp-1', memberId: 'mem-7', workspaceId: 'ws-9', sessionId: 'ses_other' }];
+    await mountButton({ sessionId: 'ses_plain' });
+    expect(findButton()).toBeNull();
+  });
+
+  test('updates visibility when the group binding snapshot changes and keeps hooks order', async () => {
+    feedSnapshot = { section: null, pending: 0, revision: 1 };
+    groupSnapshot = [];
+    await mountButton({ sessionId: 'ses_group' });
+    expect(findButton()).toBeNull();
+
+    await act(async () => {
+      groupSnapshot = [{ groupId: 'grp-1', memberId: 'mem-7', workspaceId: 'ws-9', sessionId: 'ses_group' }];
+      for (const listener of groupListeners) listener();
+    });
+    expect(findButton()).not.toBeNull();
   });
 });

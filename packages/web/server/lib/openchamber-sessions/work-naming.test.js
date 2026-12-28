@@ -63,6 +63,50 @@ describe('work.name', () => {
     expect(await renamedLater.namer.name({ sessionId: 's', title: 'Agent 2' })).toMatchObject({ named: false, title: 'Renamed' });
   });
 
+  it('keeps a project-group session title on the root and its review and fork children', async () => {
+    const projectGroup = { groupId: 'g1', memberId: 'm1', workspaceId: 'w1' };
+    const { namer, records, renameSession, updateMetadata } = setup({
+      sessions: [
+        {
+          id: 'root',
+          title: '[quukk项目组a]开发工程师',
+          location: { directory: '/repo' },
+          metadata: { openchamber: { xuangene: { projectGroup } } },
+        },
+        { id: 'review', title: 'Review', location: { directory: '/repo' }, metadata: { openchamber: { kind: 'review', originalSessionID: 'root' } } },
+        { id: 'fork', title: 'Fork', location: { directory: '/repo' }, fork: { sessionID: 'root' } },
+      ],
+    });
+
+    for (const sessionId of ['root', 'review', 'fork']) {
+      expect(await namer.name({ sessionId, title: '郑州旅游推荐页' })).toMatchObject({
+        task: 'session',
+        sessionId: 'root',
+        title: '[quukk项目组a]开发工程师',
+        named: false,
+        reason: expect.stringContaining('project-group'),
+      });
+    }
+    expect(renameSession).not.toHaveBeenCalled();
+    expect(updateMetadata).not.toHaveBeenCalled();
+    expect(records.get('root').title).toBe('[quukk项目组a]开发工程师');
+    expect(records.get('root').metadata.openchamber.workTitle).toBeUndefined();
+  });
+
+  it('leaves an ordinary session or a null projectGroup nameable by the agent', async () => {
+    const ordinary = setup({
+      sessions: [{ id: 's', title: 'Untitled', location: { directory: '/repo' } }],
+    });
+    expect(await ordinary.namer.name({ sessionId: 's', title: 'Login fix' })).toMatchObject({ title: 'Login fix', named: true });
+    expect(ordinary.records.get('s').metadata.openchamber.workTitle).toEqual({ title: 'Login fix', by: 'agent' });
+
+    const nullGroup = setup({
+      sessions: [{ id: 's', title: 'Untitled', location: { directory: '/repo' }, metadata: { openchamber: { xuangene: { projectGroup: null } } } }],
+    });
+    expect(await nullGroup.namer.name({ sessionId: 's', title: 'Login fix' })).toMatchObject({ title: 'Login fix', named: true });
+    expect(nullGroup.renameSession).toHaveBeenCalledWith('s', 'Login fix', '/repo');
+  });
+
   it('stops at an origin in another folder and refuses an empty title', async () => {
     const { namer, renameSession } = setup({
       sessions: [

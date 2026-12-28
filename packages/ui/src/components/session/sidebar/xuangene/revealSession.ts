@@ -2,7 +2,7 @@
 // asks, the project list answers. The request keeps a number so asking twice for
 // one session is two requests, not a repeated state.
 import {
-  xuangeneFolderKey, xuangeneGroupTasks, type XgParsedTasks,
+  xuangeneFolderKey, xuangeneFolders, xuangeneGroupTasks, type XgParsedTasks,
 } from './xuangeneSidebarModel';
 
 type XuangeneRevealRequest = {
@@ -11,12 +11,25 @@ type XuangeneRevealRequest = {
   seq: number;
 };
 
-type XuangeneRevealTarget = {
-  taskId: string;
-  /** The virtual list's row key. */
-  rowKey: string;
-  /** The collapse key of the task's directory. */
-  folderKey: string;
+type XuangeneRevealTarget =
+  | {
+    taskId: string;
+    /** The virtual list's row key. */
+    rowKey: string;
+    /** The collapse key of the task's directory. */
+    folderKey: string;
+  }
+  | {
+    sessionId: string;
+    /** Matches appendTrees' key for a local session row: `${folderKey}:session:${sessionId}`. */
+    rowKey: string;
+    folderKey: string;
+  };
+
+type XuangeneRevealSession = {
+  directory: string | null;
+  /** Session metadata carries `openchamber.xuangene.projectGroup`; its directory gets a synthetic folder. */
+  projectGroup?: boolean;
 };
 
 let current: XuangeneRevealRequest | null = null;
@@ -44,16 +57,28 @@ export const subscribeXuangeneReveal = (listener: () => void): (() => void) => {
 export const xuangeneRevealTarget = (
   section: XgParsedTasks | null,
   sessionId: string,
+  session?: XuangeneRevealSession | null,
 ): XuangeneRevealTarget | null => {
   if (!section || section.kind !== 'groups') return null;
   const task = section.groups
     .filter((group) => group.id !== 'pending')
     .flatMap((group) => xuangeneGroupTasks(group))
     .find((entry) => entry.sessionId === sessionId);
-  if (!task) return null;
+  if (task) {
+    return {
+      taskId: task.taskId,
+      rowKey: `xuangene:task:${task.taskId}`,
+      folderKey: xuangeneFolderKey(task.directory ?? ''),
+    };
+  }
+  const directory = session?.directory?.trim();
+  if (!directory) return null;
+  const folderKey = xuangeneFolderKey(directory);
+  const inTaskFolder = xuangeneFolders(section).some((folder) => folder.key === folderKey);
+  if (!inTaskFolder && !session?.projectGroup) return null;
   return {
-    taskId: task.taskId,
-    rowKey: `xuangene:task:${task.taskId}`,
-    folderKey: xuangeneFolderKey(task.directory ?? ''),
+    sessionId,
+    rowKey: `${folderKey}:session:${sessionId}`,
+    folderKey,
   };
 };

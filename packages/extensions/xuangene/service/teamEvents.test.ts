@@ -7,7 +7,7 @@ import path from 'node:path';
 import { jsonText, type JsonRow, type JsonValue } from '../shared/json.ts';
 import {
   clampWait, createTeamEventsClient, interpretTeamEventsStatus, readDaemonStatus, readTeamEventsToken,
-  teamEventsHttpRequest, type TeamEventsDeps, type TeamEventsHttpReply, type TeamEventsRequest,
+  teamEventsHttpRequest, type TeamEventsClientOptions, type TeamEventsDeps, type TeamEventsHttpReply, type TeamEventsRequest,
 } from './teamEvents.ts';
 
 const TOKEN_FILE = path.resolve('team-events.token');
@@ -21,6 +21,15 @@ const statusOf = (teamEvents: JsonRow | null = {
 }): JsonRow => (teamEvents === null ? {} : { team_events: teamEvents });
 
 const okStatus = statusOf();
+
+const groupStatusOf = (groupEvents: JsonRow | null = {
+  enabled: true,
+  state: 'ok',
+  url: 'http://127.0.0.1:19514',
+  token_file: TOKEN_FILE,
+}): JsonRow => (groupEvents === null ? {} : { group_events: groupEvents });
+
+const okGroupStatus = groupStatusOf();
 
 const jsonResponse = (status: number, body: JsonValue, headers: Record<string, string> = {}): TeamEventsHttpReply => ({
   kind: 'response',
@@ -54,6 +63,7 @@ const makeClient = (options: {
   readToken?: (file: string) => Promise<string | null>;
   request?: TeamEventsRequest;
   random?: () => number;
+  clientOptions?: TeamEventsClientOptions;
 } = {}) => {
   const requests: { url: URL; headers: Record<string, string>; timeoutMs: number }[] = [];
   const request: TeamEventsRequest = options.request ?? (async (url, headers, timeoutMs) => {
@@ -70,7 +80,7 @@ const makeClient = (options: {
     },
   };
   if (options.random) deps.random = options.random;
-  const client = createTeamEventsClient(deps);
+  const client = createTeamEventsClient(deps, options.clientOptions);
   return { client, requests };
 };
 
@@ -568,5 +578,76 @@ describe('createTeamEventsClient unavailable states', () => {
 
   test('teamEventsHttpRequest 已导出且保持回环直连形状', () => {
     expect(teamEventsHttpRequest).toBeDefined();
+  });
+});
+
+describe('group_events status and client options', () => {
+  test('group_events key is read from status or payload; team_events block is not a fallback', () => {
+    expect(interpretTeamEventsStatus(groupStatusOf(), 'group_events')).toEqual({
+      state: 'ok',
+      baseUrl: new URL('http://127.0.0.1:19514'),
+      tokenFile: TOKEN_FILE,
+    });
+    expect(interpretTeamEventsStatus({
+      payload: { group_events: { enabled: true, state: 'ok', url: 'http://localhost:19514', token_file: TOKEN_FILE } },
+    }, 'group_events')).toMatchObject({ state: 'ok' });
+    expect(interpretTeamEventsStatus(okStatus, 'group_events')).toEqual({ state: 'disabled' });
+    expect(interpretTeamEventsStatus({}, 'group_events')).toEqual({ state: 'disabled' });
+    expect(interpretTeamEventsStatus(null, 'group_events')).toEqual({ state: 'disabled' });
+  });
+
+  test('group state disabled/unavailable and bad url/token_file map as expected', () => {
+    expect(interpretTeamEventsStatus(groupStatusOf({ enabled: false, state: 'disabled' }), 'group_events'))
+      .toEqual({ state: 'disabled' });
+    expect(interpretTeamEventsStatus(groupStatusOf({ enabled: true, state: 'disabled' }), 'group_events'))
+      .toEqual({ state: 'disabled' });
+    expect(interpretTeamEventsStatus(groupStatusOf({ enabled: true, state: 'unavailable' }), 'group_events'))
+      .toEqual({ state: 'unavailable' });
+    for (const bad of [
+      { enabled: true, state: 'ok', url: 'http://192.168.1.9:19514', token_file: TOKEN_FILE },
+      { enabled: true, state: 'ok', url: 'http://127.0.0.1:19514', token_file: 'group-events.token' },
+      { enabled: true, state: 'ok', url: 'http://127.0.0.1:19514' },
+    ]) {
+      expect(interpretTeamEventsStatus(groupStatusOf(bad), 'group_events')).toEqual({ state: 'unavailable' });
+    }
+  });
+
+  test('group client uses group_events status and /kf/group/events path, token stays out of results', async () => {
+    const { client, requests } = makeClient({
+      readStatus: async () => okGroupStatus,
+      clientOptions: { statusKey: 'group_events', path: '/kf/group/events' },
+      request: async () => jsonResponse(200, { cursor: 'g1', events: [eventRow({ messageId: 'gmsg_1' })] }),
+    });
+    const result = await client.poll({ after: null, wait: 8000 });
+    expect(requests[0]?.url.pathname).toBe('/kf/group/events');
+    expect(requests[0]?.url.searchParams.get('wait')).toBe('8000');
+    expect(requests[0]?.headers).toEqual({ Authorization: `Bearer ${SECRET}`, Accept: 'application/json' });
+    expect(result.busy).toBe(false);
+    if (!result.busy) {
+      expect(result.body.state).toBe('ok');
+      expect(result.body.cursor).toBe('g1');
+      expect(result.body.events).toHaveLength(1);
+      expect(result.body.events[0]?.messageId).toBe('gmsg_1');
+      expect(result.body.events[0]?.sessionId).toBe('ses_1');
+    }
+    expect(JSON.stringify(result)).not.toContain(SECRET);
+  });
+
+  test('missing group_events block is disabled and never calls daemon; default client still uses team_events', async () => {
+    const groupClient = makeClient({
+      readStatus: async () => okStatus,
+      clientOptions: { statusKey: 'group_events', path: '/kf/group/events' },
+    });
+    expect(await groupClient.client.poll({ after: 'c0', wait: 100 })).toEqual({
+      busy: false,
+      body: { ok: true, cursor: 'c0', events: [], state: 'disabled' },
+    });
+    expect(groupClient.requests).toHaveLength(0);
+
+    const defaultClient = makeClient();
+    const result = await defaultClient.client.poll({ after: null, wait: 100 });
+    expect(result.busy).toBe(false);
+    if (!result.busy) expect(result.body.cursor).toBe('c1');
+    expect(defaultClient.requests[0]?.url.pathname).toBe('/kf/team/events');
   });
 });

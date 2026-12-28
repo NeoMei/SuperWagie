@@ -13,7 +13,7 @@ import { countSessionTreeQueryMatches } from './recent/activitySections';
 import { EMPTY_MULTI_RUN_INDEX, type MultiRunIndex, type MultiRunSummary } from '@/lib/multirun/runs';
 import { categoryOfProjectPath, WORK_CATEGORIES, type WorkCategory, type WorkCategoryHeaderKey } from '@/lib/creation';
 import {
-  XUANGENE_HEADER_KEY, xuangeneFolders,
+  XUANGENE_HEADER_KEY, xuangeneFolderKey, xuangeneFolders,
   type XgSidebarMessageId, type XgSidebarSection, type XgSidebarTask,
 } from './xuangene/xuangeneSidebarModel';
 import type { VisibleSidebarSection } from './sections/sectionMembership';
@@ -202,6 +202,11 @@ export type SessionSidebarRowModelArgs = {
   xuangene?: XgSidebarSection | null;
   /** Collapse store keys for the Xuangene headers and directories. */
   collapsedXuangene?: ReadonlySet<string>;
+  /**
+   * Active root session nodes by `normalizePath(session.directory)`, shown
+   * under the Xuangene folder of their directory.
+   */
+  xuangeneLocalNodesByDirectory?: ReadonlyMap<string, readonly SessionNode[]>;
   /** Ordered builtin and custom sidebar sections with resolved membership. */
   sidebarSections?: {
     visible: readonly VisibleSidebarSection[];
@@ -328,6 +333,14 @@ type FolderProjection = {
   scopeDirectory: string | null;
   ownerKey: string | null;
   nodes: readonly SessionNode[];
+};
+
+/** A project-group session carries the group identity the host writes at creation. */
+const isXuangeneProjectGroupSession = (session: Session): boolean => {
+  // SAFETY: the host writes `openchamber.xuangene.projectGroup` as a truthy
+  // object on project-group sessions; reading its presence is all this needs.
+  const openchamber = session.metadata?.openchamber as { xuangene?: { projectGroup?: unknown } } | undefined;
+  return Boolean(openchamber?.xuangene?.projectGroup);
 };
 
 type IndexedSessionNodes = {
@@ -845,11 +858,28 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
   // A directory with Xuangene tasks lives in the Xuangene block only; its
   // project section is not drawn beside it. Search keeps the project section
   // because the Xuangene block is hidden while searching.
-  const xuangeneDedupedDirectories = new Set<string>(
-    !search && categoryMode && args.xuangene?.kind === 'groups'
+  // The same holds for a directory with a project-group session but no task
+  // folder: it gets a synthetic folder of its own there.
+  const xuangeneLocalNodesByDirectory = args.xuangeneLocalNodesByDirectory;
+  const xuangeneLocalDirectories = xuangeneLocalNodesByDirectory
+    ? [...xuangeneLocalNodesByDirectory].flatMap(([directory, nodes]) => (
+      directory && nodes.some((node) => !node.session.time?.archived && isXuangeneProjectGroupSession(node.session))
+        ? [directory]
+        : []
+    ))
+    : [];
+  const xuangeneTaskFolderDirectories = new Set(
+    args.xuangene?.kind === 'groups'
       ? xuangeneFolders(args.xuangene)
         .map((folder) => normalizePath(folder.directory))
         .filter((directory): directory is string => Boolean(directory))
+      : [],
+  );
+  const xuangeneSyntheticFolderDirectories = xuangeneLocalDirectories
+    .filter((directory) => !xuangeneTaskFolderDirectories.has(directory));
+  const xuangeneDedupedDirectories = new Set<string>(
+    !search && categoryMode && args.xuangene?.kind === 'groups'
+      ? [...xuangeneTaskFolderDirectories, ...xuangeneSyntheticFolderDirectories]
       : [],
   );
 
@@ -894,7 +924,47 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
         projectSectionsByDirectory.set(directory, projectSection);
       }
     }
+    const appendLocalSessions = (
+      containerKey: string,
+      folderDirectory: string,
+      normalizedDirectory: string,
+      excludedSessionIds: ReadonlySet<string>,
+    ): void => {
+      const localNodesById = new Map<string, SessionNode>();
+      for (const node of xuangeneLocalNodesByDirectory?.get(normalizedDirectory) ?? []) {
+        const session = node.session;
+        if (session.time?.archived) continue;
+        if (normalizePath(session.directory) !== normalizedDirectory) continue;
+        if (excludedSessionIds.has(session.id) || isMovedToZone(session.id)) continue;
+        if (!localNodesById.has(session.id)) localNodesById.set(session.id, node);
+      }
+      const localNodes = [...localNodesById.values()]
+        .sort((left, right) => compareNodes(left, right, pinned, args.sessionOrderIndex));
+      if (localNodes.length === 0) return;
+      const indexed = indexNodes(localNodes);
+      const selectionPoolOffset = selectionDescendantIds.length;
+      selectionDescendantIds.push(...indexed.preorderIds);
+      for (const [id, session] of indexed.sessionsById) sessionById.set(id, session);
+      const projectId = projectSectionsByDirectory.get(normalizedDirectory)?.project.id ?? null;
+      const ownerKey = getSessionFolderOwnerKey(projectId, folderDirectory);
+      appendSessions({
+        nodes: localNodes,
+        containerKey,
+        projectId,
+        groupDirectory: folderDirectory,
+        ownerKey,
+        selectionScopeKey: ownerKey,
+        archived: false,
+        renderContext: 'project',
+        indexedNodes: indexed,
+        selectionPoolOffset,
+        baseDepth: 0,
+      });
+    };
+    const taskFolderDirectories = new Set<string>();
     for (const folder of folders) {
+      const normalizedDirectory = normalizePath(folder.directory);
+      if (normalizedDirectory) taskFolderDirectories.add(normalizedDirectory);
       const folderCollapsed = collapsed.has(folder.key);
       push({
         kind: 'xuangene-folder', key: keyFor(folder.key), estimateSize: HEADER_ESTIMATE,
@@ -902,49 +972,34 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
         count: folder.tasks.length, collapsed: folderCollapsed, tasks: folder.tasks,
       });
       if (folderCollapsed) continue;
-      const normalizedDirectory = normalizePath(folder.directory);
-      const projectSection = normalizedDirectory ? projectSectionsByDirectory.get(normalizedDirectory) : undefined;
-      if (projectSection && normalizedDirectory) {
+      if (normalizedDirectory) {
         const taskSessionIds = new Set(folder.tasks.flatMap((task) => (task.sessionId ? [task.sessionId] : [])));
-        const localNodesById = new Map<string, SessionNode>();
-        for (const group of projectSection.groups) {
-          if (group.isArchivedBucket) continue;
-          for (const node of group.sessions) {
-            const session = node.session;
-            if (session.time?.archived) continue;
-            if (normalizePath(session.directory) !== normalizedDirectory) continue;
-            if (taskSessionIds.has(session.id) || isMovedToZone(session.id)) continue;
-            if (!localNodesById.has(session.id)) localNodesById.set(session.id, node);
-          }
-        }
-        const localNodes = [...localNodesById.values()]
-          .sort((left, right) => compareNodes(left, right, pinned, args.sessionOrderIndex));
-        if (localNodes.length > 0) {
-          const indexed = indexNodes(localNodes);
-          const selectionPoolOffset = selectionDescendantIds.length;
-          selectionDescendantIds.push(...indexed.preorderIds);
-          for (const [id, session] of indexed.sessionsById) sessionById.set(id, session);
-          const ownerKey = getSessionFolderOwnerKey(projectSection.project.id, folder.directory);
-          appendSessions({
-            nodes: localNodes,
-            containerKey: folder.key,
-            projectId: projectSection.project.id,
-            groupDirectory: folder.directory,
-            ownerKey,
-            selectionScopeKey: ownerKey,
-            archived: false,
-            renderContext: 'project',
-            indexedNodes: indexed,
-            selectionPoolOffset,
-            baseDepth: 0,
-          });
-        }
+        appendLocalSessions(folder.key, folder.directory, normalizedDirectory, taskSessionIds);
       }
       for (const task of folder.tasks) {
         push({
           kind: 'xuangene-task', key: keyFor(`xuangene:task:${task.taskId}`), estimateSize: SESSION_ESTIMATE,
           task, workspaceLabel: labelWorkspace ? task.workspaceName : null,
         });
+      }
+    }
+    // A directory without a task folder still lists its project-group
+    // sessions under a folder of its own, open by default.
+    if (xuangeneLocalNodesByDirectory) {
+      for (const [normalizedDirectory, nodes] of xuangeneLocalNodesByDirectory) {
+        if (!normalizedDirectory || taskFolderDirectories.has(normalizedDirectory)) continue;
+        if (!nodes.some((node) => !node.session.time?.archived && isXuangeneProjectGroupSession(node.session))) continue;
+        const directory = nodes.find((node) => (
+          Boolean(node.session.directory) && normalizePath(node.session.directory) === normalizedDirectory
+        ))?.session.directory ?? normalizedDirectory;
+        const folderKey = xuangeneFolderKey(directory);
+        const folderCollapsed = collapsed.has(folderKey);
+        push({
+          kind: 'xuangene-folder', key: keyFor(folderKey), estimateSize: HEADER_ESTIMATE,
+          collapseKey: folderKey, directory, projectTitles: [], count: 0, collapsed: folderCollapsed, tasks: [],
+        });
+        if (folderCollapsed) continue;
+        appendLocalSessions(folderKey, directory, normalizedDirectory, EMPTY_ZONE_SESSION_IDS);
       }
     }
   };
