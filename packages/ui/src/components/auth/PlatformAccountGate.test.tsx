@@ -498,6 +498,47 @@ test('a short-lived device identity stays gated at expiry without repeated early
   expect(host.querySelector('main')?.textContent).toBe('No device account / No managed models');
 });
 
+test('asks the server to renew at expiry before showing re-authentication', async () => {
+  let reads = 0;
+  const renewedExpiresAt = new Date(Date.now() + 3_600_000).toISOString();
+  response = { ...signedIn, deviceAccount: true, expiresAt: new Date(Date.now() + 130).toISOString() };
+  deviceFixture = async (path) => {
+    if (path.endsWith('/session')) {
+      reads += 1;
+      return Response.json(reads === 1 ? response : { ...response, expiresAt: renewedExpiresAt });
+    }
+    return Response.json(deviceMethods);
+  };
+  await renderHosted();
+  const workspace = host.querySelector('main');
+  expect(workspace).not.toBeNull();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 180)); });
+  expect(reads).toBe(2);
+  expect(host.querySelector('main')).toBe(workspace);
+  expect(workspace?.closest('[inert]')).toBeNull();
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+});
+
+test('keeps the workspace mounted when an expiry refresh is rate limited', async () => {
+  let reads = 0;
+  response = { ...signedIn, deviceAccount: true, expiresAt: new Date(Date.now() + 130).toISOString() };
+  deviceFixture = async (path) => {
+    if (path.endsWith('/session')) {
+      reads += 1;
+      return reads === 1
+        ? Response.json(response)
+        : Response.json({ error: 'rate_limited', retry_after: 30 }, { status: 429, headers: { 'Retry-After': '30' } });
+    }
+    return Response.json(deviceMethods);
+  };
+  await renderHosted();
+  const workspace = host.querySelector('main');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 180)); });
+  expect(reads).toBe(2);
+  expect(host.querySelector('main')).toBe(workspace);
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+});
+
 test('a rejected replacement runtime credential stops after one mint and offers recovery', async () => {
   const previous = window.__OPENCHAMBER_ELECTRON__;
   window.__OPENCHAMBER_ELECTRON__ = { runtime: 'electron' };

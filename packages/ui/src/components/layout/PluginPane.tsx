@@ -837,7 +837,15 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
         // must follow the normal host link behavior, not replace the card.
         openUrl: async (url) => {
           if (guestIdRef.current === CLAW_GUEST_ID && isClawWorkspaceUrl(url)) {
-            useUIStore.getState().openClawWorkspace(url);
+            // Mark 犇马 embedding: agentsbb-web reads benma=1 and enables
+            // its 「引用到对话」 buttons for the desktop session.
+            try {
+              const marked = new URL(url);
+              marked.searchParams.set('benma', '1');
+              useUIStore.getState().openClawWorkspace(marked.toString());
+            } catch {
+              useUIStore.getState().openClawWorkspace(url);
+            }
             return true;
           }
           if (guestIdRef.current === XUANGENE_GUEST_ID && await openXuangenePlatformUrl(url)) {
