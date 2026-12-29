@@ -1064,6 +1064,23 @@ export const createSuperPilotRuntime = ({
   let transcribingEpoch = null;
   const queuedSpeech = [];
   let voiceTranscribingCount = 0;
+  let pendingVoiceFragments = [];
+  let pendingVoiceTimer = null;
+  let pendingVoiceEpoch = 0;
+  const clearPendingVoiceFragments = () => {
+    if (pendingVoiceTimer) {
+      clearTimeout(pendingVoiceTimer);
+      pendingVoiceTimer = null;
+    }
+    pendingVoiceFragments = [];
+  };
+  const INCOMPLETE_VOICE_RE = /(?:[，,、…\-—]|(?:帮我|给我|请帮|你帮|麻烦|请你|先在|先帮|在|把|将|给|和|跟|或|或者|然后|接着|还有|就是|那个|这个|上面|下面|左边|右边|前面|后面|里面|外面|旁边|中间|里面那|的))$/;
+  const isLikelyIncompleteVoiceFragment = (text) => {
+    const clean = String(text || '').trim();
+    if (!clean || INSTANT_STOP_RE.test(clean) || /[。！!？?]$/.test(clean)) return false;
+    if (clean.length <= 1) return false;
+    return INCOMPLETE_VOICE_RE.test(clean);
+  };
   let mascotLoopTimer = null;
   let voiceDrainTimer = null;
   let mascotSyncBusy = false;
@@ -2757,7 +2774,9 @@ export const createSuperPilotRuntime = ({
         '你是专职 GUI 界面控件坐标打点定位器（ScreenSpot-Pro GUI Grounder）。'
         + '请在截图中精确找到目标 UI 控件或目标文字/空白位置的中心点击点，只输出严格 JSON（不要任何解释）：'
         + '{"found":true,"point":[x,y]}。'
-        + '坐标必须是严格 0..1000 归一化比例（左上角 [0,0]，右下角 [1000,1000]），绝对不要输出像素值；若不存在则输出 {"found":false}。',
+        + '坐标必须是严格 0..1000 归一化比例（左上角 [0,0]，右下角 [1000,1000]），绝对不要输出像素值；'
+        + '若目标是两个字或符号之间的空白/下划线区域，请严格落在正中（水平偏左/偏右不超过半个字符）；'
+        + '若要定位某文字末尾紧右侧，请紧贴该字右边缘 2-4 px 处；若不存在则输出 {"found":false}。',
       userParts: [
         {
           type: 'text',
@@ -3205,7 +3224,7 @@ export const createSuperPilotRuntime = ({
           + '   - **优先级 3（解耦视觉定位 `target_desc` + `point` + 原生高清局部放大）**：当目标是没有 `[编号]` 的自绘图标、空白画布、下划线空格或大编辑框内的特定某一行文字时，设 `"target_id": 0`，在 `"target_desc"` 写清**前后紧邻文字锚点**（如 `"‘年’字左侧四条下划线正中"` 或 `"日期文字最右侧紧邻处"`）并填粗略 `"point": [x, y]`（系统会自动截取该位置周围原生高清局部放大图，再交给专职 GUI Grounder 精确定位！）。\n'
           + '2. 【在正确输入框做正确输入（type_into）】：\n'
           + '   - 向任意输入框/搜索框/标题栏/正文编辑区写字，统一使用 `"type": "type_into", "target_id": 编号(或"point":[x,y]), "text": "内容"`（注意控件表中的 `val` 字段用 `↵` 表示已存在的换行符；若 `val` 中已包含你刚输入的两行内容 `第一行↵第二行`，说明输入已完全成功，切勿再次点击同一 `RichEditor` 重复输入！）。\n'
-          + '   - **往行内空白/占位符位置填入或替换内容**：严禁直接点到整行末尾打字！先用 `"target_desc"` + 粗略 `"point"` 精定位到空白/占位符内部（必要时先用 `drag` 或 `shift+方向键` 高亮选中要替换的字符/下划线），下一帧看清光标或高亮选区位置正确后，再输入替换或按 1 次 `backspace`；**若目标行贴近屏幕最底部边缘（可能被自动隐藏的系统 Dock 遮挡或触发悬停），先在画面中部 `scroll down` 把该行滚到屏幕中央区域再点击！**\n'
+          + '   - **往行内空白/占位符位置填入或替换内容**：严禁直接点到整行末尾打字！先用 `"target_desc"` + 粗略 `"point"` 精定位到空白/占位符内部（若目标位置已有连续下划线/占位符/旧值且语义是“填上/替换为”，优先双击或用 `drag` / `shift+方向键` 高亮选中占位符再输入覆盖，避免两侧残留多余占位符；只有明确要求“在某位置插入”时才直接单击插入），下一帧看清光标或高亮选区位置正确后，再输入替换或按 1 次 `backspace`；**若目标行贴近屏幕最底部边缘（可能被自动隐藏的系统 Dock 遮挡或触发悬停），先在画面中部 `scroll down` 把该行滚到屏幕中央区域再点击！**\n'
           + '   - 切勿把正文输进侧边栏搜索框 `SearchInput`！打开新网址优先用 `"type": "open_url", "url": "https://..."`（自动保护现有标签页并在新标签页打开）；在网页内部搜索时，认准网页中央或顶部的网页搜索输入框 `#编号` 并设 `"press_enter": true`。\n'
           + '   - 若要**替换**单行输入框内原有的默认占位标题（如“无标题…”、“Untitled”）或旧文本，设 `"replace": true`（系统会自动三击单行替换；在用户未要求删除/清空时严禁擅自发 `cmd+a` 或 `backspace` 清空已有文档，若用户明确要求删除某行、删除文字或删除文件则按第 6 条执行！）。\n'
           + '3. 【单步界面切换 vs 同屏连贯动作】：\n'
@@ -5411,7 +5430,37 @@ export const createSuperPilotRuntime = ({
       if (myEpoch === voiceSessionEpoch && voiceSessionStartedAt) {
         if (batchTranscripts.length > 0) {
           const combinedTranscript = batchTranscripts.join('，');
-          void sendChat({ text: combinedTranscript, attachScreen: false, viaVoice: true }).catch(() => null);
+          const hasInstantStop = INSTANT_STOP_RE.test(combinedTranscript);
+          if (hasInstantStop) {
+            clearPendingVoiceFragments();
+            void sendChat({ text: combinedTranscript, attachScreen: false, viaVoice: true }).catch(() => null);
+          } else {
+            const merged = pendingVoiceEpoch === myEpoch && pendingVoiceFragments.length > 0
+              ? [...pendingVoiceFragments, combinedTranscript].join('，')
+              : combinedTranscript;
+            if (pendingVoiceTimer) {
+              clearTimeout(pendingVoiceTimer);
+              pendingVoiceTimer = null;
+            }
+            if (merged.length < 48 && isLikelyIncompleteVoiceFragment(combinedTranscript)) {
+              pendingVoiceEpoch = myEpoch;
+              pendingVoiceFragments = [merged];
+              pendingVoiceTimer = setTimeout(() => {
+                if (pendingVoiceEpoch !== myEpoch || !voiceSessionStartedAt) {
+                  clearPendingVoiceFragments();
+                  return;
+                }
+                const readyText = pendingVoiceFragments.join('，');
+                clearPendingVoiceFragments();
+                if (readyText) {
+                  void sendChat({ text: readyText, attachScreen: false, viaVoice: true }).catch(() => null);
+                }
+              }, 950);
+            } else {
+              clearPendingVoiceFragments();
+              void sendChat({ text: merged, attachScreen: false, viaVoice: true }).catch(() => null);
+            }
+          }
         } else if (hadUnrecognizedSpeech) {
           const secs = (lastLongDurationMs / 1000).toFixed(1);
           const hasBinding = resolveUniHubBinding
@@ -5639,6 +5688,10 @@ export const createSuperPilotRuntime = ({
       speechOwner = null;
       speechStop = null;
       speechTail = null;
+      clearPendingVoiceFragments();
+      if (resolveUniHubBinding) {
+        void resolveUniHubBinding().catch(() => null);
+      }
       await rpcCall('pilot.watch_control', { enable: true }).catch(() => null);
       await rpcCall('pilot.mic_control', { enable: true });
       voiceSessionStartedAt = voiceSessionStartedAt || new Date().toISOString();
@@ -5663,6 +5716,7 @@ export const createSuperPilotRuntime = ({
     } else {
       voiceSessionEpoch += 1;
       voiceSessionStartedAt = null;
+      clearPendingVoiceFragments();
       abortAllInFlightActivity();
       await rpcCall('pilot.mic_control', { enable: false }).catch(() => null);
       await rpcCall('pilot.watch_control', { enable: false }).catch(() => null);
