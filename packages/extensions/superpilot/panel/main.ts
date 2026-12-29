@@ -381,83 +381,90 @@ const buildFemaleMascotCharacterSvg = (prefix: string): string => {
 <svg class="sp-mascot-svg sp-mascot-female" data-pose="derp" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="小美犇领航员">
   <defs>
     <radialGradient id="${id('shadow')}" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#230E07" stop-opacity="0.30"/>
-      <stop offset="65%" stop-color="#230E07" stop-opacity="0.10"/>
-      <stop offset="100%" stop-color="#230E07" stop-opacity="0"/>
+      <stop offset="0%" stop-color="#220C06" stop-opacity="0.34"/>
+      <stop offset="65%" stop-color="#220C06" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#220C06" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="${id('skin')}" cx="42%" cy="28%" r="72%">
-      <stop offset="0%" stop-color="#FFF8F3"/>
-      <stop offset="48%" stop-color="#FFE6D6"/>
-      <stop offset="85%" stop-color="#F6BE9E"/>
-      <stop offset="100%" stop-color="#E29574"/>
+    <radialGradient id="${id('skin')}" cx="38%" cy="24%" r="76%">
+      <stop offset="0%" stop-color="#FFF9F5"/>
+      <stop offset="50%" stop-color="#FFE6D6"/>
+      <stop offset="86%" stop-color="#F2B89A"/>
+      <stop offset="100%" stop-color="#DA8E6E"/>
     </radialGradient>
-    <linearGradient id="${id('leg')}" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#EFA889"/>
-      <stop offset="32%" stop-color="#FFEEE2"/>
-      <stop offset="68%" stop-color="#FFE2D0"/>
-      <stop offset="100%" stop-color="#E49676"/>
+    <linearGradient id="${id('leg-f')}" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#E69B7B"/>
+      <stop offset="30%" stop-color="#FFF3EA"/>
+      <stop offset="62%" stop-color="#FFE4D3"/>
+      <stop offset="100%" stop-color="#D98B6B"/>
     </linearGradient>
-    <radialGradient id="${id('hair')}" cx="34%" cy="20%" r="78%">
-      <stop offset="0%" stop-color="#FFBD8A"/>
-      <stop offset="28%" stop-color="#FF723A"/>
-      <stop offset="68%" stop-color="#DF3D0C"/>
-      <stop offset="100%" stop-color="#9A1F04"/>
+    <linearGradient id="${id('leg-b')}" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#D98B6D"/>
+      <stop offset="40%" stop-color="#F8CEB8"/>
+      <stop offset="76%" stop-color="#E9AB8E"/>
+      <stop offset="100%" stop-color="#C97C5E"/>
+    </linearGradient>
+    <radialGradient id="${id('hair')}" cx="34%" cy="18%" r="80%">
+      <stop offset="0%" stop-color="#FFC291"/>
+      <stop offset="28%" stop-color="#FF7036"/>
+      <stop offset="68%" stop-color="#DA390A"/>
+      <stop offset="100%" stop-color="#8C1A03"/>
     </radialGradient>
-    <linearGradient id="${id('hair-back')}" x1="64" y1="14" x2="64" y2="96" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FA6A32"/>
-      <stop offset="45%" stop-color="#CE3508"/>
-      <stop offset="100%" stop-color="#761603"/>
+    <linearGradient id="${id('hair-back')}" x1="64" y1="10" x2="64" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F86930"/>
+      <stop offset="46%" stop-color="#C83208"/>
+      <stop offset="100%" stop-color="#6B1302"/>
     </linearGradient>
     <linearGradient id="${id('hair-hi')}" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#FFF7EE" stop-opacity="0"/>
-      <stop offset="50%" stop-color="#FFF7EE" stop-opacity="0.78"/>
-      <stop offset="100%" stop-color="#FFF7EE" stop-opacity="0"/>
+      <stop offset="0%" stop-color="#FFF8F0" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#FFF8F0" stop-opacity="0.82"/>
+      <stop offset="100%" stop-color="#FFF8F0" stop-opacity="0"/>
     </linearGradient>
     <linearGradient id="${id('horn')}" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FFECDC"/>
+      <stop offset="0%" stop-color="#FFF0E0"/>
       <stop offset="36%" stop-color="#FF8C52"/>
       <stop offset="78%" stop-color="#D93D0A"/>
       <stop offset="100%" stop-color="#8C1E03"/>
     </linearGradient>
-    <linearGradient id="${id('dress')}" x1="64" y1="62" x2="64" y2="94" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FF824B"/>
-      <stop offset="45%" stop-color="#EC4310"/>
-      <stop offset="100%" stop-color="#AD2004"/>
+    <linearGradient id="${id('suit')}" x1="48" y1="42" x2="80" y2="80" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF8E58"/>
+      <stop offset="38%" stop-color="#F04712"/>
+      <stop offset="78%" stop-color="#CB2C06"/>
+      <stop offset="100%" stop-color="#8E1902"/>
     </linearGradient>
-    <linearGradient id="${id('skirt')}" x1="64" y1="74" x2="64" y2="95" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FF7840"/>
-      <stop offset="58%" stop-color="#E43A0A"/>
-      <stop offset="100%" stop-color="#9E1D03"/>
+    <linearGradient id="${id('suit-hi')}" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF3EA" stop-opacity="0.62"/>
+      <stop offset="55%" stop-color="#FFA578" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#FFA578" stop-opacity="0"/>
     </linearGradient>
-    <linearGradient id="${id('cream')}" x1="64" y1="59" x2="64" y2="76" gradientUnits="userSpaceOnUse">
+    <linearGradient id="${id('cream')}" x1="50" y1="41" x2="78" y2="58" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="70%" stop-color="#FFF4EC"/>
-      <stop offset="100%" stop-color="#F2D0BB"/>
+      <stop offset="68%" stop-color="#FFF4EC"/>
+      <stop offset="100%" stop-color="#F0CBB4"/>
     </linearGradient>
     <linearGradient id="${id('boot')}" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#6B2F21"/>
-      <stop offset="46%" stop-color="#35130B"/>
-      <stop offset="100%" stop-color="#1A0704"/>
+      <stop offset="0%" stop-color="#6F3224"/>
+      <stop offset="44%" stop-color="#2E1009"/>
+      <stop offset="100%" stop-color="#140503"/>
     </linearGradient>
     <linearGradient id="${id('bow')}" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FFD9E3"/>
-      <stop offset="44%" stop-color="#FB7185"/>
+      <stop offset="0%" stop-color="#FFE0EA"/>
+      <stop offset="46%" stop-color="#FB7185"/>
       <stop offset="100%" stop-color="#BE123C"/>
     </linearGradient>
-    <radialGradient id="${id('iris')}" cx="44%" cy="32%" r="70%">
+    <radialGradient id="${id('iris')}" cx="44%" cy="32%" r="72%">
       <stop offset="0%" stop-color="#5C200A"/>
       <stop offset="40%" stop-color="#2D0D04"/>
-      <stop offset="74%" stop-color="#EA580C"/>
+      <stop offset="76%" stop-color="#EA580C"/>
       <stop offset="100%" stop-color="#FED7AA"/>
     </radialGradient>
     <radialGradient id="${id('blush')}" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#FB7185" stop-opacity="0.56"/>
-      <stop offset="65%" stop-color="#FDA4AF" stop-opacity="0.20"/>
+      <stop offset="0%" stop-color="#FB7185" stop-opacity="0.54"/>
+      <stop offset="66%" stop-color="#FDA4AF" stop-opacity="0.18"/>
       <stop offset="100%" stop-color="#FDA4AF" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="${id('goggle-frame')}" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#FCE7F3"/>
-      <stop offset="45%" stop-color="#D98A8C"/>
+      <stop offset="46%" stop-color="#D98A8C"/>
       <stop offset="100%" stop-color="#5D3A34"/>
     </linearGradient>
     <radialGradient id="${id('lens')}" cx="34%" cy="28%" r="74%">
@@ -478,193 +485,202 @@ const buildFemaleMascotCharacterSvg = (prefix: string): string => {
     </linearGradient>
   </defs>
 
-  <ellipse class="sp-m-shadow" cx="64" cy="123" rx="22" ry="3.3" fill="url(#${id('shadow')})"/>
+  <ellipse class="sp-m-shadow" cx="63" cy="123.5" rx="22" ry="3.2" fill="url(#${id('shadow')})"/>
 
-  <!-- Lush flowing silky wavy back hair (connected seamlessly behind head & shoulders) -->
+  <!-- Sweeping glossy long wavy hair flowing gracefully off to the right behind her waist -->
   <g class="sp-hair-back">
-    <path d="M40 28 C27 38, 22 58, 25 78 C27 89, 34 95, 38 98 C36 90, 38 82, 42 78 C46 74, 48 84, 52 88 H76 C80 84, 82 74, 86 78 C90 82, 92 90, 90 98 C94 95, 101 89, 103 78 C106 58, 101 38, 88 28 C78 20, 50 20, 40 28 Z" fill="url(#${id('hair-back')})"/>
-    <!-- Graceful outer curl tips -->
-    <path d="M27 72 C22 80, 22 90, 30 96 C28 89, 30 82, 34 78 Z" fill="url(#${id('hair-back')})"/>
-    <path d="M101 72 C106 80, 106 90, 98 96 C100 89, 98 82, 94 78 Z" fill="url(#${id('hair-back')})"/>
-    <path d="M33 45 C28 56, 27 70, 31 84" fill="none" stroke="#FFBC94" stroke-opacity="0.42" stroke-width="1.6" stroke-linecap="round"/>
-    <path d="M95 45 C100 56, 101 70, 97 84" fill="none" stroke="#FFBC94" stroke-opacity="0.42" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M51 16 C40 22, 36 36, 40 50 C41 55, 38 60, 40 65 C43 60, 46 54, 48 48 L79 44 C85 50, 88 58, 86 68 C84 74, 80 78, 82 82 C90 77, 97 66, 97 52 C97 34, 88 18, 74 14 C65 11, 56 12, 51 16 Z" fill="url(#${id('hair-back')})"/>
+    <!-- Swept silky ponytail curve highlighting open waist/hip silhouette on the left! -->
+    <path d="M84 26 C100 31, 108 47, 102 67 C98 78, 90 84, 83 84 C88 76, 92 64, 90 50 C88 40, 85 33, 81 29 Z" fill="url(#${id('hair-back')})"/>
+    <path d="M93 38 C99 49, 98 64, 90 77" fill="none" stroke="#FFC4A0" stroke-opacity="0.46" stroke-width="1.5" stroke-linecap="round"/>
   </g>
 
-  <!-- Slender graceful long legs with slight chic contrapposto & sleek knee-boots -->
-  <g class="sp-hoof-l">
-    <path d="M55.2 90.0 C54.5 96.5, 53.8 102.0, 54.8 108.0 L59.8 108.0 C60.6 102.0, 61.5 96.5, 61.5 90.0 Z" fill="url(#${id('leg')})"/>
-    <path d="M54.2 104.2 C53.8 110.2, 53.0 116.8, 51.8 120.4 C51.6 121.8, 53.0 122.6, 55.6 122.6 H59.0 C60.2 122.6, 60.6 121.6, 60.4 120.0 L60.2 104.2 Z" fill="url(#${id('boot')})"/>
-    <path d="M53.9 104.6 H60.5" stroke="url(#${id('gold')})" stroke-width="1.6" stroke-linecap="round"/>
-    <path d="M55.7 107.4 C55.4 111.8, 54.8 116.4, 54.2 119.4" fill="none" stroke="#FFFFFF" stroke-opacity="0.34" stroke-width="1.15" stroke-linecap="round"/>
-  </g>
+  <!-- Supporting right-side long sculpted leg (slightly angled back for chic S-curve) -->
   <g class="sp-hoof-r">
-    <path d="M66.5 90.0 C66.5 96.5, 67.4 102.0, 68.2 108.0 L73.2 108.0 C74.2 102.0, 73.5 96.5, 72.8 90.0 Z" fill="url(#${id('leg')})"/>
-    <path d="M67.8 104.2 L67.6 120.0 C67.4 121.6, 67.8 122.6, 69.0 122.6 H72.4 C75.0 122.6, 76.4 121.8, 76.2 120.4 C75.0 116.8, 74.2 110.2, 73.8 104.2 Z" fill="url(#${id('boot')})"/>
-    <path d="M67.5 104.6 H74.1" stroke="url(#${id('gold')})" stroke-width="1.6" stroke-linecap="round"/>
-    <path d="M72.3 107.4 C72.6 111.8, 73.2 116.4, 73.8 119.4" fill="none" stroke="#FFFFFF" stroke-opacity="0.30" stroke-width="1.15" stroke-linecap="round"/>
+    <path d="M64.8 70.5 C71.2 71.2, 74.8 77.6, 73.6 87.2 C72.6 93.4, 71.0 98.4, 71.4 103.8 C71.8 107.6, 71.4 111.0, 70.4 113.5 H66.2 C66.2 108.5, 65.8 104.2, 65.0 99.6 C64.2 94.8, 64.4 89.2, 63.8 83.8 C63.2 78.2, 61.6 73.8, 64.8 70.5 Z" fill="url(#${id('leg-b')})"/>
+    <!-- Subtle inner thigh / knee shading -->
+    <path d="M70.6 78.0 C72.0 82.8, 71.2 88.6, 69.6 93.8" fill="none" stroke="#FFF7F0" stroke-opacity="0.40" stroke-width="1.3" stroke-linecap="round"/>
+    <!-- Sleek heeled knee-boot (back leg) -->
+    <path d="M65.8 102.0 C68.0 101.2, 70.6 101.4, 72.0 102.8 C72.4 108.2, 71.6 114.0, 73.2 117.4 C74.4 119.8, 75.6 121.0, 74.4 122.0 C72.6 122.6, 69.8 122.6, 68.4 121.4 L68.0 119.2 L66.6 122.0 H64.8 L65.2 116.8 C65.4 112.2, 65.6 107.2, 65.8 102.0 Z" fill="url(#${id('boot')})"/>
+    <path d="M65.6 102.6 Q68.8 101.2 72.0 103.0" fill="none" stroke="url(#${id('gold')})" stroke-width="1.5" stroke-linecap="round"/>
+    <path d="M70.2 105.0 C70.4 110.2, 70.4 114.6, 71.4 118.0" fill="none" stroke="#FFFFFF" stroke-opacity="0.34" stroke-width="1.15" stroke-linecap="round"/>
   </g>
 
-  <!-- Natural lively arms: left hand softly resting at hip, right hand waving gently! -->
+  <!-- Foreground sculpted left leg (popped hip, curved outer thigh -> slim knee -> sleek tapered calf -> glossy heeled boot!) -->
+  <g class="sp-hoof-l">
+    <path d="M49.0 69.2 C45.2 76.2, 46.2 86.2, 50.2 94.8 C52.4 99.6, 53.6 104.2, 53.4 108.8 H58.6 C59.4 103.8, 60.8 98.4, 60.6 93.2 C60.4 88.2, 61.6 82.8, 62.6 77.6 C63.6 72.6, 60.2 68.2, 54.8 68.0 C52.0 67.9, 50.2 68.2, 49.0 69.2 Z" fill="url(#${id('leg-f')})"/>
+    <!-- Soft silky thigh & shin highlights accentuating sculpted leg contour -->
+    <path d="M51.4 76.8 C49.6 82.8, 50.8 89.2, 53.4 94.6" fill="none" stroke="#FFF9F4" stroke-opacity="0.50" stroke-width="1.7" stroke-linecap="round"/>
+    <ellipse cx="54.2" cy="94.2" rx="1.8" ry="2.5" fill="#FFF7F0" opacity="0.34"/>
+    <!-- Subtle inner shadow defining shapely thigh gap -->
+    <path d="M60.8 78.6 C61.2 84.0, 60.2 89.8, 59.6 94.4" fill="none" stroke="#C97758" stroke-opacity="0.42" stroke-width="1.1" stroke-linecap="round"/>
+    <!-- Sleek thigh-hugging/mid-calf glossy heeled pilot boot -->
+    <path d="M52.8 103.2 C55.0 101.8, 58.2 101.8, 59.8 103.6 C59.6 109.2, 58.6 115.2, 56.2 118.8 C54.8 121.0, 52.4 122.4, 50.2 122.2 C48.4 122.0, 48.2 120.4, 49.6 118.8 C51.2 117.0, 52.2 114.4, 52.6 111.0 C52.8 108.4, 52.8 105.6, 52.8 103.2 Z" fill="url(#${id('boot')})"/>
+    <!-- Elegant thin stiletto heel -->
+    <path d="M56.2 117.8 L56.8 122.4 H58.4 L58.2 116.8 Z" fill="#1D0804"/>
+    <path d="M52.6 103.6 Q56.2 101.8 60.0 103.8" fill="none" stroke="url(#${id('gold')})" stroke-width="1.65" stroke-linecap="round"/>
+    <path d="M54.2 105.8 C54.0 110.8, 53.0 115.6, 50.8 119.4" fill="none" stroke="#FFFFFF" stroke-opacity="0.46" stroke-width="1.35" stroke-linecap="round"/>
+  </g>
+
+  <!-- Graceful slender left arm resting confidently on the popped hip curve -->
   <g class="sp-arm-l">
-    <path d="M52.8 63.0 C46.8 65.8, 43.2 71.0, 45.2 75.8 C46.8 79.4, 51.4 79.8, 56.2 77.6 L55.4 74.4 C52.4 75.6, 49.4 75.6, 48.6 73.8 C47.8 72.0, 50.0 69.0, 53.8 67.0 Z" fill="url(#${id('skin')})" stroke="#DF9B7E" stroke-opacity="0.45" stroke-width="0.5"/>
-    <path d="M53.4 61.8 C49.4 63.0, 46.8 65.6, 45.8 68.4 L50.8 70.6 C52.2 68.4, 53.6 66.0, 54.6 63.8 Z" fill="url(#${id('cream')})" stroke="#DEB098" stroke-width="0.6"/>
+    <path d="M52.2 44.2 C45.2 46.8, 40.4 53.2, 42.6 59.2 C44.2 63.4, 47.4 66.2, 51.4 67.6 L52.6 64.6 C49.4 63.2, 47.2 60.8, 46.4 58.0 C45.4 54.4, 48.4 50.2, 53.2 48.2 Z" fill="url(#${id('skin')})" stroke="#DA9274" stroke-opacity="0.45" stroke-width="0.5"/>
+    <path d="M53.0 42.8 C48.4 44.2, 45.4 47.2, 44.4 50.6 L49.6 52.8 C51.0 50.2, 52.8 47.6, 54.2 45.0 Z" fill="url(#${id('cream')})" stroke="#DEB098" stroke-width="0.6"/>
   </g>
+
+  <!-- Graceful slender right arm raised playfully waving -->
   <g class="sp-arm-r">
-    <path d="M75.2 63.0 C81.6 64.2, 87.2 62.6, 90.8 56.6 C91.8 55.0, 93.8 55.8, 93.0 57.6 C89.2 66.0, 82.6 69.8, 74.0 67.2 Z" fill="url(#${id('skin')})" stroke="#DF9B7E" stroke-opacity="0.45" stroke-width="0.5"/>
-    <circle cx="92.2" cy="56.2" r="2.2" fill="url(#${id('skin')})"/>
-    <path d="M74.6 61.8 C78.6 63.0, 81.2 65.6, 82.0 68.6 L76.8 70.2 C75.6 68.0, 74.4 65.8, 73.4 63.8 Z" fill="url(#${id('cream')})" stroke="#DEB098" stroke-width="0.6"/>
+    <path d="M72.6 44.2 C79.8 46.2, 86.2 44.0, 90.2 37.6 C91.2 35.8, 93.4 36.6, 92.6 38.6 C88.6 47.6, 81.0 51.6, 71.8 48.6 Z" fill="url(#${id('skin')})" stroke="#DA9274" stroke-opacity="0.45" stroke-width="0.5"/>
+    <circle cx="91.8" cy="37.2" r="2.1" fill="url(#${id('skin')})"/>
+    <path d="M71.8 42.8 C76.0 44.2, 78.8 47.0, 79.8 50.4 L74.4 52.0 C73.2 49.4, 71.8 47.0, 70.6 44.8 Z" fill="url(#${id('cream')})" stroke="#DEB098" stroke-width="0.6"/>
   </g>
 
-  <!-- Delicate neck & collarbone -->
-  <rect x="60.4" y="54.8" width="7.2" height="8.2" rx="3.4" fill="url(#${id('skin')})"/>
-  <path d="M60.4 57.2 Q64 60.2 67.6 57.2" fill="#E39A7A" opacity="0.34"/>
+  <!-- Slender neck & delicate collarbone -->
+  <rect x="59.4" y="36.4" width="6.2" height="7.4" rx="3.0" fill="url(#${id('skin')})"/>
+  <path d="M59.4 38.8 Q62.5 41.4 65.6 38.8" fill="#E39A7A" opacity="0.34"/>
 
-  <!-- Graceful hourglass fitted pilot uniform + pleated mini-skirt -->
-  <path d="M52.6 62.2 C55.2 60.2, 72.8 60.2, 75.4 62.2 C76.6 64.2, 75.2 69.2, 71.2 72.8 C69.4 74.4, 69.0 75.6, 69.6 76.8 H58.4 C59.0 75.6, 58.6 74.4, 56.8 72.8 C52.8 69.2, 51.4 64.2, 52.6 62.2 Z" fill="url(#${id('cream')})" stroke="#DAA68C" stroke-width="0.7"/>
-  <!-- Sweetheart coral corset-style bodice accent -->
-  <path d="M54.0 68.4 C56.6 65.0, 61.2 65.0, 64.0 67.6 C66.8 65.0, 71.4 65.0, 74.0 68.4 C73.0 70.8, 70.6 73.2, 69.4 76.8 H58.6 C57.4 73.2, 55.0 70.8, 54.0 68.4 Z" fill="url(#${id('dress')})"/>
-  <path d="M56.8 68.2 Q60.0 66.8 62.8 68.4" fill="none" stroke="#FFF4EC" stroke-opacity="0.58" stroke-width="1.15" stroke-linecap="round"/>
-  <!-- Cute rose-pink ribbon bow tie + gold pilot wing brooch -->
-  <path d="M64 61.8 L60.6 65.4 L64 67.0 L67.4 65.4 Z" fill="url(#${id('bow')})" stroke="#9F1239" stroke-opacity="0.4" stroke-width="0.5"/>
-  <circle cx="64" cy="63.2" r="1.45" fill="url(#${id('gold')})"/>
-  <!-- Flared pleated mini-skirt -->
-  <path d="M58.0 76.4 H70.0 C75.2 80.8, 81.2 87.2, 82.8 92.6 C75.6 95.6, 52.4 95.6, 45.2 92.6 C46.8 87.2, 52.8 80.8, 58.0 76.4 Z" fill="url(#${id('skirt')})" stroke="#8C1D04" stroke-opacity="0.34" stroke-width="0.8"/>
-  <path d="M59.2 77.2 L52.6 93.4 M62.8 77.4 L60.6 94.4 M65.2 77.4 L67.4 94.4 M68.8 77.2 L75.4 93.4" fill="none" stroke="#8C1D04" stroke-opacity="0.22" stroke-width="1.05"/>
-  <path d="M46.0 90.8 Q64 94.8 82.0 90.8" fill="none" stroke="#FFF6EE" stroke-width="1.8" stroke-linecap="round" opacity="0.92"/>
-  <!-- Slim cinched waist belt + gold buckle -->
-  <path d="M57.2 76.2 Q64 78.2 70.8 76.2" fill="none" stroke="#2D140E" stroke-width="2.6" stroke-linecap="round"/>
-  <rect x="61.5" y="75.1" width="5.0" height="3.3" rx="0.95" fill="url(#${id('gold')})" stroke="#78350F" stroke-width="0.6"/>
+  <!-- Hourglass S-curve tailored pilot outfit: crisp ivory collar top + cinched waist + sleek sculpted hip-hugging skirt! -->
+  <!-- Full graceful hourglass outer silhouette (cinched narrow waist -> lush feminine hip flare!) -->
+  <path d="M52.8 43.2 C55.6 41.4, 69.8 41.4, 72.4 43.2 C75.2 46.0, 74.0 51.4, 69.4 55.2 C67.6 56.8, 67.4 58.6, 68.8 60.8 C73.4 64.6, 76.2 70.6, 74.6 76.2 C66.8 79.4, 52.2 78.6, 46.8 74.6 C45.4 69.0, 48.2 62.6, 53.6 59.8 C55.6 58.4, 56.0 56.6, 54.4 54.8 C50.8 50.8, 50.0 45.8, 52.8 43.2 Z" fill="url(#${id('suit')})" stroke="#8A1C03" stroke-opacity="0.38" stroke-width="0.75"/>
+  <!-- Sculpted glossy highlight curves defining bust, narrow waist & hip roundness -->
+  <path d="M52.6 48.8 C54.8 46.4, 59.4 46.4, 62.2 49.0 C65.2 46.4, 69.8 46.4, 72.2 48.8" fill="none" stroke="#FFE6D5" stroke-opacity="0.58" stroke-width="1.35" stroke-linecap="round"/>
+  <path d="M50.0 64.8 C48.2 68.6, 48.6 72.2, 51.4 74.6" fill="none" stroke="url(#${id('suit-hi')})" stroke-width="3.4" stroke-linecap="round"/>
+  <path d="M71.2 63.6 C73.6 67.2, 74.0 71.2, 71.8 74.2" fill="none" stroke="#FFB892" stroke-opacity="0.46" stroke-width="2.0" stroke-linecap="round"/>
+  <!-- Chic ivory pilot shoulder yoke & V-lapel -->
+  <path d="M52.6 43.2 C55.4 41.2, 70.0 41.2, 72.6 43.2 C72.6 45.6, 68.2 48.4, 62.6 48.6 C57.0 48.4, 52.6 45.6, 52.6 43.2 Z" fill="url(#${id('cream')})" stroke="#DDA88E" stroke-width="0.65"/>
+  <!-- Cute rose-pink ribbon tie + gold wing brooch -->
+  <path d="M62.6 42.6 L59.4 46.4 L62.6 48.0 L65.8 46.4 Z" fill="url(#${id('bow')})" stroke="#9F1239" stroke-opacity="0.38" stroke-width="0.5"/>
+  <circle cx="62.6" cy="44.2" r="1.45" fill="url(#${id('gold')})"/>
+  <!-- Sleek angled waist belt accentuating slim waist -->
+  <path d="M54.2 58.6 Q61.8 61.2 68.8 59.0" fill="none" stroke="#26100B" stroke-width="2.8" stroke-linecap="round"/>
+  <rect x="59.0" y="58.0" width="5.2" height="3.2" rx="0.95" transform="rotate(3 61.6 59.6)" fill="url(#${id('gold')})" stroke="#78350F" stroke-width="0.6"/>
+  <!-- Subtle tailored side notch & crisp ivory hem trim showcasing the sculpted thigh -->
+  <path d="M57.6 77.6 L59.2 71.8 L61.0 77.6" fill="url(#${id('leg-f')})"/>
+  <path d="M47.0 73.6 Q53.4 76.8 58.2 77.0 M60.8 77.0 Q67.6 77.4 74.2 75.2" fill="none" stroke="#FFF6EE" stroke-width="1.65" stroke-linecap="round" opacity="0.95"/>
 
-  <!-- Head Rig (all animated poses bind cleanly here!) -->
+  <!-- Head Rig (sleeker refined proportions matching graceful figure!) -->
   <g class="sp-head-rig">
-    <!-- Sleek curved ox-horse horns matching IP -->
+    <!-- Signature curved coral-orange ox-horse horns -->
     <g>
-      <path d="M42.0 24.4 C32.8 22.0, 30.8 14.6, 36.2 10.2 C38.8 8.0, 37.0 4.6, 33.0 6.4 C24.6 10.0, 23.6 24.0, 33.4 29.4 C37.2 31.4, 40.8 30.8, 43.6 29.2 Z" fill="url(#${id('horn')})"/>
-      <path d="M34.0 8.2 C27.8 11.4, 27.0 21.4, 33.8 26.8" fill="none" stroke="#FFF8F0" stroke-opacity="0.74" stroke-width="1.7" stroke-linecap="round"/>
-      <path d="M86.0 24.4 C95.2 22.0, 97.2 14.6, 91.8 10.2 C89.2 8.0, 91.0 4.6, 95.0 6.4 C103.4 10.0, 104.4 24.0, 94.6 29.4 C90.8 31.4, 87.2 30.8, 84.4 29.2 Z" fill="url(#${id('horn')})"/>
-      <path d="M94.0 8.2 C100.2 11.4, 101.0 21.4, 94.2 26.8" fill="none" stroke="#FFF8F0" stroke-opacity="0.66" stroke-width="1.5" stroke-linecap="round"/>
+      <path d="M46.6 15.8 C39.4 13.8, 37.8 8.0, 42.2 4.6 C44.2 3.0, 42.8 0.4, 39.6 1.8 C33.0 4.6, 32.4 15.4, 40.0 19.8 C43.0 21.4, 45.8 20.8, 48.0 19.6 Z" fill="url(#${id('horn')})"/>
+      <path d="M40.4 3.2 C35.6 5.8, 35.0 13.4, 40.4 17.6" fill="none" stroke="#FFF8F0" stroke-opacity="0.72" stroke-width="1.35" stroke-linecap="round"/>
+      <path d="M78.6 15.8 C85.8 13.8, 87.4 8.0, 83.0 4.6 C81.0 3.0, 82.4 0.4, 85.6 1.8 C92.2 4.6, 92.8 15.4, 85.2 19.8 C82.2 21.4, 79.4 20.8, 77.2 19.6 Z" fill="url(#${id('horn')})"/>
+      <path d="M84.8 3.2 C89.6 5.8, 90.2 13.4, 84.8 17.6" fill="none" stroke="#FFF8F0" stroke-opacity="0.64" stroke-width="1.25" stroke-linecap="round"/>
     </g>
 
-    <!-- Cute ears -->
+    <!-- Cute delicate ears -->
     <g class="sp-ear-l">
-      <path d="M42.4 28.8 C37.8 20.4, 40.6 12.6, 45.6 13.2 C49.8 13.8, 52.2 21.2, 50.2 28.6 Z" fill="url(#${id('hair')})"/>
-      <path d="M44.0 26.8 C41.4 21.4, 43.2 16.2, 45.8 16.6 C48.2 17.0, 49.6 21.8, 48.0 26.6 Z" fill="url(#${id('ear-in')})"/>
+      <path d="M47.0 19.4 C43.4 13.0, 45.6 7.0, 49.4 7.4 C52.6 7.8, 54.4 13.4, 52.8 19.2 Z" fill="url(#${id('hair')})"/>
+      <path d="M48.2 17.8 C46.2 13.6, 47.6 9.8, 49.6 10.0 C51.4 10.4, 52.6 14.0, 51.2 17.6 Z" fill="url(#${id('ear-in')})"/>
     </g>
     <g class="sp-ear-r">
-      <path d="M85.6 28.8 C90.2 20.4, 87.4 12.6, 82.4 13.2 C78.2 13.8, 75.8 21.2, 77.8 28.6 Z" fill="url(#${id('hair')})"/>
-      <path d="M84.0 26.8 C86.6 21.4, 84.8 16.2, 82.2 16.6 C79.8 17.0, 78.4 21.8, 80.0 26.6 Z" fill="url(#${id('ear-in')})"/>
+      <path d="M78.2 19.4 C81.8 13.0, 79.6 7.0, 75.8 7.4 C72.6 7.8, 70.8 13.4, 72.4 19.2 Z" fill="url(#${id('hair')})"/>
+      <path d="M77.0 17.8 C79.0 13.6, 77.6 9.8, 75.6 10.0 C73.8 10.4, 72.6 14.0, 74.0 17.6 Z" fill="url(#${id('ear-in')})"/>
     </g>
 
-    <!-- Pretty soft heart-shaped face -->
-    <path d="M64 19.2 C79.4 19.2, 87.2 29.0, 86.2 41.2 C85.2 52.4, 73.6 58.6, 64 58.6 C54.4 58.6, 42.8 52.4, 41.8 41.2 C40.8 29.0, 48.6 19.2, 64 19.2 Z" fill="url(#${id('skin')})" stroke="#DF9B7E" stroke-opacity="0.48" stroke-width="0.65"/>
-    <!-- Soft peach-pink blush -->
-    <ellipse cx="48.2" cy="47.2" rx="5.8" ry="3.2" fill="url(#${id('blush')})"/>
-    <ellipse cx="79.8" cy="47.2" rx="5.8" ry="3.2" fill="url(#${id('blush')})"/>
+    <!-- Pretty graceful oval face (slightly tapered chin = refined anime beauty!) -->
+    <path d="M62.6 11.4 C73.6 11.4, 79.4 18.8, 78.6 27.6 C77.8 35.6, 69.8 39.6, 62.6 39.6 C55.4 39.6, 47.4 35.6, 46.6 27.6 C45.8 18.8, 51.6 11.4, 62.6 11.4 Z" fill="url(#${id('skin')})" stroke="#DF9B7E" stroke-opacity="0.45" stroke-width="0.6"/>
+    <!-- Soft peach blush -->
+    <ellipse cx="51.6" cy="31.2" rx="4.2" ry="2.2" fill="url(#${id('blush')})"/>
+    <ellipse cx="73.6" cy="31.2" rx="4.2" ry="2.2" fill="url(#${id('blush')})"/>
 
-    <!-- Big jewel-like sparkling eyes with sleek soft curved lashes -->
+    <!-- Expressive jewel-like eyes with sleek winged eyeliner -->
     <g class="sp-eye-open">
       <g class="sp-eyes-blink">
-        <ellipse cx="53.4" cy="41.2" rx="6.8" ry="7.4" fill="#FFFFFF" stroke="#6D2812" stroke-opacity="0.28" stroke-width="0.6"/>
-        <ellipse cx="74.6" cy="41.2" rx="6.8" ry="7.4" fill="#FFFFFF" stroke="#6D2812" stroke-opacity="0.28" stroke-width="0.6"/>
+        <ellipse cx="55.0" cy="27.2" rx="4.8" ry="5.1" fill="#FFFFFF" stroke="#6D2812" stroke-opacity="0.28" stroke-width="0.5"/>
+        <ellipse cx="70.2" cy="27.2" rx="4.8" ry="5.1" fill="#FFFFFF" stroke="#6D2812" stroke-opacity="0.28" stroke-width="0.5"/>
         <g class="sp-pupils">
-          <ellipse cx="54.0" cy="41.6" rx="5.2" ry="5.9" fill="url(#${id('iris')})"/>
-          <circle cx="54.0" cy="41.2" r="2.7" fill="#1C0904"/>
-          <path d="M50.5 44.6 Q54.0 47.0 57.5 44.6" fill="none" stroke="#FEF08A" stroke-opacity="0.65" stroke-width="1.3" stroke-linecap="round"/>
-          <ellipse cx="56.0" cy="38.6" rx="2.1" ry="1.8" transform="rotate(-18 56.0 38.6)" fill="#FFFFFF"/>
-          <circle cx="51.9" cy="44.2" r="0.95" fill="#FFF7ED" opacity="0.92"/>
-          <ellipse cx="74.0" cy="41.6" rx="5.2" ry="5.9" fill="url(#${id('iris')})"/>
-          <circle cx="74.0" cy="41.2" r="2.7" fill="#1C0904"/>
-          <path d="M70.5 44.6 Q74.0 47.0 77.5 44.6" fill="none" stroke="#FEF08A" stroke-opacity="0.65" stroke-width="1.3" stroke-linecap="round"/>
-          <ellipse cx="76.0" cy="38.6" rx="2.1" ry="1.8" transform="rotate(-18 76.0 38.6)" fill="#FFFFFF"/>
-          <circle cx="71.9" cy="44.2" r="0.95" fill="#FFF7ED" opacity="0.92"/>
+          <ellipse cx="55.4" cy="27.4" rx="3.7" ry="4.1" fill="url(#${id('iris')})"/>
+          <circle cx="55.4" cy="27.2" r="1.9" fill="#1C0904"/>
+          <path d="M52.9 29.6 Q55.4 31.2 57.9 29.6" fill="none" stroke="#FEF08A" stroke-opacity="0.68" stroke-width="1.0" stroke-linecap="round"/>
+          <ellipse cx="56.8" cy="25.4" rx="1.45" ry="1.25" transform="rotate(-18 56.8 25.4)" fill="#FFFFFF"/>
+          <circle cx="54.0" cy="29.2" r="0.65" fill="#FFF7ED" opacity="0.92"/>
+          <ellipse cx="69.8" cy="27.4" rx="3.7" ry="4.1" fill="url(#${id('iris')})"/>
+          <circle cx="69.8" cy="27.2" r="1.9" fill="#1C0904"/>
+          <path d="M67.3 29.6 Q69.8 31.2 72.3 29.6" fill="none" stroke="#FEF08A" stroke-opacity="0.68" stroke-width="1.0" stroke-linecap="round"/>
+          <ellipse cx="71.2" cy="25.4" rx="1.45" ry="1.25" transform="rotate(-18 71.2 25.4)" fill="#FFFFFF"/>
+          <circle cx="68.4" cy="29.2" r="0.65" fill="#FFF7ED" opacity="0.92"/>
         </g>
         <g class="sp-pupils-shock">
-          <circle cx="53.6" cy="41.6" r="2.0" fill="#1C0904"/>
-          <circle cx="54.4" cy="40.8" r="0.75" fill="#FFFFFF"/>
-          <circle cx="74.4" cy="41.6" r="2.0" fill="#1C0904"/>
-          <circle cx="75.2" cy="40.8" r="0.75" fill="#FFFFFF"/>
+          <circle cx="55.2" cy="27.4" r="1.4" fill="#1C0904"/>
+          <circle cx="70.0" cy="27.4" r="1.4" fill="#1C0904"/>
         </g>
         <g class="sp-eyelids-doze">
-          <path d="M46.6 41.4 A6.8 6.8 0 0 1 60.2 41.4 Q53.4 45.2 46.6 41.4 Z" fill="#F7C7AE"/>
-          <path d="M46.2 41.8 Q53.4 46.0 60.4 41.8" fill="none" stroke="#3D1306" stroke-width="1.8" stroke-linecap="round"/>
-          <path d="M67.8 41.4 A6.8 6.8 0 0 1 81.4 41.4 Q74.6 45.2 67.8 41.4 Z" fill="#F7C7AE"/>
-          <path d="M67.6 41.8 Q74.6 46.0 81.8 41.8" fill="none" stroke="#3D1306" stroke-width="1.8" stroke-linecap="round"/>
+          <path d="M50.2 27.4 A4.8 4.8 0 0 1 59.8 27.4 Q55.0 30.2 50.2 27.4 Z" fill="#F7C7AE"/>
+          <path d="M50.0 27.6 Q55.0 30.6 60.0 27.6" fill="none" stroke="#3D1306" stroke-width="1.5" stroke-linecap="round"/>
+          <path d="M65.4 27.4 A4.8 4.8 0 0 1 75.0 27.4 Q70.2 30.2 65.4 27.4 Z" fill="#F7C7AE"/>
+          <path d="M65.2 27.6 Q70.2 30.6 75.2 27.6" fill="none" stroke="#3D1306" stroke-width="1.5" stroke-linecap="round"/>
         </g>
-        <!-- Sleek winged upper eyeliner + graceful curved flick -->
-        <path d="M45.0 38.2 C47.6 34.4, 54.4 33.4, 60.2 36.8 C54.8 34.8, 49.0 35.4, 46.4 38.8 Z" fill="#2A0E06"/>
-        <path d="M45.8 37.8 Q43.8 36.4 43.2 35.0" fill="none" stroke="#2A0E06" stroke-width="1.35" stroke-linecap="round"/>
-        <path d="M83.0 38.2 C80.4 34.4, 73.6 33.4, 67.8 36.8 C73.2 34.8, 79.0 35.4, 81.6 38.8 Z" fill="#2A0E06"/>
-        <path d="M82.2 37.8 Q84.2 36.4 84.8 35.0" fill="none" stroke="#2A0E06" stroke-width="1.35" stroke-linecap="round"/>
+        <!-- Sleek winged cat-eye eyeliner -->
+        <path d="M49.0 25.0 C51.0 22.2, 55.8 21.6, 59.8 24.0 C56.0 22.6, 51.8 23.0, 50.0 25.4 Z" fill="#2A0E06"/>
+        <path d="M49.6 24.6 Q48.2 23.6 47.6 22.6" fill="none" stroke="#2A0E06" stroke-width="1.1" stroke-linecap="round"/>
+        <path d="M76.2 25.0 C74.2 22.2, 69.4 21.6, 65.4 24.0 C69.2 22.6, 73.4 23.0, 75.2 25.4 Z" fill="#2A0E06"/>
+        <path d="M75.6 24.6 Q77.0 23.6 77.6 22.6" fill="none" stroke="#2A0E06" stroke-width="1.1" stroke-linecap="round"/>
       </g>
     </g>
 
-    <!-- Happy smiling crescent eyes -->
     <g class="sp-eye-happy">
-      <path d="M47.4 42.2 Q53.4 35.2 59.4 42.2" fill="none" stroke="#3D1306" stroke-width="2.4" stroke-linecap="round"/>
-      <path d="M68.6 42.2 Q74.6 35.2 80.6 42.2" fill="none" stroke="#3D1306" stroke-width="2.4" stroke-linecap="round"/>
-      <path d="M47.2 40.4 L45.2 38.8 M80.8 40.4 L82.8 38.8" fill="none" stroke="#3D1306" stroke-width="1.3" stroke-linecap="round"/>
+      <path d="M50.8 27.8 Q55.0 22.8 59.2 27.8" fill="none" stroke="#3D1306" stroke-width="1.9" stroke-linecap="round"/>
+      <path d="M66.0 27.8 Q70.2 22.8 74.4 27.8" fill="none" stroke="#3D1306" stroke-width="1.9" stroke-linecap="round"/>
     </g>
 
-    <!-- Soft delicate brows & dainty nose -->
-    <path d="M48.4 31.8 Q53.6 29.8 58.6 31.4" fill="none" stroke="#9A2D0C" stroke-width="1.1" stroke-linecap="round" opacity="0.72"/>
-    <path d="M69.4 31.4 Q74.4 29.8 79.6 31.8" fill="none" stroke="#9A2D0C" stroke-width="1.1" stroke-linecap="round" opacity="0.72"/>
-    <circle cx="64" cy="47.2" r="0.85" fill="#DA8E70"/>
+    <path d="M51.6 20.6 Q55.2 19.2 58.6 20.4" fill="none" stroke="#9A2D0C" stroke-width="0.95" stroke-linecap="round" opacity="0.72"/>
+    <path d="M66.6 20.4 Q70.0 19.2 73.6 20.6" fill="none" stroke="#9A2D0C" stroke-width="0.95" stroke-linecap="round" opacity="0.72"/>
+    <circle cx="62.6" cy="31.0" r="0.65" fill="#DA8E70"/>
 
-    <!-- Sweet rosy smiling mouth -->
+    <!-- Confident sweet rosy lips -->
     <g class="sp-mouth-grin">
-      <path d="M58.8 51.0 Q64 55.2 69.2 51.0" fill="none" stroke="#BE123C" stroke-width="1.75" stroke-linecap="round"/>
-      <path d="M60.6 51.8 Q64 54.4 67.4 51.8 Z" fill="#FB7185" opacity="0.78"/>
+      <path d="M58.8 33.8 Q62.6 36.8 66.4 33.8" fill="none" stroke="#BE123C" stroke-width="1.4" stroke-linecap="round"/>
+      <path d="M60.2 34.4 Q62.6 36.2 65.0 34.4 Z" fill="#FB7185" opacity="0.82"/>
       <g class="sp-drool-wrap" opacity="0"></g>
       <g class="sp-tongue" opacity="0"></g>
     </g>
     <g class="sp-mouth-open">
-      <ellipse cx="64" cy="52.6" rx="4.0" ry="3.0" fill="#9F1239" stroke="#5A1C0A" stroke-width="0.85"/>
-      <path d="M61.0 53.6 Q64 51.8 67.0 53.6 A3.6 2.2 0 0 1 61.0 53.6 Z" fill="#FDA4AF"/>
+      <ellipse cx="62.6" cy="34.8" rx="3.0" ry="2.2" fill="#9F1239" stroke="#5A1C0A" stroke-width="0.7"/>
+      <path d="M60.4 35.6 Q62.6 34.2 64.8 35.6 A2.6 1.6 0 0 1 60.4 35.6 Z" fill="#FDA4AF"/>
     </g>
     <g class="sp-mouth-focus">
-      <path d="M60.4 52.0 Q64 53.0 67.6 52.0" fill="none" stroke="#BE123C" stroke-width="1.6" stroke-linecap="round"/>
+      <path d="M60.0 34.4 Q62.6 35.2 65.2 34.4" fill="none" stroke="#BE123C" stroke-width="1.35" stroke-linecap="round"/>
     </g>
 
-    <!-- Soft wispy layered bangs + cheek-framing locks -->
-    <path d="M39.4 40.0 C38.6 24.4, 49.4 15.6, 64 15.6 C78.6 15.6, 89.4 24.4, 88.6 40.0 C86.4 31.8, 82.0 26.2, 76.6 23.6 C74.4 29.0, 70.0 32.4, 65.6 33.4 C66.2 28.6, 65.0 24.6, 63.0 22.4 C60.0 28.4, 55.4 32.2, 50.2 33.2 C51.0 28.8, 50.2 25.8, 48.6 23.8 C44.6 27.4, 41.4 32.8, 39.4 40.0 Z" fill="url(#${id('hair')})"/>
-    <!-- Delicate side locks framing the face smoothly -->
-    <path d="M40.8 34.4 C37.2 44.2, 37.6 56.4, 43.2 66.2 C43.2 60.2, 43.6 51.4, 44.2 42.6 Z" fill="url(#${id('hair')})"/>
-    <path d="M87.2 34.4 C90.8 44.2, 90.4 56.4, 84.8 66.2 C84.8 60.2, 84.4 51.4, 83.8 42.6 Z" fill="url(#${id('hair')})"/>
-    <!-- Silky glossy hair halo -->
-    <path d="M47.0 23.0 Q64 16.8 81.0 23.0" fill="none" stroke="url(#${id('hair-hi')})" stroke-width="3.6" stroke-linecap="round"/>
+    <!-- Soft wispy layered bangs + cheek-framing silky locks -->
+    <path d="M44.6 26.4 C44.2 15.0, 52.0 8.6, 62.6 8.6 C73.2 8.6, 81.0 15.0, 80.6 26.4 C79.0 20.6, 75.8 16.4, 71.8 14.6 C70.2 18.6, 67.0 21.0, 63.8 21.6 C64.2 18.2, 63.4 15.4, 62.0 13.8 C59.8 18.0, 56.6 20.8, 52.8 21.4 C53.4 18.4, 52.8 16.2, 51.6 14.8 C48.8 17.4, 46.2 21.2, 44.6 26.4 Z" fill="url(#${id('hair')})"/>
+    <path d="M45.8 22.8 C43.4 30.0, 43.8 38.6, 47.6 45.2 C47.6 41.0, 48.0 34.6, 48.4 28.4 Z" fill="url(#${id('hair')})"/>
+    <path d="M79.4 22.8 C81.8 30.0, 81.4 38.6, 77.6 45.2 C77.6 41.0, 77.2 34.6, 76.8 28.4 Z" fill="url(#${id('hair')})"/>
+    <path d="M50.4 14.2 Q62.6 9.6 74.8 14.2" fill="none" stroke="url(#${id('hair-hi')})" stroke-width="2.6" stroke-linecap="round"/>
 
-    <!-- Cute delicate rose-pink bow beside her horn -->
-    <g transform="translate(46.0,18.2) rotate(-18)">
-      <path d="M0 0 C-5.2 -4.8, -11.2 -2.4, -9.8 2.6 C-8.6 5.6, -3.6 4.4, 0 1.4 Z" fill="url(#${id('bow')})" stroke="#9F1239" stroke-width="0.6"/>
-      <path d="M0 0 C5.2 -4.8, 11.2 -2.4, 9.8 2.6 C8.6 5.6, 3.6 4.4, 0 1.4 Z" fill="url(#${id('bow')})" stroke="#9F1239" stroke-width="0.6"/>
-      <circle cx="0" cy="0.6" r="2.3" fill="#FFF1F2" stroke="#BE123C" stroke-width="0.6"/>
+    <!-- Delicate rose-pink bow by her horn -->
+    <g transform="translate(49.8,10.8) rotate(-18)">
+      <path d="M0 0 C-3.8 -3.6, -8.2 -1.8, -7.2 1.8 C-6.4 4.2, -2.6 3.2, 0 1.0 Z" fill="url(#${id('bow')})" stroke="#9F1239" stroke-width="0.5"/>
+      <path d="M0 0 C3.8 -3.6, 8.2 -1.8, 7.2 1.8 C6.4 4.2, 2.6 3.2, 0 1.0 Z" fill="url(#${id('bow')})" stroke="#9F1239" stroke-width="0.5"/>
+      <circle cx="0" cy="0.4" r="1.7" fill="#FFF1F2" stroke="#BE123C" stroke-width="0.5"/>
     </g>
 
     <!-- Slim rose-gold & aqua pilot goggles -->
     <g class="sp-goggles">
-      <path d="M42.6 25.8 Q64 22.4 85.4 25.8" fill="none" stroke="#4E342E" stroke-width="2.6" stroke-linecap="round"/>
-      <rect x="46.8" y="19.0" width="14.6" height="9.6" rx="4.8" fill="url(#${id('goggle-frame')})" stroke="#4E342E" stroke-width="0.7"/>
-      <rect x="48.2" y="20.2" width="11.8" height="7.2" rx="3.6" fill="url(#${id('lens')})"/>
-      <path class="sp-lens-glint" d="M49.8 21.6 C51.8 20.6, 54.6 20.6, 56.6 21.6 L53.2 26.2 C51.2 25.8, 49.4 24.0, 49.8 21.6 Z" fill="#FFFFFF" opacity="0.56"/>
-      <rect x="66.6" y="19.0" width="14.6" height="9.6" rx="4.8" fill="url(#${id('goggle-frame')})" stroke="#4E342E" stroke-width="0.7"/>
-      <rect x="68.0" y="20.2" width="11.8" height="7.2" rx="3.6" fill="url(#${id('lens')})"/>
-      <path class="sp-lens-glint" d="M69.6 21.6 C71.6 20.6, 74.4 20.6, 76.4 21.6 L73.0 26.2 C71.0 25.8, 69.2 24.0, 69.6 21.6 Z" fill="#FFFFFF" opacity="0.56"/>
-      <rect x="61.4" y="22.4" width="5.2" height="2.6" rx="1.2" fill="url(#${id('goggle-frame')})"/>
+      <path d="M47.2 16.0 Q62.6 13.6 78.0 16.0" fill="none" stroke="#4E342E" stroke-width="2.0" stroke-linecap="round"/>
+      <rect x="50.4" y="11.2" width="10.6" height="6.8" rx="3.4" fill="url(#${id('goggle-frame')})" stroke="#4E342E" stroke-width="0.6"/>
+      <rect x="51.4" y="12.0" width="8.6" height="5.2" rx="2.6" fill="url(#${id('lens')})"/>
+      <path class="sp-lens-glint" d="M52.6 13.0 C54.0 12.2, 56.0 12.2, 57.6 13.0 L55.0 16.2 C53.4 16.0, 52.2 14.8, 52.6 13.0 Z" fill="#FFFFFF" opacity="0.58"/>
+      <rect x="64.2" y="11.2" width="10.6" height="6.8" rx="3.4" fill="url(#${id('goggle-frame')})" stroke="#4E342E" stroke-width="0.6"/>
+      <rect x="65.2" y="12.0" width="8.6" height="5.2" rx="2.6" fill="url(#${id('lens')})"/>
+      <path class="sp-lens-glint" d="M66.4 13.0 C67.8 12.2, 69.8 12.2, 71.4 13.0 L68.8 16.2 C67.2 16.0, 66.0 14.8, 66.4 13.0 Z" fill="#FFFFFF" opacity="0.58"/>
+      <rect x="61.0" y="13.6" width="3.2" height="1.8" rx="0.9" fill="url(#${id('goggle-frame')})"/>
     </g>
 
     <!-- Delicate earpiece mic -->
     <g>
-      <rect x="84.4" y="40.8" width="3.8" height="7.6" rx="1.9" fill="url(#${id('goggle-frame')})" stroke="#4E342E" stroke-width="0.6"/>
-      <path d="M86.0 46.6 C88.0 52.8, 82.4 56.8, 74.0 56.4" fill="none" stroke="#3E2723" stroke-width="1.6" stroke-linecap="round"/>
-      <rect x="70.0" y="54.4" width="5.2" height="3.8" rx="1.9" fill="#231815" stroke="#FDA4AF" stroke-width="0.55"/>
-      <circle class="sp-mic-led" cx="72.6" cy="56.3" r="1.45" fill="#F59E0B"/>
+      <rect x="77.2" y="26.8" width="2.8" height="5.6" rx="1.4" fill="url(#${id('goggle-frame')})" stroke="#4E342E" stroke-width="0.5"/>
+      <path d="M78.4 31.2 C79.8 35.6, 75.8 38.4, 69.8 38.0" fill="none" stroke="#3E2723" stroke-width="1.25" stroke-linecap="round"/>
+      <rect x="66.6" y="36.4" width="4.0" height="2.8" rx="1.4" fill="#231815" stroke="#FDA4AF" stroke-width="0.45"/>
+      <circle class="sp-mic-led" cx="68.6" cy="37.8" r="1.1" fill="#F59E0B"/>
     </g>
 
     <!-- Shared pose props -->
-    <g class="sp-prop-snot"><g class="sp-zzz"><path d="M92 16 H98 L92 22 H98.5" fill="none" stroke="#38BDF8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M101 7 H106 L101 12 H106.5" fill="none" stroke="#7DD3FC" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></g></g>
-    <g class="sp-prop-question"><path d="M94 9.5 C94 5.8, 100.5 5.6, 100.5 9.5 C100.5 12.0, 97.2 12.6, 97.2 14.8" fill="none" stroke="#FB7185" stroke-width="2.4" stroke-linecap="round"/><circle cx="97.2" cy="18.6" r="1.4" fill="#FB7185"/></g>
-    <g class="sp-prop-stars"><path d="M22 14 L23.5 17.5 L27 19 L23.5 20.5 L22 24 L20.5 20.5 L17 19 L20.5 17.5 Z" fill="#F59E0B"/><path d="M104 10 L105.4 13.2 L108.6 14.6 L105.4 16 L104 19.2 L102.6 16 L99.4 14.6 L102.6 13.2 Z" fill="#FB7185"/><circle cx="15" cy="11" r="1.4" fill="#FBBF24"/></g>
-    <g class="sp-prop-shock"><path d="M58 4 L60 10 M68 3 L67 9.5 M77 6 L73.5 11" fill="none" stroke="#FB7185" stroke-width="2.2" stroke-linecap="round"/></g>
+    <g class="sp-prop-snot"><g class="sp-zzz"><path d="M88 12 H93 L88 17 H93.5" fill="none" stroke="#38BDF8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M96 4 H100 L96 8 H100.5" fill="none" stroke="#7DD3FC" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></g></g>
+    <g class="sp-prop-question"><path d="M90 7 C90 4, 95 3.8, 95 7 C95 9.2, 92.5 9.8, 92.5 11.4" fill="none" stroke="#FB7185" stroke-width="2.0" stroke-linecap="round"/><circle cx="92.5" cy="14.4" r="1.2" fill="#FB7185"/></g>
+    <g class="sp-prop-stars"><path d="M24 12 L25.5 15.5 L29 17 L25.5 18.5 L24 22 L22.5 18.5 L19 17 L22.5 15.5 Z" fill="#F59E0B"/><path d="M100 8 L101.4 11.2 L104.6 12.6 L101.4 14 L100 17.2 L98.6 14 L95.4 12.6 L98.6 11.2 Z" fill="#FB7185"/><circle cx="17" cy="9" r="1.3" fill="#FBBF24"/></g>
+    <g class="sp-prop-shock"><path d="M56 1 L58 6 M65 0 L64 5.5 M73 3 L70 7" fill="none" stroke="#FB7185" stroke-width="1.9" stroke-linecap="round"/></g>
   </g>
 </svg>`;
 };
@@ -796,14 +812,15 @@ button,select,input{font:inherit;color:inherit}
 /* Pose: goggles (拉下护目镜认真巡检/盯屏) */
 .sp-mascot-svg[data-pose="goggles"] .sp-eye-open{display:none}
 .sp-mascot-svg[data-pose="goggles"] .sp-goggles{transform:translateY(19.5px) rotate(0deg)}
-.sp-mascot-svg.sp-mascot-female .sp-head-rig{transform-origin:64px 58px}
-.sp-mascot-svg.sp-mascot-female .sp-goggles{transform-origin:64px 24px;transform:rotate(0deg)}
-.sp-mascot-svg.sp-mascot-female .sp-ear-l{transform-origin:47px 26px}
-.sp-mascot-svg.sp-mascot-female .sp-ear-r{transform-origin:81px 26px}
-.sp-mascot-svg.sp-mascot-female .sp-eyes-blink{transform-origin:64px 41px}
-.sp-mascot-svg.sp-mascot-female .sp-hoof-l{transform-origin:57.5px 92px}
-.sp-mascot-svg.sp-mascot-female .sp-hoof-r{transform-origin:70.5px 92px}
-.sp-mascot-svg.sp-mascot-female[data-pose="goggles"] .sp-goggles{transform:translateY(17.5px) rotate(0deg)}
+.sp-mascot-svg.sp-mascot-female{transform:scale(1.1);transform-origin:64px 66px}
+.sp-mascot-svg.sp-mascot-female .sp-head-rig{transform-origin:62.6px 39px}
+.sp-mascot-svg.sp-mascot-female .sp-goggles{transform-origin:62.6px 15px;transform:rotate(0deg)}
+.sp-mascot-svg.sp-mascot-female .sp-ear-l{transform-origin:49px 17px}
+.sp-mascot-svg.sp-mascot-female .sp-ear-r{transform-origin:76px 17px}
+.sp-mascot-svg.sp-mascot-female .sp-eyes-blink{transform-origin:62.6px 27px}
+.sp-mascot-svg.sp-mascot-female .sp-hoof-l{transform-origin:55px 72px}
+.sp-mascot-svg.sp-mascot-female .sp-hoof-r{transform-origin:69px 72px}
+.sp-mascot-svg.sp-mascot-female[data-pose="goggles"] .sp-goggles{transform:translateY(12.6px) rotate(0deg)}
 .sp-mascot-svg.sp-mascot-female[data-pose="shock"] .sp-goggles{transform:translateY(-2.5px) rotate(5deg)}
 .sp-mascot-svg[data-pose="goggles"] .sp-lens-glint{animation:spLensSweep 1.35s ease-in-out infinite}
 .sp-mascot-svg[data-pose="goggles"] .sp-mouth-grin{display:none}
