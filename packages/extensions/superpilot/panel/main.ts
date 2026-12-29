@@ -1,7 +1,23 @@
 import { connectHost, type HostReadyContext } from '@openchamber/sdk';
 import { applyHostReady } from '@openchamber/sdk/ui';
 import { setPanelLocale, t } from './i18n.ts';
-import { XIAOMEIBEN_DATA_URL } from './xiaomeiben-asset.ts';
+import { XIAOMEIBEN_DATA_URL, XIAOMEIBEN_POSES } from './xiaomeiben-asset.ts';
+// Preload all 8 real XiaoMeiBen poses for instant 0ms frame switching
+if ('Image' in globalThis) {
+  for (const url of Object.values(XIAOMEIBEN_POSES)) { const im = new Image(); im.src = url; }
+}
+let panelTalkToggle = false;
+let panelTalkTimer: ReturnType<typeof setInterval> | null = null;
+const resolveXmbPoseKey = (pose: string): keyof typeof XIAOMEIBEN_POSES => {
+  if (pose === 'talk') return panelTalkToggle ? 'talk' : 'idle';
+  if (pose === 'listen') return 'listen';
+  if (pose === 'thinking' || pose === 'tilt') return 'thinking';
+  if (pose === 'goggles') return 'goggles';
+  if (pose === 'happy') return 'happy';
+  if (pose === 'shock') return 'shock';
+  if (pose === 'doze') return 'doze';
+  return 'idle';
+};
 import {
   ALL_PILOT_MODES,
   parsePilotStatus,
@@ -517,7 +533,7 @@ button,select,input{font:inherit;color:inherit}
 .sp-mascot-svg.sp-mascot-female[data-pose="happy"]{filter:drop-shadow(0 0 10px rgb(251 113 133/.78));animation:spFHappy .82s ease-in-out infinite}
 .sp-mascot-svg.sp-mascot-female[data-pose="shock"]{filter:drop-shadow(0 0 11px rgb(251 146 60/.88));animation:spFShock .52s ease-out both}
 .sp-mascot-svg.sp-mascot-female[data-pose="doze"]{animation:spFDoze 3.6s ease-in-out infinite}
-@keyframes spFBob{0%,100%{transform:translateY(0) rotate(-.5deg)}50%{transform:translateY(-3px) rotate(.7deg)}}
+@keyframes spFBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
 @keyframes spFTilt{0%,100%{transform:rotate(0)}40%,65%{transform:translateY(-2px) rotate(4.5deg)}}
 @keyframes spFListen{0%,100%{transform:scale(1)}50%{transform:translateY(-3px) scale(1.03)}}
 @keyframes spFTalk{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px) scale(1.02)}}
@@ -815,6 +831,32 @@ const syncAllMascotPoses = (): void => {
       svg.setAttribute('data-pose', pose);
     }
   });
+  const fImg = document.querySelector('img.sp-mascot-female');
+  if (fImg instanceof HTMLImageElement) {
+    if (pose === 'talk') {
+      if (!panelTalkTimer) {
+        panelTalkToggle = true;
+        panelTalkTimer = setInterval(() => {
+          panelTalkToggle = !panelTalkToggle;
+          const cur = document.querySelector('img.sp-mascot-female');
+          if (cur instanceof HTMLImageElement) {
+            const nextSrc = XIAOMEIBEN_POSES[panelTalkToggle ? 'talk' : 'idle'] || XIAOMEIBEN_DATA_URL;
+            if (cur.src !== nextSrc) cur.src = nextSrc;
+          }
+        }, 360);
+      }
+    } else if (panelTalkTimer) {
+      clearInterval(panelTalkTimer);
+      panelTalkTimer = null;
+      panelTalkToggle = false;
+    }
+    const nextKey = resolveXmbPoseKey(pose);
+    const nextSrc = XIAOMEIBEN_POSES[nextKey] || XIAOMEIBEN_DATA_URL;
+    if (fImg.getAttribute('data-xmb-key') !== nextKey) {
+      fImg.setAttribute('data-xmb-key', nextKey);
+      fImg.src = nextSrc;
+    }
+  }
   const moodNode = document.getElementById('sp-mascot-mood');
   if (moodNode && moodNode.textContent !== mood) {
     moodNode.textContent = mood;
