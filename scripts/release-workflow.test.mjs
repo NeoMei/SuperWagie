@@ -418,6 +418,7 @@ test('Windows release and build workflows wire Certum SimplySign and SSL.com eSi
     assert.equal(steps[verifyIndex].env.CERTUM_PUBLISHER_NAME, '${{ vars.CERTUM_PUBLISHER_NAME }}', file);
     assert.equal(steps[verifyIndex].env.CERTUM_THUMBPRINT, '${{ vars.CERTUM_THUMBPRINT }}', file);
     assert.match(steps[verifyIndex].run, /verify-windows-signature\.ps1/, file);
+    assert.doesNotMatch(steps[verifyIndex].run, /\$LASTEXITCODE\s*-ne\s*0/, `${file} must not check $LASTEXITCODE after in-process .ps1 call`);
   }
 });
 

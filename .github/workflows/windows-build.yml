@@ -453,7 +453,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           & packages/electron/scripts/verify-windows-signature.ps1 -DistDir packages/electron/dist -PackageJsonPath packages/electron/package.json
-          if ($LASTEXITCODE -ne 0) { throw 'Windows Authenticode signature verification failed' }
+          if (-not $?) { throw 'Windows Authenticode signature verification failed' }
 
       - name: Verify packaged resources against staged files
         id: packaged_resources

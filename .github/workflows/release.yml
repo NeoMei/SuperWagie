@@ -672,7 +672,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           & packages/electron/scripts/verify-windows-signature.ps1 -DistDir packages/electron/dist -PackageJsonPath packages/electron/package.json
-          if ($LASTEXITCODE -ne 0) { throw 'Windows Authenticode signature verification failed' }
+          if (-not $?) { throw 'Windows Authenticode signature verification failed' }
 
       - name: Upload installer to release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
