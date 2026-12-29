@@ -1066,6 +1066,7 @@ export const createSuperPilotRuntime = ({
   let lastResolvedUniHubMeta = null;
   let lastUniHubBillingError = null;
   let lastUniHubPlannerError = null;
+  let lastUnrecognizedVoiceAlertAt = 0;
   let cachedAuthorizedPlanner = null;
   const deniedPlannerModelsByKey = new Map();
   let routingPolicy = 'local_first'; // 'local_first' (default: Local AX/ANE-OCR/Sherpa -> UniHub fallback) | 'cloud_only'
@@ -1138,6 +1139,7 @@ export const createSuperPilotRuntime = ({
   let lastStickyUserLine = '';
   let lastStickyReplyLine = '';
   let lastStickyBubblePush = '';
+  let activeChatRuns = 0;
   let mascotEmotion = '';
   let mascotEmotionUntil = 0;
   const flashMascotEmotion = (emotion, ms = 2400) => {
@@ -1254,8 +1256,12 @@ export const createSuperPilotRuntime = ({
     return candidates.some((spoken) => isEchoPair(norm, spoken));
   };
 
+  const isAbortError = (err) =>
+    Boolean(err && (err.name === 'AbortError' || /aborted|abort/i.test(String(err.message || ''))));
+
   const abortAllInFlightActivity = () => {
     expireToolProposals();
+    clearPendingVoiceFragments();
     activeLoopToken += 1;
     chatGeneration += 1;
     voiceSessionEpoch += 1;
@@ -2233,8 +2239,10 @@ export const createSuperPilotRuntime = ({
     if (isEnterpriseMode({ env })) return null;
     if (typeof resolveUniHubBinding !== 'function') return null;
     const owner = activeLoopToken;
+    const ownerGen = chatGeneration;
+    const reqStartMs = Date.now();
     const binding = await resolveUniHubBinding().catch(() => null);
-    if (!binding || owner !== activeLoopToken) return null;
+    if (!binding || owner !== activeLoopToken || ownerGen !== chatGeneration) return null;
     const requestedFast = (!binding.fastModel || /ocr/i.test(binding.fastModel)) ? 'gui-plus' : binding.fastModel;
     const requestedThink = (!binding.verifyModel || /ocr/i.test(binding.verifyModel)) ? 'qwen3.8-max' : binding.verifyModel;
     const model = isThinkingSlot ? requestedThink : requestedFast;
@@ -2506,12 +2514,14 @@ export const createSuperPilotRuntime = ({
         body: JSON.stringify(reqBody),
       });
       let res = await postChat();
+      if (controller.signal.aborted || owner !== activeLoopToken || ownerGen !== chatGeneration) return null;
 
       // Zero-downtime CUA model negotiation: if a model returns HTTP 403/404 (including models listed
       // in `/v1/models` that reject this key with `model_not_allowed`), exclude it and negotiate the
       // highest-ranked authorized fallback without caching the denied model.
       const triedModels = new Set([String(activeModel).toLowerCase()]);
       for (let hop = 0; hop < 2 && (res.status === 403 || res.status === 404); hop += 1) {
+        if (controller.signal.aborted || owner !== activeLoopToken || ownerGen !== chatGeneration) return null;
         const deniedAfterFail = markModelDeniedForKey(keySig, activeModel);
         const discovered = await discoverAuthorizedChatPlanner(deniedAfterFail);
         if (!discovered || !discovered.model) break;
@@ -2526,6 +2536,7 @@ export const createSuperPilotRuntime = ({
 
       if (res.status === 402) {
         for (const reducedTokens of [480, 360, 220, 140]) {
+          if (controller.signal.aborted || owner !== activeLoopToken || ownerGen !== chatGeneration) return null;
           if (reqBody.max_tokens <= reducedTokens) continue;
           reqBody.max_tokens = reducedTokens;
           res = await postChat();
@@ -2552,19 +2563,23 @@ export const createSuperPilotRuntime = ({
         delete reqBody.response_format;
         res = await postChat();
       }
+      if (controller.signal.aborted || owner !== activeLoopToken || ownerGen !== chatGeneration) return null;
       if (res.status === 402) {
         lastUniHubBillingError = 'UniHub 视觉模型积分余额不足（HTTP 402），请前往犇马账户/模型中心补充额度后再试。';
         lastUniHubPlannerError = null;
+        console.warn(`[superpilot-planner] billing http=402 slot=${resolvedSlot} model=${activeModel} ms=${Date.now() - reqStartMs}`);
         return null;
       }
       if (!res.ok) {
         lastUniHubPlannerError = `UniHub 规划模型暂不可用（HTTP ${res.status}），请检查网关或模型权限后重试。`;
+        console.warn(`[superpilot-planner] http=${res.status} slot=${resolvedSlot} model=${activeModel} ms=${Date.now() - reqStartMs}`);
         return null;
       }
+      const data = await res.json().catch(() => null);
+      if (controller.signal.aborted || owner !== activeLoopToken || ownerGen !== chatGeneration) return null;
       lastUniHubBillingError = null;
       lastUniHubPlannerError = null;
       lastPlannerModelUsed = activeModel;
-      const data = await res.json().catch(() => null);
       const msgObj = data?.choices?.[0]?.message;
       // Support OpenAI function `tool_calls` returned by native `computer_use` models (e.g. `gui-plus`)
       if (Array.isArray(msgObj?.tool_calls) && msgObj.tool_calls.length > 0) {
@@ -2573,8 +2588,12 @@ export const createSuperPilotRuntime = ({
       }
       const content = msgObj?.content;
       return typeof content === 'string' && content.trim() ? content.trim() : null;
-    } catch {
+    } catch (err) {
+      if (controller.signal.aborted || isAbortError(err) || owner !== activeLoopToken || ownerGen !== chatGeneration) {
+        return null;
+      }
       lastUniHubPlannerError = 'UniHub 规划模型请求失败或超时，请稍后重试。';
+      console.warn(`[superpilot-planner] fail slot=${resolvedSlot} model=${activeModel} ms=${Date.now() - reqStartMs} err=${err?.name || 'Error'}`);
       return null;
     } finally {
       clearTimeout(timer);
@@ -2593,6 +2612,7 @@ export const createSuperPilotRuntime = ({
     textOnly = false,
   }) => {
     const owner = activeLoopToken;
+    const ownerGen = chatGeneration;
     const first = await completeUniHubMultimodal({
       maxTokens,
       temperature: 0.12,
@@ -2607,11 +2627,11 @@ export const createSuperPilotRuntime = ({
         { role: 'user', content: userParts },
       ],
     });
-    if (owner !== activeLoopToken) return null;
+    if (owner !== activeLoopToken || ownerGen !== chatGeneration) return null;
     if (first) return first;
-    if (lastUniHubBillingError) return null;
+    if (lastUniHubBillingError || !lastUniHubPlannerError) return null;
     await sleep(350);
-    if (owner !== activeLoopToken) return null;
+    if (owner !== activeLoopToken || ownerGen !== chatGeneration) return null;
     return completeUniHubMultimodal({
       maxTokens,
       temperature: 0.12,
@@ -2633,7 +2653,7 @@ export const createSuperPilotRuntime = ({
   const isObviousScreenActionGoal = (text) => {
     const s = String(text || '');
     if (EXIT_VOICE_RE.test(s.trim())) return false;
-    return /(打开|启动|点击|点一下|点开|双击|右击|右键|输入|打字|填写|填入|写上|写标题|写正文|新建|创建|保存|删除|删掉|删这|删那|去掉|切换|切到|放到前台|滚动|往下|往上|向下|向上|翻页|关闭|退出|截屏|截图|看屏|识屏|圈出|标出|高亮|搜索|搜一下|访问|跳转|网址|地址栏|浏览器|笔记|备忘录|窗口|菜单|按钮|图标|输入框|编辑区|第[一二三四五六七八九十\d]+行|open |launch |click |type |delete |remove |save\b|scroll |screenshot|window|button|menu)/i.test(s);
+    return /(打开|启动|点击|点一下|点开|点它|点那|点这|双击|右击|右键|按一下|输入|打字|填写|填入|写上|写标题|写正文|新建|创建|保存|删除|删掉|删这|删那|去掉|修改|改成|改为|换成|替换|编辑|回复|发送|转发|确认|确定|返回|后退|刷新|展开|收起|放大|缩小|切换|切到|放到前台|滚动|往下|往上|向下|向上|翻页|移动|拖动|拉到|挪到|关闭|退出|截屏|截图|看屏|识屏|圈出|标出|高亮|搜索|搜一下|访问|跳转|网址|地址栏|浏览器|笔记|备忘录|邮件|窗口|菜单|按钮|图标|输入框|编辑区|这封|这篇|这条|这个|那个|第一|第二|第三|最后|刚才|上面|下面|左边|右边|写了什么|说了什么|报错|弹窗|继续|再试|重新|第[一二三四五六七八九十\d]+行|open |launch |click |type |delete |remove |save\b|scroll |screenshot|window|button|menu)/i.test(s);
   };
 
   const classifyIntentTextOnly = async ({ text, viaVoice = false }) => {
@@ -2651,8 +2671,8 @@ export const createSuperPilotRuntime = ({
             '你是桌面语音助手的纯文本意图路由器。不依赖截图，仅根据用户话语与上下文判断意图，严格只输出 JSON：'
             + '{"intent":"execute"|"answer"|"cancel"|"exit_voice"|"ignore_ambient","reply":"简短口语中文回复（不超过40字；execute时留空）"}。\n'
             + '- 用户明确让助手自己退出/关闭语音伴侣/结束监听/退下/休息时（注意 ASR 可能把“小傻犇”误转成“小傻奔儿/小傻瓜”），返回 "exit_voice"；\n'
-            + '- 需要操作电脑、打开应用、点击/输入/删除或查看屏幕画面时，返回 "execute"；\n'
-            + '- 纯常识问答、算术、闲聊、打招呼或确认能力时，返回 "answer" 并直接给出自然中文 reply；\n'
+            + '- 凡是涉及操作电脑、打开/切换应用、点击/输入/修改/删除/回复/滚动/确认/继续/重试，或者提及当前屏幕/页面/窗口/邮件/文档/报错/按钮/列表内容（含“这封写了啥”“刚才那个是什么”“读一下”“念一下”“再试一次”）时，一律返回 "execute"（不要在看不到截图时盲答！）；\n'
+            + '- 仅纯常识问答、算术、闲聊、打招呼或确认助手能力且完全不依赖屏幕画面时，返回 "answer" 并直接给出自然中文 reply；\n'
             + '- 用户说算了/停下/不用了/取消时，返回 "cancel"；\n'
             + '- 仅当 viaVoice=true 且明显是与旁人闲聊时返回 "ignore_ambient"。',
         },
@@ -4296,13 +4316,13 @@ export const createSuperPilotRuntime = ({
               ok: true, text: finalSummary });
             break;
           }
-          // A first-turn conversational reply has no UI effect to assert. An
-          // answer label alone cannot waive verification of a computer goal.
+          // A first-turn grounded answer with no actions needs no UI mutation check
+          // as long as the user did not request a computer/editing mutation.
+          const hasMutationIntent = /(打开|启动|点击|点一下|点开|双击|右击|输入|打字|填写|填入|新建|创建|保存|删除|删掉|去掉|修改|改成|改为|换成|替换|切换|拖拽|拖动|发送|按键|确认|粘贴|上传|下载|提交|剪贴板|转发|回复|\b(?:open|launch|click|type|fill|create|delete|remove|save|switch|drag|send|press|paste|upload|download|submit|clipboard|reply)\b)/i.test(goal);
           const answerOnly = step === 1 && plan.intent === 'answer'
             && rawActions.every((action) => action?.type === 'none')
-            && !hasComputerDirectedSignal(goal) && !isCompoundOrReasoningGoal(goal)
-            && /回答|解释|为什么|怎么|哪天|几[点号]|星期几|[?？]|\b(?:answer|what|why|when|explain)\b/i.test(goal)
-            && !/发送|按键|确认|粘贴|操作|上传|下载|提交|剪贴板|\b(?:send|press|paste|upload|download|submit|clipboard)\b/i.test(goal);
+            && !hasMutationIntent
+            && !isCompoundOrReasoningGoal(goal);
           if (answerOnly && String(plan.reply || '').trim()) {
             finalSummary = String(plan.reply).trim();
             pushFeedItem({ kind: 'recognition', role: 'assistant', lane: '问答', tierBadge: stepModelBadge,
@@ -4419,8 +4439,9 @@ export const createSuperPilotRuntime = ({
     });
   };
 
-  const recognizeScreen = async ({ prompt = '', recordInFeed = true } = {}) => {
+  const recognizeScreen = async ({ prompt = '', recordInFeed = true, generationGuard = null } = {}) => {
     await startDaemon();
+    if (generationGuard !== null && generationGuard !== chatGeneration) return getStatus();
     const inspected = await rpcCall('pilot.inspect_screen', {
       force: true,
       include_jpeg_b64: true,
@@ -4428,6 +4449,7 @@ export const createSuperPilotRuntime = ({
       include_ocr: true,
       include_som: true,
     });
+    if (generationGuard !== null && generationGuard !== chatGeneration) return getStatus();
     const somTable = formatSomTargetsTable(inspected?.som_targets || [], 45);
     const menuItems = Array.isArray(inspected?.menu_items) ? inspected.menu_items : [];
     const stored = inspected?.outcome?.stored || {};
@@ -4443,6 +4465,7 @@ export const createSuperPilotRuntime = ({
     if (jpegB64) {
       vlmText = await queryUniHubVision({ jpegB64, prompt, activeWindows, somTable, menuItems });
     }
+    if (generationGuard !== null && generationGuard !== chatGeneration) return getStatus();
     const summary = vlmText || buildLocalScreenSummary({
       frontmost: frontmostWindow,
       activeWindows,
@@ -4605,26 +4628,35 @@ export const createSuperPilotRuntime = ({
     }
 
     const stopping = INSTANT_STOP_RE.test(clean);
-    // Stop must invalidate pending startup, observation and retry work before
-    // any daemon round trip. An owned running daemon needs no lifecycle probe.
-    if (stopping) abortAllInFlightActivity();
-    let generation = ++chatGeneration;
-    if (!stopping && (!daemonChild || !busy)) await startDaemon();
-    if (generation !== chatGeneration) return getStatus();
-
-    if (!stopping) {
-      const stCheck = await rpcCall('pilot.status', {}, busy ? 150 : undefined).catch(() => null);
+    const hadActiveLoopAtEntry = Boolean(activeLoopStepText);
+    const hadActiveWorkAtEntry = busy || hadActiveLoopAtEntry || activeChatRuns > 0 || inFlightAborts.size > 0;
+    // Unconditionally invalidate any prior in-flight chat turn, planner request, voice fragment
+    // buffer, or queued TTS before starting this new command so Command #1 can never keep outputting
+    // or speaking after Command #2 arrives.
+    abortAllInFlightActivity();
+    lastUniHubPlannerError = null;
+    lastUniHubBillingError = null;
+    let generation = chatGeneration;
+    activeChatRuns += 1;
+    let daemonStoppedForPreempt = false;
+    try {
+      if (!stopping && (!daemonChild || !busy)) await startDaemon();
       if (generation !== chatGeneration) return getStatus();
-      if (viaVoice && isLikelyTtsSelfEcho(clean, stCheck)) return getStatus();
-      expireToolProposals();
 
-      const hadActiveLoop = Boolean(activeLoopStepText);
-      if (busy || hadActiveLoop || inFlightAborts.size > 0 || stCheck?.live_streams?.tts_speaking) {
-        abortAllInFlightActivity();
-        generation = chatGeneration;
-        await rpcCall('pilot.tts_control', { stop: true }).catch(() => null);
+      if (!stopping) {
+        const stCheck = await rpcCall('pilot.status', {}, hadActiveWorkAtEntry ? 150 : undefined).catch(() => null);
         if (generation !== chatGeneration) return getStatus();
-        if (hadActiveLoop) {
+        if (viaVoice && isLikelyTtsSelfEcho(clean, stCheck)) return getStatus();
+        expireToolProposals();
+
+        const shouldStopDaemonAudio = hadActiveWorkAtEntry || Boolean(stCheck?.live_streams?.tts_speaking);
+        if (shouldStopDaemonAudio) {
+          await rpcCall('pilot.tts_control', { stop: true }).catch(() => null);
+          if (generation !== chatGeneration) return getStatus();
+        }
+        if (hadActiveLoopAtEntry && !daemonStoppedForPreempt) {
+          daemonStoppedForPreempt = true;
+          void requestStop().catch(() => null);
           pushFeedItem({
             kind: 'action',
             role: 'assistant',
@@ -4635,7 +4667,7 @@ export const createSuperPilotRuntime = ({
           });
         }
       }
-    }
+      console.info(`[superpilot-chat] gen=${generation} viaVoice=${viaVoice} preempt=${hadActiveWorkAtEntry} stop=${stopping} len=${clean.length}`);
 
     const userFeedEntry = pushFeedItem({
       kind: 'user',
@@ -4685,6 +4717,7 @@ export const createSuperPilotRuntime = ({
         text: byeReply,
       });
       await maybeSpeakReply(byeReply, { viaVoice: true });
+      if (generation !== chatGeneration) return getStatus();
       await setVoiceSession({ active: false });
       return getStatus();
     }
@@ -4929,16 +4962,19 @@ export const createSuperPilotRuntime = ({
 
       // 1. Generic HUD circle/arrow or semantic UI element pointing ("X在哪？", "把新建按钮圈出来", "在屏幕上画个圆")
       const isGenericShapeDraw = /^(?:请|帮我|给我)?(?:在屏幕上画.*(?:圆|圈)|画个?(?:大|小)?(?:圆|圈)|在(?:左上|右上|左下|右下|中间|正中).*画.*(?:圆|圈)|draw a? ?circle)[。！!？?]*$/i.test(clean);
-      const isSemanticElementPointing = !isGenericShapeDraw && (
+      const hasFollowupMutation = /(?:然后|再|并|顺便|直接|点开|点击|点一下|打开|删除|删掉|输入|填|修改|改|关闭|切换)/.test(lower);
+      const isSemanticElementPointing = !isGenericShapeDraw && !hasFollowupMutation && (
         /(在哪|在哪里|哪个位置|怎么找|指给我看|指一下|圈出|圈点|圈一下|标出|标一下|高亮|where is|point to|highlight)/i.test(lower)
       );
       if (isSemanticElementPointing) {
         const grounded = await locateElementOnScreenWithVlm({ queryText: clean });
+        if (generation !== chatGeneration) return getStatus();
         if (grounded?.found) {
           const { cx, cy, nx, ny, radius, label, reply, tierBadge } = grounded;
           lastGroundedTarget = { x: cx, y: cy, nx, ny, label, at: Date.now() };
           await rpcCall('pilot.hud_draw', { op: 'cursor', x: cx, y: cy, label, ripple: true, ttl_ms: 6500 }).catch(() => null);
           await rpcCall('pilot.hud_draw', { op: 'circle', x: cx, y: cy, radius, label, ttl_ms: 6500 }).catch(() => null);
+          if (generation !== chatGeneration) return getStatus();
           await syncMascotHudState({ bubble: `🎯 已定位：${label}` }).catch(() => null);
           recordConversationTurn('assistant', reply);
           pushFeedItem({
@@ -4955,6 +4991,7 @@ export const createSuperPilotRuntime = ({
       }
       if (isGenericShapeDraw) {
         const { cx, cy, radius, label } = await highlightTargetOnHud({ queryText: clean });
+        if (generation !== chatGeneration) return getStatus();
         await syncMascotHudState({ bubble: `已在屏幕画圆：${label}` }).catch(() => null);
         const msg = `已在桌面坐标 (${cx}, ${cy}) 绘制半径 ${radius}px 的双层发光透明圆环「${label}」（持续 6.5 秒自动淡出，鼠标点击可直接穿透）。`;
         recordConversationTurn('assistant', msg);
@@ -4964,15 +5001,17 @@ export const createSuperPilotRuntime = ({
       }
 
       const isDslLine = isEarlyDslLine;
-      const hasActionVerb = /(打开|启动|运行|唤起|关闭|退出|点击|点一下|双击|右击|滚动|往下|往上|向下|向上|输入|填写|搜索|新建|创建|发送|切换|放大|缩小|拖拽|画|圈|标|算|写|填|选|查)/.test(lower);
+      const hasActionVerb = /(打开|启动|运行|唤起|关闭|退出|点击|点一下|点开|点|按|双击|右击|右键|滚动|往下|往上|向下|向上|滑|翻页|输入|打字|填写|填入|搜索|新建|创建|发送|回复|转发|确认|确定|切换|放大|缩小|拖拽|拖动|挪|拉|删|改|换|移|选|复|粘|撤|存|返回|后退|刷新|画|圈|标|算|写|填|查)/.test(lower);
       const hasScreenTopic = /(屏幕|画面|桌面|窗口|页面|网页|界面|报错|弹窗|按钮|菜单|文字|内容)/.test(lower);
-      const isVisualQuestion = !isDslLine && !hasActionVerb && (
-        /(识别|看屏|识屏|屏幕有什么|屏幕上有什么|屏幕内容|当前窗口是什么|正在看什么|分析一下屏幕|这是什么|有什么内容|看到的|总结屏幕|读一下|念一下|what is on|describe.*screen)/i.test(lower)
+      const isCapabilityOrPoliteQuestion = /^(?:你(?:能|可以)|帮我|麻烦).*吗[？?]*$/i.test(clean);
+      const isVisualQuestion = !isDslLine && !hasActionVerb && !isCapabilityOrPoliteQuestion && (
+        /(识别|看屏|识屏|屏幕有什么|屏幕上有什么|屏幕内容|当前窗口是什么|正在看什么|分析一下屏幕|这是什么|有什么内容|看到的|总结屏幕|what is on|describe.*screen)/i.test(lower)
         || (attachScreen && /[?？]/.test(clean) && (!viaVoice || hasScreenTopic))
       );
 
       if (isVisualQuestion) {
-        const st = await recognizeScreen({ prompt: clean, recordInFeed: true });
+        const st = await recognizeScreen({ prompt: clean, recordInFeed: true, generationGuard: generation });
+        if (generation !== chatGeneration) return getStatus();
         if (latestPerception?.summary) {
           recordConversationTurn('assistant', latestPerception.summary);
           await maybeSpeakReply(latestPerception.summary, { viaVoice });
@@ -5096,6 +5135,9 @@ export const createSuperPilotRuntime = ({
             }).catch(() => null);
             const routed = await classifyIntentTextOnly({ text: clean, viaVoice });
             if (generation !== chatGeneration) return;
+            if (routed?.intent) {
+              console.info(`[superpilot-intent] gen=${generation} intent=${routed.intent} model=${routed.model}`);
+            }
             if (routed?.intent === 'ignore_ambient' && viaVoice) {
               return;
             }
@@ -5111,6 +5153,7 @@ export const createSuperPilotRuntime = ({
                 text: byeMsg,
               });
               await maybeSpeakReply(byeMsg, { viaVoice: true });
+              if (generation !== chatGeneration) return;
               await setVoiceSession({ active: false });
               return;
             }
@@ -5142,6 +5185,7 @@ export const createSuperPilotRuntime = ({
               return;
             }
             await prewarm;
+            if (generation !== chatGeneration) return;
           }
 
           const loopRes = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: budget });
@@ -5180,6 +5224,7 @@ export const createSuperPilotRuntime = ({
             const hasBinding = resolveUniHubBinding
               ? Boolean(await resolveUniHubBinding().catch(() => null))
               : false;
+            if (generation !== chatGeneration) return;
             if (!hasBinding && !isEnterpriseMode({ env })) {
               const noKeyMsg = '尚未登录或配置 UniHub 模型密钥，暂时无法理解该指令。请先在设置中完成登录或配置测试密钥。';
               recordConversationTurn('assistant', noKeyMsg);
@@ -5194,7 +5239,7 @@ export const createSuperPilotRuntime = ({
               return;
             }
             if (attachScreen && !viaVoice) {
-              await recognizeScreen({ prompt: clean, recordInFeed: true });
+              await recognizeScreen({ prompt: clean, recordInFeed: true, generationGuard: generation });
               return;
             }
             const fallbackHint = '暂未在当前画面定位到对应操作目标，请具体说明如“在编辑区输入 今日待办”或“把新建按钮圈出来”。';
@@ -5213,6 +5258,7 @@ export const createSuperPilotRuntime = ({
         if (asyncExecution) {
           activeLoopStepText = '思考第 1 步（随时开口或点打断）…';
           void runLoopAndFinalize().catch((err) => {
+            if (generation !== chatGeneration || isAbortError(err)) return;
             pushFeedItem({
               kind: 'action',
               role: 'assistant',
@@ -5226,8 +5272,9 @@ export const createSuperPilotRuntime = ({
         await runLoopAndFinalize();
       }
     } catch (err) {
+      if (generation !== chatGeneration || isAbortError(err)) return getStatus();
       if (attachScreen && !viaVoice && String(err?.message || '').includes('UniHub API key')) {
-        return recognizeScreen({ prompt: clean, recordInFeed: true });
+        return recognizeScreen({ prompt: clean, recordInFeed: true, generationGuard: generation });
       }
       pushFeedItem({
         kind: 'action',
@@ -5239,6 +5286,9 @@ export const createSuperPilotRuntime = ({
     }
 
     return getStatus();
+    } finally {
+      activeChatRuns = Math.max(0, activeChatRuns - 1);
+    }
   };
 
   const resolveApproval = async ({ ticketId, approve } = {}) => {
@@ -5299,12 +5349,20 @@ export const createSuperPilotRuntime = ({
     return getStatus();
   };
 
-  const transcribeVoiceWav = async (wavB64, epoch, timeoutMs = 16_000) => {
-    if (typeof resolveUniHubBinding !== 'function') return null;
+  const transcribeVoiceWav = async (wavB64, epoch, timeoutMs = 16_000, meta = null) => {
+    const startMs = Date.now();
+    if (typeof resolveUniHubBinding !== 'function') {
+      if (meta) meta.reason = 'no_binding';
+      return null;
+    }
     const binding = await resolveUniHubBinding().catch(() => null);
-    if (!binding || epoch !== voiceSessionEpoch) return null;
+    if (!binding || epoch !== voiceSessionEpoch) {
+      if (meta && !binding) meta.reason = 'no_binding';
+      return null;
+    }
     const wavBuf = Buffer.from(wavB64, 'base64');
     const model = binding.asrModel || 'qwen3-asr-flash';
+    let sawCloudError = false;
 
     // 1. Official UniHub Product Credits Wallet (`managed-media` via `platformModelRuntime`)
     const platformRuntime = getPlatformModelRuntime?.();
@@ -5325,17 +5383,24 @@ export const createSuperPilotRuntime = ({
           mimeType: 'audio/wav',
         });
         if (typeof text === 'string' && text.trim()) {
+          if (meta) meta.reason = 'ok';
           return text.trim();
         }
-      } catch {
-        // Fall through to Account Key binding if configured
+        if (meta) meta.reason = 'empty';
+      } catch (err) {
+        sawCloudError = true;
+        console.warn(`[superpilot-asr] managed fail model=${model} ms=${Date.now() - startMs} err=${err?.name || 'Error'}`);
       }
     }
 
     if (epoch !== voiceSessionEpoch) return null;
-    const sttBaseUrl = binding.sttBinding?.baseUrl || binding.baseUrl;
+    const sttBaseUrl = binding.sttBinding?.baseUrl || binding.apiBaseUrl || binding.baseUrl;
     const sttApiKey = binding.sttBinding?.apiKey || binding.apiKey;
-    if (!sttBaseUrl || !sttApiKey) return null;
+    if (!sttBaseUrl || !sttApiKey) {
+      if (meta && sawCloudError) meta.reason = 'cloud_error';
+      else if (meta && !meta.reason) meta.reason = 'no_binding';
+      return null;
+    }
 
     // 2. UniHub Account Key / LLMRouter OpenAI-SDK transcription service
     if (!fetchImpl || fetchImpl === globalThis.fetch) {
@@ -5349,10 +5414,14 @@ export const createSuperPilotRuntime = ({
           configured: true,
         });
         if (typeof text === 'string' && text.trim()) {
+          if (meta) meta.reason = 'ok';
           return text.trim();
         }
-      } catch {
-        // Fall through to direct multipart fetch fallback below
+        if (meta) meta.reason = 'empty';
+        return null;
+      } catch (err) {
+        sawCloudError = true;
+        console.warn(`[superpilot-asr] sdk fail model=${model} ms=${Date.now() - startMs} err=${err?.name || 'Error'}`);
       }
     }
 
@@ -5371,10 +5440,22 @@ export const createSuperPilotRuntime = ({
         body: form,
         signal: controller.signal,
       });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        if (meta) meta.reason = 'cloud_error';
+        console.warn(`[superpilot-asr] http=${res.status} model=${model} ms=${Date.now() - startMs}`);
+        return null;
+      }
       const data = await res.json().catch(() => null);
-      return typeof data?.text === 'string' && data.text.trim() ? data.text.trim() : null;
-    } catch {
+      const cleaned = typeof data?.text === 'string' ? data.text.trim() : '';
+      if (meta) meta.reason = cleaned ? 'ok' : 'empty';
+      return cleaned || null;
+    } catch (err) {
+      if (!controller.signal.aborted && !isAbortError(err)) {
+        if (meta) meta.reason = 'cloud_error';
+        console.warn(`[superpilot-asr] fetch fail model=${model} ms=${Date.now() - startMs} err=${err?.name || 'Error'}`);
+      } else if (meta) {
+        meta.reason = 'aborted';
+      }
       return null;
     } finally {
       clearTimeout(timer);
@@ -5504,7 +5585,8 @@ export const createSuperPilotRuntime = ({
     try {
       const list = queuedSpeech.splice(0);
       const batchTranscripts = [];
-      let hadUnrecognizedSpeech = false;
+      let hadCloudFailure = false;
+      let hadUnconfiguredAudio = false;
       let lastLongDurationMs = 0;
 
       for (const utt of list) {
@@ -5549,16 +5631,21 @@ export const createSuperPilotRuntime = ({
 
         if (!transcript) {
           voiceTranscribingCount += 1;
+          const asrMeta = { reason: '' };
           try {
             const sttStartMs = Date.now();
             const sttTimeoutMs = localFallbackTranscript ? 6_500 : 12_000;
-            const cloudText = await transcribeVoiceWav(utt.wav_b64, myEpoch, sttTimeoutMs);
+            const cloudText = await transcribeVoiceWav(utt.wav_b64, myEpoch, sttTimeoutMs, asrMeta);
             if (cloudText) {
               transcript = cloudText;
               console.info(`[superpilot-asr] cloud ok (${Date.now() - sttStartMs}ms)`);
             } else if (localFallbackTranscript) {
               transcript = localFallbackTranscript;
-              console.info(`[superpilot-asr] cloud unavailable after ${Date.now() - sttStartMs}ms, fell back to local`);
+              console.info(`[superpilot-asr] cloud=${asrMeta.reason || 'empty'} after ${Date.now() - sttStartMs}ms, fell back to local`);
+            } else {
+              console.info(`[superpilot-asr] no_text reason=${asrMeta.reason || 'empty'} dur=${Math.round(durationMs)}ms snr=${snrDb.toFixed(1)}`);
+              if (asrMeta.reason === 'cloud_error') hadCloudFailure = true;
+              if (asrMeta.reason === 'no_binding') hadUnconfiguredAudio = true;
             }
           } finally {
             voiceTranscribingCount = Math.max(0, voiceTranscribingCount - 1);
@@ -5568,7 +5655,6 @@ export const createSuperPilotRuntime = ({
         if (transcript) {
           batchTranscripts.push(transcript.trim().replace(/[。]+$/, ''));
         } else if (durationMs >= 1200 && snrDb >= 12.0) {
-          hadUnrecognizedSpeech = true;
           lastLongDurationMs = durationMs;
         }
       }
@@ -5607,22 +5693,26 @@ export const createSuperPilotRuntime = ({
               void sendChat({ text: merged, attachScreen: false, viaVoice: true }).catch(() => null);
             }
           }
-        } else if (hadUnrecognizedSpeech) {
-          const secs = (lastLongDurationMs / 1000).toFixed(1);
-          const hasBinding = resolveUniHubBinding
-            ? Boolean(await resolveUniHubBinding().catch(() => null))
-            : false;
-          const liveAudio = await rpcCall('pilot.status').catch(() => null);
-          const localReady = liveAudio?.local_engines?.sensevoice_ready === true;
-          const msg = !localReady && !hasBinding
-            ? `已捕获 ${secs} 秒语音片段，但未启用本地语音识别且未配置云端语音密钥，无法转写文字。`
-            : `已捕获 ${secs} 秒语音片段，但未识别出清晰指令（请靠近麦克风口述）。`;
-          pushFeedItem({
-            kind: 'voice_event',
-            role: 'assistant',
-            lane: '16kHz 实时语音捕获',
-            text: msg,
-          });
+        } else if ((hadCloudFailure || hadUnconfiguredAudio) && lastLongDurationMs >= 1200) {
+          const now = Date.now();
+          if (now - lastUnrecognizedVoiceAlertAt >= 30_000) {
+            lastUnrecognizedVoiceAlertAt = now;
+            const secs = (lastLongDurationMs / 1000).toFixed(1);
+            const hasBinding = resolveUniHubBinding
+              ? Boolean(await resolveUniHubBinding().catch(() => null))
+              : false;
+            const liveAudio = await rpcCall('pilot.status').catch(() => null);
+            const localReady = liveAudio?.local_engines?.sensevoice_ready === true;
+            const msg = !localReady && !hasBinding
+              ? `已捕获 ${secs} 秒语音片段，但未启用本地语音识别且未配置云端语音密钥，无法转写文字。`
+              : `云端语音识别暂时波动（已捕获 ${secs} 秒），请稍后重试或靠近麦克风口述。`;
+            pushFeedItem({
+              kind: 'voice_event',
+              role: 'assistant',
+              lane: '16kHz 实时语音捕获',
+              text: msg,
+            });
+          }
         }
       }
     } finally {

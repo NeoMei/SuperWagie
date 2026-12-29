@@ -228,3 +228,189 @@ it('uses icon hints only for visual grounding and never turns them into a click'
   const seen = requests.map((messages) => JSON.stringify(messages).includes(JSON.stringify(hint)));
   expect(seen).toEqual([false, true, false, false]);
 });
+
+it('preempts an in-flight command without leaking an AbortError planner banner or stale reply', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'sp-preempt-'));
+  const bin = path.join(dir, 'superpilot');
+  writeFileSync(bin, '');
+  chmodSync(bin, 0o700);
+  let callIndex = 0;
+  let connected = true;
+  let firstAbortSawSignal = false;
+  const ttsStops = [];
+  const runtime = createSuperPilotRuntime({
+    platform: 'darwin', openchamberDataDir: dir,
+    env: {
+      OPENCHAMBER_RUNTIME: 'desktop',
+      OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir,
+      SUPERPILOT_HUD_DISABLED: '1',
+      SUPERPILOT_TTS_DISABLED: '1',
+    },
+    connect: () => {
+      const stream = new EventEmitter();
+      stream.setTimeout = stream.end = stream.destroy = () => {};
+      stream.write = (line) => {
+        const { method } = JSON.parse(line);
+        let result = { ok: true };
+        if (method === 'pilot.shutdown') connected = false;
+        if (method === 'pilot.status') result = { ok: true, mode: 'smart_hybrid', live_streams: { tts_speaking: true } };
+        if (method === 'pilot.tts_control') ttsStops.push(JSON.parse(line).params);
+        if (method === 'pilot.inspect_screen') result = frame(1);
+        if (method === 'pilot.execute') result = { outcomes: [] };
+        stream.emit('data', JSON.stringify({ result }) + '\n');
+      };
+      queueMicrotask(() => stream.emit(connected ? 'connect' : 'error'));
+      return stream;
+    },
+    spawnImpl: () => { throw new Error('No subprocesses in simulation'); },
+    resolveUniHubBinding: async () => ({ baseUrl: 'https://unihub.invalid/v1', apiKey: 'fixture' }),
+    fetchImpl: async (_, opts) => {
+      const idx = ++callIndex;
+      if (idx === 1) {
+        return new Promise((_, reject) => {
+          opts.signal.addEventListener('abort', () => {
+            firstAbortSawSignal = true;
+            const err = new Error('aborted');
+            err.name = 'AbortError';
+            reject(err);
+          }, { once: true });
+        });
+      }
+      return Response.json({
+        choices: [{
+          message: {
+            content: JSON.stringify({ intent: 'answer', done: true, actions: [{ type: 'none' }], reply: '第二条指令已回复' }),
+          },
+        }],
+      });
+    },
+  });
+  try {
+    const first = runtime.sendChat({ text: '帮我看看屏幕内容', attachScreen: true, async: false });
+    await new Promise((r) => setTimeout(r, 30));
+    const second = await runtime.sendChat({ text: '帮我看看这封邮件说了什么', attachScreen: false, async: false });
+    await first;
+    expect(firstAbortSawSignal).toBe(true);
+    expect(ttsStops.length).toBeGreaterThan(0);
+    const texts = second.feed.map((f) => String(f.text || '')).join('\n');
+    expect(texts).not.toContain('UniHub 规划模型请求失败或超时');
+    expect(texts).toContain('第二条指令已回复');
+  } finally {
+    await runtime.stopDaemon();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('answers a screen-reading question directly without failing mutation verification', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'sp-answer-'));
+  const bin = path.join(dir, 'superpilot');
+  writeFileSync(bin, '');
+  chmodSync(bin, 0o700);
+  const requests = [];
+  let connected = true;
+  const runtime = createSuperPilotRuntime({
+    platform: 'darwin', openchamberDataDir: dir,
+    env: {
+      OPENCHAMBER_RUNTIME: 'desktop',
+      OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir,
+      SUPERPILOT_HUD_DISABLED: '1',
+      SUPERPILOT_TTS_DISABLED: '1',
+    },
+    connect: () => {
+      const stream = new EventEmitter();
+      stream.setTimeout = stream.end = stream.destroy = () => {};
+      stream.write = (line) => {
+        const { method } = JSON.parse(line);
+        let result = { ok: true };
+        if (method === 'pilot.shutdown') connected = false;
+        if (method === 'pilot.status') result = { ok: true, mode: 'smart_hybrid' };
+        if (method === 'pilot.inspect_screen') result = frame(1);
+        if (method === 'pilot.execute') result = { outcomes: [] };
+        stream.emit('data', JSON.stringify({ result }) + '\n');
+      };
+      queueMicrotask(() => stream.emit(connected ? 'connect' : 'error'));
+      return stream;
+    },
+    spawnImpl: () => { throw new Error('No subprocesses in simulation'); },
+    resolveUniHubBinding: async () => ({ baseUrl: 'https://unihub.invalid/v1', apiKey: 'fixture' }),
+    fetchImpl: async (_, opts) => {
+      requests.push(JSON.parse(opts.body));
+      return Response.json({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              intent: 'answer',
+              done: true,
+              actions: [{ type: 'none' }],
+              reply: '这封邮件主题是项目进度确认。',
+            }),
+          },
+        }],
+      });
+    },
+  });
+  try {
+    const { feed } = await runtime.sendChat({ text: '帮我看看这封邮件说了什么', attachScreen: false });
+    expect(requests).toHaveLength(1);
+    expect(feed.at(-1).ok).toBe(true);
+    expect(feed.at(-1).text).toBe('这封邮件主题是项目进度确认。');
+  } finally {
+    await runtime.stopDaemon();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('does not hijack compound pointing-and-clicking commands into circle-only mode', async () => {
+  const { requests } = await simulate({
+    plans: [{ intent: 'execute', done: true, actions: [{ type: 'none' }], reply: '已核对完成' }],
+    frames: [frame(1), frame(2)],
+    verdict: { satisfied: true, source: 'visual', evidence: 'Editor' },
+  });
+  expect(requests.length).toBeGreaterThanOrEqual(1);
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'sp-route-'));
+  const bin = path.join(dir, 'superpilot');
+  writeFileSync(bin, '');
+  chmodSync(bin, 0o700);
+  const hudOps = [];
+  let connected = true;
+  const runtime = createSuperPilotRuntime({
+    platform: 'darwin', openchamberDataDir: dir,
+    env: {
+      OPENCHAMBER_RUNTIME: 'desktop',
+      OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir,
+      SUPERPILOT_HUD_DISABLED: '1',
+      SUPERPILOT_TTS_DISABLED: '1',
+    },
+    connect: () => {
+      const stream = new EventEmitter();
+      stream.setTimeout = stream.end = stream.destroy = () => {};
+      stream.write = (line) => {
+        const { method, params } = JSON.parse(line);
+        let result = { ok: true };
+        if (method === 'pilot.shutdown') connected = false;
+        if (method === 'pilot.status') result = { ok: true, mode: 'smart_hybrid' };
+        if (method === 'pilot.hud_draw') hudOps.push(params.op);
+        if (method === 'pilot.inspect_screen') result = frame(1);
+        if (method === 'pilot.execute') result = { outcomes: [] };
+        stream.emit('data', JSON.stringify({ result }) + '\n');
+      };
+      queueMicrotask(() => stream.emit(connected ? 'connect' : 'error'));
+      return stream;
+    },
+    spawnImpl: () => { throw new Error('No subprocesses in simulation'); },
+    resolveUniHubBinding: async () => ({ baseUrl: 'https://unihub.invalid/v1', apiKey: 'fixture' }),
+    fetchImpl: async () => Response.json({
+      choices: [{
+        message: { content: JSON.stringify({ done: false, actions: [{ type: 'none' }] }) },
+      }],
+    }),
+  });
+  try {
+    await runtime.sendChat({ text: '找到设置在哪里然后点开它', attachScreen: true });
+    expect(hudOps).not.toContain('circle');
+  } finally {
+    await runtime.stopDaemon();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
