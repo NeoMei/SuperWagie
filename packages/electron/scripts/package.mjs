@@ -11,6 +11,7 @@ const {
   hasWindowsTarget,
   buildElectronBuilderWindowsSigningArgs,
 } = require('./windows-signing.cjs');
+const { createCodesignRetryWrapper } = require('./macos-signing.cjs');
 
 const env = { ...process.env };
 const adhoc = process.argv.includes('--adhoc');
@@ -23,24 +24,28 @@ if (adhoc && (process.platform !== 'darwin' || builderArgs.some(argument => (
   throw new Error('--adhoc requires a macOS build on macOS.');
 }
 
-let temporaryAppleApiKeyDir = null;
-const cleanupTemporaryAppleApiKey = () => {
-  if (temporaryAppleApiKeyDir) {
+const temporaryDirs = [];
+const cleanupTemporaryDirs = () => {
+  while (temporaryDirs.length > 0) {
+    const dir = temporaryDirs.pop();
     try {
-      fs.rmSync(temporaryAppleApiKeyDir, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true });
     } catch {
-      // Best-effort cleanup of ephemeral API key material.
+      // Best-effort cleanup of ephemeral signing helper directories.
     }
-    temporaryAppleApiKeyDir = null;
   }
 };
-process.on('exit', cleanupTemporaryAppleApiKey);
+process.on('exit', cleanupTemporaryDirs);
 
 if (process.platform === 'darwin') {
   const signingHooks = fileURLToPath(new URL('./macos-signing.cjs', import.meta.url));
   const requireNotarize = ['1', 'true', 'yes'].includes(String(env.SUPERWAGIE_REQUIRE_NOTARIZE ?? '').trim().toLowerCase());
   env.SUPERWAGIE_MACOS_ADHOC = adhoc ? '1' : '0';
-  builderArgs.push(`--config.afterPack=${signingHooks}`, `--config.afterAllArtifactBuild=${signingHooks}`);
+  builderArgs.push(
+    `--config.afterPack=${signingHooks}`,
+    `--config.mac.sign=${signingHooks}`,
+    `--config.afterAllArtifactBuild=${signingHooks}`,
+  );
 
   if (!env.APPLE_APP_SPECIFIC_PASSWORD && env.APPLE_PASSWORD) {
     env.APPLE_APP_SPECIFIC_PASSWORD = env.APPLE_PASSWORD;
@@ -53,7 +58,8 @@ if (process.platform === 'darwin') {
   }
   const apiKeyBase64 = (env.APPLE_API_KEY_BASE64 || env.APP_STORE_CONNECT_PRIVATE_KEY_BASE64 || '').trim();
   if (!adhoc && !env.APPLE_API_KEY && apiKeyBase64 && env.APPLE_API_KEY_ID) {
-    temporaryAppleApiKeyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superwagie-asc-key-'));
+    const temporaryAppleApiKeyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'superwagie-asc-key-'));
+    temporaryDirs.push(temporaryAppleApiKeyDir);
     const keyPath = path.join(temporaryAppleApiKeyDir, `AuthKey_${env.APPLE_API_KEY_ID.trim()}.p8`);
     fs.writeFileSync(keyPath, Buffer.from(apiKeyBase64, 'base64'), { mode: 0o600 });
     env.APPLE_API_KEY = keyPath;
@@ -105,6 +111,12 @@ if (process.platform === 'darwin') {
         ? 'App Store Connect API key'
         : 'Apple ID app-specific password';
     console.log(`[electron] macOS Apple notarization enabled via ${mode}.`);
+  }
+
+  if (!adhoc) {
+    const { wrapperDir } = createCodesignRetryWrapper();
+    temporaryDirs.push(wrapperDir);
+    env.PATH = `${wrapperDir}${path.delimiter}${env.PATH || ''}`;
   }
 }
 

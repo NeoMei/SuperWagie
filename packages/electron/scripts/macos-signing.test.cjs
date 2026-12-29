@@ -28,6 +28,7 @@ fs.writeFileSync(process.env.PACKAGE_ARGUMENTS, JSON.stringify({
   appleApiIssuer: process.env.APPLE_API_ISSUER || '',
   appleAppSpecificPassword: process.env.APPLE_APP_SPECIFIC_PASSWORD || '',
   appleKeychainProfile: process.env.APPLE_KEYCHAIN_PROFILE || '',
+  pathFirstEntry: (process.env.PATH || '').split(require('node:path').delimiter)[0] || '',
 }));
 `,
     { mode: 0o755 },
@@ -67,6 +68,7 @@ test('explicit ad-hoc packaging consumes its flag and requires full signing with
   assert(forwarded.args.includes('--config.mac.strictVerify=true'));
   assert(forwarded.args.includes('--publish=never'));
   assert(forwarded.args.some(argument => argument.startsWith('--config.afterPack=')));
+  assert(forwarded.args.some(argument => argument.startsWith('--config.mac.sign=')));
   assert(forwarded.args.some(argument => argument.startsWith('--config.afterAllArtifactBuild=')));
   assert.equal(forwarded.adhoc, '1');
   const projectRequire = createRequire(path.join(__dirname, '..', 'package.json'));
@@ -83,6 +85,7 @@ test('explicit ad-hoc packaging consumes its flag and requires full signing with
   const { resolveFunction } = builderRequire('app-builder-lib/out/util/resolve');
   const hooks = require('./macos-signing.cjs');
   assert.equal(await resolveFunction('module', options.config.afterPack, 'afterPack', path.resolve(__dirname, '../../..')), hooks.afterPack);
+  assert.equal(await resolveFunction('module', options.config.mac.sign, 'sign', path.resolve(__dirname, '../../..')), hooks.sign);
   assert.equal(await resolveFunction('module', options.config.afterAllArtifactBuild, 'afterAllArtifactBuild', path.resolve(__dirname, '../../..')), hooks.afterAllArtifactBuild);
 });
 
@@ -104,7 +107,10 @@ test('normal macOS packaging retains certificate selection, notarization config,
   assert.equal(forwarded.args.includes('--config.mac.identity=-'), false);
   assert.equal(forwarded.args.includes('--config.mac.notarize=false'), false);
   assert.equal(forwarded.args.includes('--publish=never'), false);
+  assert(forwarded.args.some(argument => argument.startsWith('--config.mac.sign=')));
   assert(forwarded.args.some(argument => argument.startsWith('--config.afterAllArtifactBuild=')));
+  assert.equal(path.basename(forwarded.pathFirstEntry).startsWith('superwagie-codesign-'), true);
+  assert.equal(fs.existsSync(forwarded.pathFirstEntry), false, 'ephemeral codesign wrapper dir must be deleted on exit');
   assert.equal(forwarded.adhoc, '0');
   assert.equal(forwarded.appleApiKeyId, 'ABC1234567');
   assert.equal(forwarded.appleApiIssuer, '00000000-0000-0000-0000-000000000000');
@@ -275,4 +281,120 @@ test('builder signing seals nested code and preserves resource bytes; the final 
   assert.deepEqual(mac.signIgnore, ['existing-filter']);
   fs.writeFileSync(helperResource, 'changed after signing');
   assert.throws(() => afterAllArtifactBuild(result), /macOS signature verification failed/);
+});
+
+test('shouldSignMacPath signs only Mach-O binaries, native libraries, bundles, and MacOS entries while skipping data assets', { skip: process.platform !== 'darwin' }, (t) => {
+  const { isMachOFile, shouldSignMacPath, createOptimizedIgnore } = require('./macos-signing.cjs');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'superwagie-macho-filter-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const app = path.join(directory, 'Demo.app');
+  const resources = path.join(app, 'Contents', 'Resources');
+  const macos = path.join(app, 'Contents', 'MacOS');
+  const framework = path.join(app, 'Contents', 'Frameworks', 'Electron Framework.framework');
+  fs.mkdirSync(resources, { recursive: true });
+  fs.mkdirSync(macos, { recursive: true });
+  fs.mkdirSync(path.join(framework, 'Versions', 'A', 'Resources'), { recursive: true });
+
+  const macho64 = path.join(resources, 'tool');
+  const machoBuf = Buffer.alloc(16);
+  machoBuf.writeUInt32BE(0xcffaedfe, 0);
+  fs.writeFileSync(macho64, machoBuf);
+
+  const fatMacho = path.join(resources, 'universal-tool');
+  const fatBuf = Buffer.alloc(16);
+  fatBuf.writeUInt32BE(0xcafebabe, 0);
+  fatBuf.writeUInt32BE(2, 4);
+  fs.writeFileSync(fatMacho, fatBuf);
+
+  const javaClass = path.join(resources, 'Demo.class');
+  const classBuf = Buffer.alloc(16);
+  classBuf.writeUInt32BE(0xcafebabe, 0);
+  classBuf.writeUInt32BE(61, 4);
+  fs.writeFileSync(javaClass, classBuf);
+
+  const pakFile = path.join(framework, 'Versions', 'A', 'Resources', 'en.pak');
+  fs.writeFileSync(pakFile, Buffer.from([0x05, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04]));
+
+  const pngFile = path.join(resources, 'icon.png');
+  fs.writeFileSync(pngFile, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+
+  const asarFile = path.join(resources, 'app.asar');
+  fs.writeFileSync(asarFile, Buffer.from([0x04, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00]));
+
+  const nativeNode = path.join(resources, 'addon.node');
+  fs.writeFileSync(nativeNode, Buffer.from('stub'));
+
+  const launcher = path.join(macos, 'Demo');
+  fs.writeFileSync(launcher, '#!/bin/sh\nexit 0\n');
+
+  assert.equal(isMachOFile(macho64), true);
+  assert.equal(isMachOFile(fatMacho), true);
+  assert.equal(isMachOFile(javaClass), false);
+  assert.equal(isMachOFile(pakFile), false);
+
+  assert.equal(shouldSignMacPath(app, app), true);
+  assert.equal(shouldSignMacPath(framework, app), true);
+  assert.equal(shouldSignMacPath(launcher, app), true);
+  assert.equal(shouldSignMacPath(macho64, app), true);
+  assert.equal(shouldSignMacPath(fatMacho, app), true);
+  assert.equal(shouldSignMacPath(nativeNode, app), true);
+  assert.equal(shouldSignMacPath(pakFile, app), false);
+  assert.equal(shouldSignMacPath(pngFile, app), false);
+  assert.equal(shouldSignMacPath(asarFile, app), false);
+  assert.equal(shouldSignMacPath(javaClass, app), false);
+
+  const missingPath = path.join(resources, 'does-not-exist-yet');
+  assert.equal(shouldSignMacPath(missingPath, app), true, 'unreadable/missing paths must fail safe');
+
+  const ignore = createOptimizedIgnore((file) => file.endsWith('ignored-tool'), app);
+  assert.equal(ignore(macho64), false);
+  assert.equal(ignore(pakFile), true);
+  assert.equal(ignore(path.join(resources, 'ignored-tool')), true);
+});
+
+test('createCodesignRetryWrapper retries transient Apple TSA errors only and preserves other failures', { skip: process.platform !== 'darwin' }, (t) => {
+  const { createCodesignRetryWrapper } = require('./macos-signing.cjs');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'superwagie-tsa-wrapper-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const counterFile = path.join(directory, 'attempts.txt');
+  const fakeCodesign = path.join(directory, 'fake-codesign');
+  fs.writeFileSync(
+    fakeCodesign,
+    `#!/usr/bin/env bash
+count=0
+if [ -f "${counterFile}" ]; then count="$(cat "${counterFile}")"; fi
+count=$((count + 1))
+echo "$count" > "${counterFile}"
+if [ "$1" = "--fail-hard" ]; then
+  echo "invalid signature" >&2
+  exit 2
+fi
+if [ "$count" -lt 3 ]; then
+  echo "$1: The timestamp service is not available." >&2
+  exit 1
+fi
+echo "signed:$1"
+exit 0
+`,
+    { mode: 0o755 },
+  );
+
+  const { wrapperDir, wrapperPath } = createCodesignRetryWrapper({
+    realCodesign: fakeCodesign,
+    delaysSeconds: [0, 0, 0],
+  });
+  t.after(() => fs.rmSync(wrapperDir, { recursive: true, force: true }));
+
+  const ok = spawnSync(wrapperPath, ['target-binary'], { encoding: 'utf8' });
+  assert.equal(ok.status, 0);
+  assert.equal(ok.stdout.trim(), 'signed:target-binary');
+  assert.match(ok.stderr, /\[codesign-retry\] attempt=1/);
+  assert.match(ok.stderr, /\[codesign-retry\] attempt=2/);
+  assert.equal(fs.readFileSync(counterFile, 'utf8').trim(), '3');
+
+  fs.writeFileSync(counterFile, '0');
+  const hardFail = spawnSync(wrapperPath, ['--fail-hard'], { encoding: 'utf8' });
+  assert.equal(hardFail.status, 2);
+  assert.match(hardFail.stderr, /invalid signature/);
+  assert.equal(fs.readFileSync(counterFile, 'utf8').trim(), '1', 'non-TSA failures must not be retried');
 });
