@@ -6,8 +6,10 @@ import { I18nProvider } from '@/lib/i18n';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useUIStore } from '@/stores/useUIStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { Session } from '@/lib/opencode/model';
+import type { WorktreeMetadata } from '@/types/worktree';
 import { UnreadSessionList } from '../list/UnreadSessionList';
 import { SidebarHeader } from './SidebarHeader';
 
@@ -187,11 +189,13 @@ describe('SidebarHeader', () => {
     }
   });
 
-  test('the bell lists every unread root and opens the chosen worktree session', async () => {
+  test('the bell lists only openable unread roots, shows status labels, and closes when empty', async () => {
     const global = useGlobalSessionsStore.getState();
     const ui = useSessionUIStore.getState();
     const restored = useUIStore.getState();
+    const projectsState = useProjectsStore.getState();
     const selected: Array<[string | null, string | null | undefined]> = [];
+    let closedCount = 0;
     const now = Date.now();
     const session = (id: string, extra: Partial<Session> = {}): Session => ({
       id, projectID: 'project', directory: '/worktrees/feature', title: id, cost: 0,
@@ -202,18 +206,30 @@ describe('SidebarHeader', () => {
     const recent = session('Worktree update', { metadata: { openchamber: { assist: {
       forMessageID: 'msg1', recap: 'Reviewed the layout', generatedAt: now,
     } } } });
+    const ghost = session('Deleted scratch', { directory: '/tmp/deleted-eval' });
+    const noDir = session('Missing dir', { directory: undefined });
     const projects = [{ id: 'p', path: '/project', label: 'My Project' }];
-    const owners = new Map([[recent.id, { projectId: 'p', projectRoot: '/project', kind: 'worktree' as const, scopeDirectory: recent.directory }]]);
+    const owners = new Map([
+      [recent.id, { projectId: 'p', projectRoot: '/project', kind: 'worktree' as const, scopeDirectory: recent.directory! }],
+      [failed.id, { projectId: 'p', projectRoot: '/project', kind: 'worktree' as const, scopeDirectory: failed.directory! }],
+    ]);
+    const worktrees = new Map<string, WorktreeMetadata[]>([
+      ['/project', [{ name: 'feature', label: 'feature', path: '/worktrees/feature', projectDirectory: '/project', branch: 'feature' }]],
+    ]);
     const Page = () => {
       const [open, setOpen] = React.useState(false);
       return <I18nProvider><TooltipProvider>
         <SidebarHeader {...baseProps} unreadView={{ open, toggle: () => setOpen(!open) }} />
-        {open && <UnreadSessionList projects={projects} owners={owners} />}
+        {open && <UnreadSessionList projects={projects} owners={owners} onClose={() => { closedCount += 1; setOpen(false); }} />}
       </TooltipProvider></I18nProvider>;
     };
     try {
-      global.applySnapshot([recent, failed, session('Child', { parentID: recent.id }), session('Seen', { time: { created: now, updated: now, idle: now, viewed: now } })], [], 'ready');
-      useSessionUIStore.setState({ setCurrentSession: (id, directory) => selected.push([id, directory]) });
+      useProjectsStore.setState({ projects });
+      useSessionUIStore.setState({
+        setCurrentSession: (id, directory) => selected.push([id, directory]),
+        availableWorktreesByProject: worktrees,
+      });
+      global.applySnapshot([recent, failed, ghost, noDir, session('Child', { parentID: recent.id }), session('Seen', { time: { created: now, updated: now, idle: now, viewed: now } })], [], 'ready');
       useUIStore.setState({ sessionRecapEnabled: true });
       await act(async () => root.render(<Page />));
       const bell = document.querySelector<HTMLButtonElement>('button[aria-label="Unread sessions (2)"]')!;
@@ -224,15 +240,24 @@ describe('SidebarHeader', () => {
       expect(bell.getAttribute('aria-pressed')).toBe('true');
       expect(selected).toEqual([]);
       expect([...list.querySelectorAll('h3')].map((el) => el.textContent)).toEqual(['Priority', 'Today']);
-      expect(list.querySelectorAll('button')).toHaveLength(2);
+      const buttons = list.querySelectorAll('button');
+      expect(buttons).toHaveLength(3); // Mark all read + 2 unread rows
+      expect(buttons[0].textContent).toBe('Mark all read');
       expect(list.textContent).toContain('My Project');
+      expect(list.textContent).toContain('Failed');
+      expect(list.textContent).toContain('Replied');
       expect(list.textContent).toContain('Reviewed the layout');
-      await act(async () => list.querySelectorAll('button')[1].click());
+      expect(list.textContent).not.toContain('Deleted scratch');
+      expect(list.textContent).not.toContain('Missing dir');
+      await act(async () => buttons[2].click());
       expect(selected).toEqual([[recent.id, recent.directory]]);
-      await act(async () => global.applySnapshot([], [], 'ready'));
-      expect(list.textContent).toContain('No unread sessions');
-      await act(async () => bell.click());
+      expect(closedCount).toBe(0);
+      await act(async () => global.applySnapshot([failed], [], 'ready'));
+      await act(async () => list.querySelectorAll('button')[1].click());
+      expect(selected).toEqual([[recent.id, recent.directory], [failed.id, failed.directory]]);
+      expect(closedCount).toBe(1);
       expect(document.querySelector('section[aria-label="Unread sessions"]')).toBeNull();
+      await act(async () => global.applySnapshot([], [], 'ready'));
       expect(bell.isConnected).toBe(true);
       expect(bell.getAttribute('aria-pressed')).toBe('false');
       expect(bell.textContent).toBe('');
@@ -241,6 +266,7 @@ describe('SidebarHeader', () => {
       expect(document.querySelector('section[aria-label="Unread sessions"]')?.textContent).toContain('No unread sessions');
     } finally {
       await act(async () => {
+        useProjectsStore.setState(projectsState);
         useGlobalSessionsStore.setState(global);
         useSessionUIStore.setState(ui);
         useUIStore.setState(restored);

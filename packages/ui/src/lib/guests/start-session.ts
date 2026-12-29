@@ -241,6 +241,7 @@ const sendGuestFirstMessage = async (
   directory: string,
   text: string,
   selection = captureDefaultSendSelection(),
+  additionalParts?: Array<{ text: string; synthetic: true }>,
 ): Promise<'sent' | 'no-model' | 'failed'> => {
   if (!selection) return 'no-model';
   try {
@@ -251,7 +252,7 @@ const sendGuestFirstMessage = async (
       selection.agentName,
       undefined,
       undefined,
-      undefined,
+      additionalParts?.length ? additionalParts : undefined,
       selection.variant,
       undefined,
       { sessionId, directory },
@@ -416,6 +417,8 @@ export const startGuestSession = async (args: {
   request: StartSessionRequest;
   /** Set by the host for its own creation entries, never from the SDK request. */
   creationIntent?: CreationIntent;
+  /** Host-side synthetic instructions sent ahead of the first prompt and hidden from the user bubble. */
+  syntheticParts?: Array<{ text: string; synthetic: true }>;
   directory: string | null;
   t: TranslateFn;
   assertAuthorized: () => void;
@@ -592,7 +595,7 @@ export const startGuestSession = async (args: {
       },
       sendFirstMessage: (sessionId, directory, text) => {
         assertCurrent();
-        return sendGuestFirstMessage(sessionId, directory, text, sendSelection);
+        return sendGuestFirstMessage(sessionId, directory, text, sendSelection, args.syntheticParts);
       },
       closeSurfaces: () => {
         if (navigation === 'open' && !creationSkill) {

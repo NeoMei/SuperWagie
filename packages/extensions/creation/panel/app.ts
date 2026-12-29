@@ -2,6 +2,7 @@ import { connectHost, HostRequestError, type GuestResultCard, type HostReadyCont
 import { applyHostReady } from '@openchamber/sdk/ui';
 
 import {
+  CATEGORY,
   CONTENT_LIMIT,
   EMPTY_ANSWERS,
   KINDS,
@@ -257,6 +258,12 @@ const readText = async (path: string): Promise<string | null> => {
   }
 };
 
+const kindFromDirectory = (directory: string | null | undefined): Kind | null => {
+  if (!directory) return null;
+  const normalized = directory.replace(/\\/g, '/');
+  return KINDS.find((kind) => normalized.includes(`/Documents/SuperWagie/${CATEGORY[kind]}/`)) ?? null;
+};
+
 const kindFromBrief = (brief: string | null): Kind | null => {
   const match = brief?.match(/^- (?:类型：|Type:\s*)(doc|deck|video|page)$/m);
   return match ? KINDS.find((kind) => kind === match[1]) ?? null : null;
@@ -354,8 +361,7 @@ const reload = async (): Promise<boolean> => {
   const owner = currentOwner();
   const isCurrent = () => seq === reloadSeq && owner.directory === currentOwner().directory
     && owner.sessionId === currentOwner().sessionId && !state.fresh && !state.forceNew;
-  const brief = await readText('需求.md');
-  const kind = kindFromBrief(brief);
+  const kind = kindFromDirectory(owner.directory) ?? kindFromBrief(await readText('需求.md'));
   if (!isCurrent()) return false;
   if (!kind) {
     // No work here: stay in the wizard, whatever the session events say.

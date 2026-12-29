@@ -1,10 +1,21 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
-import type { Session } from "@/lib/opencode/model"
+import type { Message, Session } from "@/lib/opencode/model"
 import { opencodeClient } from "@/lib/opencode/client"
 import { switchRuntimeEndpoint } from "@/lib/runtime-switch"
 import { z } from 'zod'
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore"
-import { isSessionUnread, isSessionTurnUnread, isSessionUnreadWithError, markSessionUnreadSeen, setSessionUnread } from "./session-unread"
+import {
+  clearSessionUnreadBoundary,
+  consumeSessionUnreadScroll,
+  findFirstUnreadMessageId,
+  getSessionUnreadBoundary,
+  isSessionUnread,
+  isSessionTurnUnread,
+  isSessionUnreadWithError,
+  markSessionUnreadSeen,
+  rememberUnreadBoundary,
+  setSessionUnread,
+} from "./session-unread"
 
 const session = (id: string, time: Partial<Session["time"]> = {}, extra: Partial<Session> = {}): Session => ({
   id, directory: "/repo", projectID: "project", title: id, cost: 0,
@@ -233,5 +244,38 @@ describe("markSessionUnreadSeen", () => {
     markSessionUnreadSeen("a")
     markSessionUnreadSeen("missing")
     expect(view.mock.calls).toEqual([])
+  })
+
+  test("records and consumes the previous viewed boundary when marking an unread turn seen", () => {
+    view.mockResolvedValue(undefined)
+    markSessionUnreadSeen("a")
+    expect(getSessionUnreadBoundary("a")).toEqual({ previousViewed: 5, idle: 10, scrollPending: true })
+    expect(consumeSessionUnreadScroll("a")?.scrollPending).toBe(false)
+    expect(consumeSessionUnreadScroll("a")).toBeNull()
+    expect(getSessionUnreadBoundary("a")).toEqual({ previousViewed: 5, idle: 10, scrollPending: false })
+    clearSessionUnreadBoundary("a")
+    expect(getSessionUnreadBoundary("a")).toBeNull()
+  })
+})
+
+describe("findFirstUnreadMessageId", () => {
+  const msg = (id: string, role: "user" | "assistant", created: number, completed?: number): { info: Message } => ({
+    // SAFETY: fixture holds only the fields findFirstUnreadMessageId reads.
+    info: { id, role, sessionID: "s", time: completed !== undefined ? { created, completed } : { created } } as Message,
+  })
+
+  test("picks the first message created or completed after the previous watermark", () => {
+    const messages = [msg("u1", "user", 1), msg("a1", "assistant", 2, 3), msg("u2", "user", 10), msg("a2", "assistant", 11, 15)]
+    expect(findFirstUnreadMessageId(messages, { previousViewed: 5, idle: 15 })).toBe("u2")
+    expect(findFirstUnreadMessageId([msg("u1", "user", 1), msg("a1", "assistant", 2, 12)], { previousViewed: 5, idle: 12 })).toBe("a1")
+  })
+
+  test("falls back to the latest assistant message when there was no prior watermark or timestamps are older", () => {
+    const messages = [msg("u1", "user", 1), msg("a1", "assistant", 2, 3), msg("u2", "user", 4)]
+    expect(findFirstUnreadMessageId(messages, { previousViewed: undefined, idle: 15 })).toBe("a1")
+    expect(findFirstUnreadMessageId(messages, { previousViewed: 99, idle: 100 })).toBe("a1")
+    expect(findFirstUnreadMessageId([], { previousViewed: 5, idle: 10 })).toBeNull()
+    rememberUnreadBoundary("b", { previousViewed: 1, idle: 2 })
+    clearSessionUnreadBoundary("b")
   })
 })

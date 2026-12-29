@@ -29,7 +29,7 @@ const accountRequired = (authorizationId) => ({
 });
 
 describe('UniHub device runtime', () => {
-  let dataDir, clock, revoked, calls, nativeCalls, nativeHandler, authority, runtime, grant, session, finishToken;
+  let dataDir, clock, revoked, calls, nativeCalls, nativeHandler, oauthCalls, oauthHandler, deviceHandler, refreshCounter, issueRefreshedGrant, authority, runtime, grant, session, finishToken;
   const avatar = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   beforeEach(async () => {
     dataDir = await mkdtemp(path.join(os.tmpdir(), 'unihub-account-test-'));
@@ -38,6 +38,10 @@ describe('UniHub device runtime', () => {
     finishToken = null;
     calls = [];
     nativeCalls = [];
+    oauthCalls = [];
+    oauthHandler = async () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+    deviceHandler = null;
+    refreshCounter = 0;
     const expiresAt = new Date(clock + 900000).toISOString();
     grant = { accessToken: 'fixture-device-issued-token', expiresAt };
     session = { user: { id: 'actor', name: 'User', email: '' }, accountId: 'payer', expiresAt };
@@ -49,6 +53,11 @@ describe('UniHub device runtime', () => {
         deviceCode: 'fixture-device-code-never-in-renderer', userCode: 'ABCD1234', interval: 1, expiresIn: 300,
         verificationUrl: env.OPENCHAMBER_UNIHUB_API_URL + '/device/verify/12345678-1234-4567-89ab-123456789abc',
       });
+      if (url.pathname === '/oauth/token' || url.pathname === '/oauth/revoke') {
+        const body = JSON.parse(init.body);
+        oauthCalls.push({ path: url.pathname, body, authorization: init.headers.Authorization });
+        return oauthHandler(url, body, init);
+      }
       if (url.pathname.endsWith('/token')) {
         if (finishToken) await finishToken;
         return Response.json(grant);
@@ -59,6 +68,10 @@ describe('UniHub device runtime', () => {
         return nativeHandler(url.pathname, body);
       }
       expect(init.headers.Authorization).toBe('Bearer ' + grant.accessToken);
+      if (deviceHandler) {
+        const overridden = await deviceHandler(url, init);
+        if (overridden) return overridden;
+      }
       if (revoked) return Response.json({ error: 'login_required' }, { status: 401 });
       if (url.pathname.endsWith('/logout')) { revoked = true; return new Response(null, { status: 204 }); }
       if (url.pathname.endsWith('/profile/avatar') && init.method === 'GET') {
@@ -78,6 +91,30 @@ describe('UniHub device runtime', () => {
         return Response.json({ ...session.user, username: 'user', displayName: session.user.name, avatarAvailable: false, version: '2' });
       }
       return Response.json(session);
+    };
+    issueRefreshedGrant = (refreshExpiresAt = new Date(clock + 30 * 24 * 60 * 60_000).toISOString()) => {
+      refreshCounter += 1;
+      const expiresAt = new Date(clock + 3_600_000).toISOString();
+      grant = {
+        accessToken: `fixture-refreshed-access-${refreshCounter}`,
+        expiresAt,
+        refreshToken: `fixture-refreshed-token-${refreshCounter}`,
+        refreshExpiresAt,
+      };
+      session = { ...session, expiresAt };
+      return Response.json({
+        access_token: grant.accessToken,
+        token_type: 'Bearer',
+        expires_in: 3600,
+        expires_at: expiresAt,
+        refresh_token: grant.refreshToken,
+        refresh_expires_in: 2_591_999,
+        refresh_expires_at: refreshExpiresAt,
+        user_id: session.user.id,
+        account_id: session.accountId,
+        app_id: env.OPENCHAMBER_UNIHUB_APP_ID,
+        scope: '',
+      });
     };
     runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: authority });
   });
@@ -252,6 +289,258 @@ describe('UniHub device runtime', () => {
       identifierType: 'email',
       identifier: 'unregistered@example.test',
     })).rejects.toMatchObject({ code: 'invalid_credentials', status: 401 });
+  });
+
+  it('accepts an email-shaped username for username password login', async () => {
+    const result = await runtime.passwordLogin(owner, {
+      identifierType: 'username',
+      identifier: '11257339@qq.com',
+      password: 'fixture-password',
+    });
+
+    expect(result.status).toBe('signed-in');
+    expect(nativeCalls).toEqual([{
+      path: '/api/device/native/login', search: '', authorization: undefined,
+      body: {
+        appId: env.OPENCHAMBER_UNIHUB_APP_ID,
+        identifierType: 'username',
+        identifier: '11257339@qq.com',
+        password: 'fixture-password',
+      },
+    }]);
+  });
+
+  it('falls back to legacy username login when upstream rejects an inferred email identifier', async () => {
+    nativeHandler = async (pathname, body) => {
+      if (pathname.endsWith('/login') && body.identifierType === 'email') {
+        return Response.json({ error: 'invalid_request' }, { status: 422 });
+      }
+      return Response.json({ status: 'issued', ...grant });
+    };
+
+    const result = await runtime.passwordLogin(owner, { username: '11257339@qq.com', password: 'fixture-password' });
+
+    expect(result.status).toBe('signed-in');
+    expect(nativeCalls.filter(call => call.path.endsWith('/login')).map(call => call.body)).toEqual([
+      {
+        appId: env.OPENCHAMBER_UNIHUB_APP_ID,
+        identifierType: 'email',
+        identifier: '11257339@qq.com',
+        password: 'fixture-password',
+      },
+      {
+        appId: env.OPENCHAMBER_UNIHUB_APP_ID,
+        username: '11257339@qq.com',
+        password: 'fixture-password',
+      },
+    ]);
+  });
+
+  it('stores refresh tokens encrypted, refreshes single-flight before expiry, and keeps the absolute refresh deadline', async () => {
+    const refreshExpiresAt = new Date(clock + 30 * 24 * 60 * 60_000).toISOString();
+    grant = {
+      accessToken: 'fixture-device-issued-token',
+      expiresAt: new Date(clock + 900_000).toISOString(),
+      refreshToken: 'fixture-refresh-0',
+      refreshExpiresAt,
+    };
+    nativeHandler = async () => Response.json({ status: 'issued', ...grant });
+    oauthHandler = async () => issueRefreshedGrant(refreshExpiresAt);
+
+    const login = await runtime.passwordLogin(owner, loginInput);
+    expect(login).not.toHaveProperty('accessToken');
+    expect(login).not.toHaveProperty('refreshToken');
+    expect(oauthCalls).toHaveLength(0);
+
+    const directory = path.join(dataDir, 'credentials', 'unihub-device');
+    for (const filename of await readdir(directory)) {
+      const stored = await readFile(path.join(directory, filename));
+      expect(stored.includes(Buffer.from('fixture-device-issued-token'))).toBe(false);
+      expect(stored.includes(Buffer.from('fixture-refresh-0'))).toBe(false);
+    }
+
+    clock += 11 * 60_000;
+    const [first, second] = await Promise.all([runtime.refreshSession(owner), runtime.refreshSession(owner)]);
+    expect(oauthCalls).toHaveLength(1);
+    expect(oauthCalls[0]).toEqual({
+      path: '/oauth/token',
+      body: {
+        grant_type: 'refresh_token',
+        client_id: env.OPENCHAMBER_UNIHUB_APP_ID,
+        refresh_token: 'fixture-refresh-0',
+      },
+      authorization: undefined,
+    });
+    expect(first.expiresAt).toBe(Date.parse(session.expiresAt));
+    expect(second.authSession).toBe(first.authSession);
+
+    const restored = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: authority });
+    expect((await restored.identitySession(owner)).status).toBe('signed-in');
+    expect(oauthCalls).toHaveLength(1);
+
+    clock += 56 * 60_000;
+    const renewed = await restored.refreshSession(owner);
+    expect(oauthCalls).toHaveLength(2);
+    expect(oauthCalls[1].body.refresh_token).toBe('fixture-refreshed-token-1');
+    expect(grant.refreshExpiresAt).toBe(refreshExpiresAt);
+    expect(renewed.actingUserId).toBe('actor');
+  });
+
+  it('refreshes once after a business 401 and retries the original request with the new access token', async () => {
+    const refreshExpiresAt = new Date(clock + 30 * 24 * 60 * 60_000).toISOString();
+    grant = {
+      accessToken: 'fixture-device-issued-token',
+      expiresAt: new Date(clock + 900_000).toISOString(),
+      refreshToken: 'fixture-refresh-0',
+      refreshExpiresAt,
+    };
+    nativeHandler = async () => Response.json({ status: 'issued', ...grant });
+    await runtime.passwordLogin(owner, loginInput);
+
+    let storeCalls = 0;
+    let rejectFirst = true;
+    deviceHandler = async (url) => {
+      if (!url.pathname.endsWith('/store')) return null;
+      storeCalls += 1;
+      if (rejectFirst) {
+        rejectFirst = false;
+        return Response.json({ error: 'unauthenticated' }, { status: 401 });
+      }
+      return null;
+    };
+    oauthHandler = async () => issueRefreshedGrant(refreshExpiresAt);
+
+    const result = await runtime.commerce(owner, 'store', 'GET');
+
+    expect(result.status).toBe(200);
+    expect(storeCalls).toBe(2);
+    expect(oauthCalls.filter(call => call.path === '/oauth/token')).toHaveLength(1);
+    expect(grant.accessToken).toBe('fixture-refreshed-access-1');
+  });
+
+  it('refreshes and retries session verification after an upstream 401', async () => {
+    const refreshExpiresAt = new Date(clock + 30 * 24 * 60 * 60_000).toISOString();
+    grant = {
+      accessToken: 'fixture-device-issued-token',
+      expiresAt: new Date(clock + 900_000).toISOString(),
+      refreshToken: 'fixture-refresh-0',
+      refreshExpiresAt,
+    };
+    nativeHandler = async () => Response.json({ status: 'issued', ...grant });
+    await runtime.passwordLogin(owner, loginInput);
+
+    let sessionCalls = 0;
+    deviceHandler = async (url) => {
+      if (!url.pathname.endsWith('/session')) return null;
+      sessionCalls += 1;
+      return sessionCalls === 1 ? Response.json({ error: 'login_required' }, { status: 401 }) : null;
+    };
+    oauthHandler = async () => issueRefreshedGrant(refreshExpiresAt);
+
+    expect((await runtime.identitySession(owner)).status).toBe('signed-in');
+    expect(sessionCalls).toBe(2);
+    expect(oauthCalls.filter(call => call.path === '/oauth/token')).toHaveLength(1);
+  });
+
+  it('keeps the session during a rate-limited refresh and retries after Retry-After', async () => {
+    const refreshExpiresAt = new Date(clock + 30 * 24 * 60 * 60_000).toISOString();
+    grant = {
+      accessToken: 'fixture-device-issued-token',
+      expiresAt: new Date(clock + 900_000).toISOString(),
+      refreshToken: 'fixture-refresh-0',
+      refreshExpiresAt,
+    };
+    nativeHandler = async () => Response.json({ status: 'issued', ...grant });
+    await runtime.passwordLogin(owner, loginInput);
+    clock += 901_000;
+    oauthHandler = async () => Response.json(
+      { error: 'rate_limited', retry_after: 45 },
+      { status: 429, headers: { 'Retry-After': '45' } },
+    );
+
+    await expect(runtime.refreshSession(owner)).rejects.toMatchObject({ code: 'rate_limited', status: 429, retryAfter: 45 });
+    await expect(runtime.refreshSession(owner)).rejects.toMatchObject({ code: 'rate_limited', status: 429, retryAfter: 45 });
+    expect(oauthCalls).toHaveLength(1);
+
+    clock += 46_000;
+    oauthHandler = async () => issueRefreshedGrant(refreshExpiresAt);
+    expect((await runtime.refreshSession(owner)).actingUserId).toBe('actor');
+    expect(oauthCalls).toHaveLength(2);
+  });
+
+  it('keeps refresh credentials across a transient refresh outage and retries later', async () => {
+    const refreshExpiresAt = new Date(clock + 30 * 24 * 60 * 60_000).toISOString();
+    grant = {
+      accessToken: 'fixture-device-issued-token',
+      expiresAt: new Date(clock + 900_000).toISOString(),
+      refreshToken: 'fixture-refresh-0',
+      refreshExpiresAt,
+    };
+    nativeHandler = async () => Response.json({ status: 'issued', ...grant });
+    await runtime.passwordLogin(owner, loginInput);
+    clock += 901_000;
+    oauthHandler = async () => { throw new TypeError('network offline'); };
+
+    await expect(runtime.refreshSession(owner)).rejects.toMatchObject({ code: 'platform_unavailable', status: 502 });
+    await expect(runtime.refreshSession(owner)).rejects.toMatchObject({ code: 'platform_unavailable', status: 502 });
+    expect(oauthCalls).toHaveLength(1);
+
+    clock += 5_001;
+    oauthHandler = async () => issueRefreshedGrant(refreshExpiresAt);
+    expect((await runtime.refreshSession(owner)).actingUserId).toBe('actor');
+    expect(oauthCalls).toHaveLength(2);
+  });
+
+  it('clears the local session when refresh reports invalid_grant or the refresh deadline expires', async () => {
+    const refreshExpiresAt = new Date(clock + 30 * 24 * 60 * 60_000).toISOString();
+    grant = {
+      accessToken: 'fixture-device-issued-token',
+      expiresAt: new Date(clock + 900_000).toISOString(),
+      refreshToken: 'fixture-refresh-0',
+      refreshExpiresAt,
+    };
+    nativeHandler = async () => Response.json({ status: 'issued', ...grant });
+    await runtime.passwordLogin(owner, loginInput);
+    clock += 901_000;
+
+    await expect(runtime.refreshSession(owner)).rejects.toMatchObject({ code: 'platform_session_expired', status: 401 });
+    expect((await runtime.identitySession(owner)).status).toBe('signed-out');
+    expect(oauthCalls).toHaveLength(1);
+
+    grant = {
+      accessToken: 'fixture-short-refresh',
+      expiresAt: new Date(clock + 900_000).toISOString(),
+      refreshToken: 'fixture-short-refresh-token',
+      refreshExpiresAt: new Date(clock + 1_000).toISOString(),
+    };
+    session = { ...session, expiresAt: grant.expiresAt };
+    nativeHandler = async () => Response.json({ status: 'issued', ...grant });
+    await runtime.passwordLogin(owner, loginInput);
+    clock += 1_000_000;
+    expect((await runtime.identitySession(owner)).status).toBe('signed-out');
+    await expect(runtime.refreshSession(owner)).rejects.toMatchObject({ code: 'platform_session_expired', status: 401 });
+    expect(oauthCalls).toHaveLength(1);
+  });
+
+  it('revokes the refresh-token family on logout after clearing local state', async () => {
+    const refreshExpiresAt = new Date(clock + 30 * 24 * 60 * 60_000).toISOString();
+    grant = {
+      accessToken: 'fixture-device-issued-token',
+      expiresAt: new Date(clock + 900_000).toISOString(),
+      refreshToken: 'fixture-refresh-0',
+      refreshExpiresAt,
+    };
+    nativeHandler = async () => Response.json({ status: 'issued', ...grant });
+    await runtime.passwordLogin(owner, loginInput);
+    oauthHandler = async () => Response.json({});
+
+    expect(await runtime.logout(owner)).toEqual({ status: 'signed-out', deviceAccount: true });
+    expect(oauthCalls).toContainEqual({
+      path: '/oauth/revoke',
+      body: { client_id: env.OPENCHAMBER_UNIHUB_APP_ID, token: 'fixture-refresh-0' },
+      authorization: undefined,
+    });
+    expect((await runtime.identitySession(owner)).status).toBe('signed-out');
   });
 
   it('returns account selection without signing in and authorizes only the initiating identity', async () => {
@@ -792,6 +1081,162 @@ describe('UniHub device runtime', () => {
       status: 'direct',
       centralUserId: 'actor',
       url: 'https://agentwiki.quukk.com/dashboard',
+    });
+  });
+
+  it('blocks sending a non-production UniHub token to default production AgentWiki and returns environment_mismatch', async () => {
+    const forwardedBearers = [];
+    const testOrigin = 'https://unihub-test.quukk.com';
+    const testEnv = {
+      ...env,
+      OPENCHAMBER_UNIHUB_API_URL: testOrigin,
+      OPENCHAMBER_AGENTWIKI_WEB_ORIGIN: undefined,
+    };
+    const mismatchRuntime = createDeviceAccountRuntime({
+      dataDir: await mkdtemp(path.join(os.tmpdir(), 'agentwiki-env-mismatch-')),
+      env: testEnv,
+      now: () => clock,
+      fetchImpl: async (url) => {
+        if (url.pathname === '/api/auth/unihub/seamless/device-handoff') {
+          forwardedBearers.push(url.origin);
+          return Response.json({ status: 'ready', handoffCode: 'h'.repeat(43), expiresIn: 90 });
+        }
+        if (url.pathname === '/api/device/start') {
+          return Response.json({
+            deviceCode: 'fixture-device-code-never-in-renderer',
+            userCode: 'ABCD1234',
+            interval: 1,
+            expiresIn: 300,
+            verificationUrl: `${testOrigin}/device/verify/12345678-1234-4567-89ab-123456789abc`,
+          });
+        }
+        if (url.pathname === '/api/device/token') {
+          return Response.json(grant);
+        }
+        return Response.json(session);
+      },
+    });
+    const app = express();
+    registerDeviceAccountRoutes(app, {
+      runtime: mismatchRuntime,
+      resolveIdentity: async () => owner,
+      isRequestOriginAllowed: async () => true,
+    });
+    await mismatchRuntime.begin(owner, 'register');
+    clock += 1500;
+    await mismatchRuntime.poll(owner);
+
+    const res = await request(app)
+      .post('/api/platform-account/agentwiki/web-handoff')
+      .send({ origin: 'https://agentwiki.quukk.com', returnTo: '/dashboard' })
+      .expect(200);
+    expect(res.body).toEqual({
+      status: 'direct',
+      centralUserId: 'actor',
+      url: 'https://agentwiki.quukk.com/dashboard',
+      reason: 'environment_mismatch',
+      diagnostic: {
+        code: 'environment_mismatch',
+        authorityOrigin: 'https://unihub-test.quukk.com',
+        targetOrigin: 'https://agentwiki.quukk.com',
+      },
+    });
+    expect(forwardedBearers).toHaveLength(0);
+  });
+
+  it('refreshes and retries AgentWiki device-handoff once after a 401 and surfaces diagnostic on persistent failure', async () => {
+    const handoffTokens = [];
+    let handoffCalls = 0;
+    let refreshCalls = 0;
+    const rotatedToken = 'r'.repeat(43);
+    const refreshEnv = {
+      ...env,
+      OPENCHAMBER_AGENTWIKI_WEB_ORIGIN: 'https://agentwiki.quukk.com',
+    };
+    const refreshRuntime = createDeviceAccountRuntime({
+      dataDir: await mkdtemp(path.join(os.tmpdir(), 'agentwiki-handoff-refresh-')),
+      env: refreshEnv,
+      now: () => clock,
+      fetchImpl: async (url, init) => {
+        if (url.pathname === '/api/device/start') {
+          return Response.json({
+            deviceCode: 'fixture-device-code-never-in-renderer',
+            userCode: 'ABCD1234',
+            interval: 1,
+            expiresIn: 300,
+            verificationUrl: `${env.OPENCHAMBER_UNIHUB_API_URL}/device/verify/12345678-1234-4567-89ab-123456789abc`,
+          });
+        }
+        if (url.pathname === '/api/device/token') {
+          return Response.json({
+            ...grant,
+            accessToken: 'stale-token-before-rotate',
+            expiresAt: new Date(clock + 3600_000).toISOString(),
+            refreshToken: 'refresh-token-1',
+            refreshExpiresAt: new Date(clock + 86400_000).toISOString(),
+          });
+        }
+        if (url.pathname === '/oauth/token') {
+          refreshCalls += 1;
+          return Response.json({
+            access_token: rotatedToken,
+            expires_at: new Date(clock + 3600_000).toISOString(),
+            refresh_token: 'refresh-token-2',
+            refresh_expires_at: new Date(clock + 86400_000).toISOString(),
+          });
+        }
+        if (url.pathname === '/api/auth/unihub/seamless/device-handoff') {
+          handoffCalls += 1;
+          const parsed = JSON.parse(init.body);
+          handoffTokens.push(parsed.accessToken);
+          if (handoffCalls === 1) {
+            return Response.json(
+              { code: 'UNAUTHENTICATED', requestId: 'req-401-a', message: 'expired' },
+              { status: 401 },
+            );
+          }
+          if (handoffCalls === 2) {
+            return Response.json({ status: 'ready', handoffCode: 'h'.repeat(43), expiresIn: 90 });
+          }
+          return Response.json(
+            { code: 'CONFLICT', requestId: 'req-409-b', message: 'binding conflict' },
+            { status: 409 },
+          );
+        }
+        return Response.json(session);
+      },
+    });
+    const app = express();
+    registerDeviceAccountRoutes(app, {
+      runtime: refreshRuntime,
+      resolveIdentity: async () => owner,
+      isRequestOriginAllowed: async () => true,
+    });
+    await refreshRuntime.begin(owner, 'register');
+    clock += 1500;
+    await refreshRuntime.poll(owner);
+
+    const okRes = await request(app)
+      .post('/api/platform-account/agentwiki/web-handoff')
+      .send({ origin: 'https://agentwiki.quukk.com', returnTo: '/dashboard' })
+      .expect(200);
+    expect(okRes.body.status).toBe('handoff');
+    expect(refreshCalls).toBe(1);
+    expect(handoffTokens).toEqual(['stale-token-before-rotate', rotatedToken]);
+
+    const failRes = await request(app)
+      .post('/api/platform-account/agentwiki/web-handoff')
+      .send({ origin: 'https://agentwiki.quukk.com', returnTo: '/dashboard' })
+      .expect(200);
+    expect(failRes.body).toEqual({
+      status: 'direct',
+      centralUserId: 'actor',
+      url: 'https://agentwiki.quukk.com/dashboard',
+      diagnostic: {
+        httpStatus: 409,
+        code: 'CONFLICT',
+        requestId: 'req-409-b',
+      },
     });
   });
 

@@ -31,15 +31,19 @@ const dateOf = (date) => {
 
 /**
  * Build the folder for a new project under `~/Documents/SuperWagie/<category>/`,
- * write the brief as `需求.md`, and activate it. The title and date name the
- * folder; the caller never composes a path, so a crafted title can only change
- * the leaf name and never the category root.
+ * optionally write a wizard brief as `需求.md`, and activate it. The title and
+ * date name the folder; the caller never composes a path, so a crafted title
+ * can only change the leaf name and never the category root.
  */
 export const createCreationProject = async ({ fsPromises, homedir, activate, kind, title, brief, now = new Date() }) => {
   if (!Object.hasOwn(CATEGORIES, kind)) throw new CreationError('unknown-kind');
   const category = CATEGORIES[kind];
-  const parsedBrief = briefSchema.safeParse(brief);
-  if (!parsedBrief.success) throw new CreationError('brief-required');
+  let parsedBrief = null;
+  if (brief !== undefined) {
+    const result = briefSchema.safeParse(brief);
+    if (!result.success) throw new CreationError('brief-required');
+    parsedBrief = result.data;
+  }
 
   const folder = `${projectTitle(title)} ${dateOf(now)}`;
   const base = path.join(homedir(), 'Documents', 'SuperWagie', category);
@@ -58,7 +62,9 @@ export const createCreationProject = async ({ fsPromises, homedir, activate, kin
         target = path.join(base, `${folder}-${suffix + 1}`);
       }
     }
-    await fsPromises.writeFile(path.join(target, '需求.md'), parsedBrief.data, 'utf8');
+    if (parsedBrief !== null) {
+      await fsPromises.writeFile(path.join(target, '需求.md'), parsedBrief, 'utf8');
+    }
   } catch (error) {
     if (claimed) await fsPromises.rm(target, { recursive: true, force: true }).catch(() => {});
     if (error instanceof CreationError) throw error;

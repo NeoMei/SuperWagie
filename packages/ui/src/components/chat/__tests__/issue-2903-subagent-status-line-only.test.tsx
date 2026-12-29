@@ -246,13 +246,11 @@ describe('issue #2903 busy subagent status-line-only', () => {
   test('the empty and idle branch leaves the status row to the busy path', () => {
     // A busy session with no messages yet must fall through to the viewport so
     // StatusRowContainer is the only thing on screen. The idle branch returns
-    // before it and must not render one of its own. The empty state itself no
-    // longer lives here: the draft surface owns it since the draft transition
-    // animation landed.
-    expect(chatContainerSource).toContain('if (allMessages.length === 0 && !sessionIsWorking)');
+    // before it and must not render one of its own.
+    const emptyIdleGuard = 'if (sessionMessages.length === 0 && !sessionIsWorking)';
+    expect(chatContainerSource).toContain(emptyIdleGuard);
     expect(chatContainerSource).toContain('<StatusRowContainer');
 
-    const emptyIdleGuard = 'if (allMessages.length === 0 && !sessionIsWorking)';
     const emptyIdleReturn = chatContainerSource.indexOf(emptyIdleGuard);
     expect(emptyIdleReturn).toBeGreaterThan(-1);
     const emptyIdleBlock = chatContainerSource.slice(

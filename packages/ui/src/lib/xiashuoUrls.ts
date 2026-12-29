@@ -2,6 +2,20 @@ import { z } from 'zod';
 
 export const DEFAULT_XIASHUO_WEB_URL = 'https://agentsbb.quukk.com';
 
+/**
+ * Marks a 虾说 URL as running inside the 犇马 desktop webview. agentsbb-web
+ * reads this flag into sessionStorage and enables its 「引用到对话」 buttons.
+ */
+export const withXiashuoBenmaEmbed = (rawUrl: string): string => {
+  try {
+    const url = new URL(rawUrl);
+    url.searchParams.set('benma', '1');
+    return url.toString();
+  } catch {
+    return rawUrl;
+  }
+};
+
 const assertionClaimsSchema = z.object({
   sub: z.string().min(1),
 });

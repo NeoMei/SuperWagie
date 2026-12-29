@@ -6,6 +6,7 @@ import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import type { RepositoryReferenceKind } from '@/lib/api/types';
 import { CREATION_WORK_URL_PREFIX } from '@/lib/creation';
 import { openLatestWorkArtifact } from '@/lib/creation/openWorkArtifact';
+import { setWorkArtifactAvailable } from '@/lib/creation/workArtifactAvailability';
 import { spaceIdOfDirectory } from '@/lib/spaces/space-route';
 import { getRelativeFilePath } from '@/lib/path-utils';
 import { isVSCodeRuntime, openDesktopPath } from '@/lib/desktop';
@@ -176,6 +177,9 @@ export function useOpenTrackerItem() {
             const workDirectory = directory?.trim();
             if (!workDirectory) return;
             void openLatestWorkArtifact(workDirectory, sessionId).then(async (result) => {
+                if (!result.opened && result.reason === 'not-found') {
+                    setWorkArtifactAvailable(workDirectory, false);
+                }
                 if (result.opened || result.reason !== 'not-found' || !result.canOpenFolder()) return;
                 // A space path must never be handed to the host's file manager.
                 const folderOpened = spaceIdOfDirectory(workDirectory) === null && await openDesktopPath(workDirectory);

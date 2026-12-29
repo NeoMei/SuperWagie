@@ -262,3 +262,62 @@ test('result cards retire the previous directory and session before delayed or f
     expect(cards.slice(start).every((entry) => entry.payload.cards.length === 0)).toBe(true);
   } finally { panel.happyDOM.abort(); parent.happyDOM.abort(); panel.close(); parent.close(); }
 });
+
+test('detects work kind from the creation category directory without reading 需求.md', async () => {
+  const panel = new Window({ url: 'http://localhost', settings: { enableJavaScriptEvaluation: true } });
+  const parent = new Window({ url: 'http://localhost' });
+  Object.defineProperty(panel, 'parent', { value: parent });
+  panel.document.body.innerHTML = '<div id="root"></div>';
+  const readPaths: string[] = [];
+  const files = new Map([
+    ['协作状态.json', JSON.stringify(writer)],
+    ['章节/第三章.md', '# Direct chapter without brief'],
+  ]);
+  Object.defineProperty(parent, 'postMessage', { value: (message: GuestMessage) => {
+    if (message.type === 'result-cards') {
+      panel.dispatchEvent(new panel.MessageEvent('message', { source: parent, data: { channel: 'openchamber.sdk', v: 1, type: 'result', id: message.id, ok: true } }));
+      return;
+    }
+    if (message.type === 'file-read') {
+      readPaths.push(message.payload.path);
+      const content = files.get(message.payload.path);
+      panel.dispatchEvent(new panel.MessageEvent('message', { source: parent, data: {
+        channel: 'openchamber.sdk', v: 1, type: 'result', id: message.id,
+        ...(content !== undefined ? { ok: true, payload: { content } } : { ok: false, code: 'NOT_FOUND', error: 'Missing file' }),
+      } }));
+      return;
+    }
+    if (message.type === 'request') {
+      panel.dispatchEvent(new panel.MessageEvent('message', { source: parent, data: {
+        channel: 'openchamber.sdk', v: 1, type: 'result', id: message.id, ok: true, payload: { status: 200, body: '{}' },
+      } }));
+    }
+  } });
+  const build = await Bun.build({
+    entrypoints: [process.env.OC_CREATION_APP_MODULE || import.meta.dir + '/app.ts'], target: 'browser', format: 'iife',
+    plugins: [{ name: 'public-sdk-entrypoints', setup(builder) {
+      builder.onResolve({ filter: /^@openchamber\/sdk(?:\/ui)?$/ }, ({ path: specifier }) => ({
+        path: path.resolve(import.meta.dir, '../../../sdk/src', specifier.endsWith('/ui') ? 'ui/index.ts' : 'index.ts'),
+      }));
+    } }],
+  });
+  expect(build.success).toBe(true);
+  panel.eval(await build.outputs[0].text());
+  try {
+    panel.dispatchEvent(new panel.MessageEvent('message', { source: parent, data: {
+      channel: 'openchamber.sdk', v: 1, type: 'ready', payload: {
+        ...ready('zh-CN'), directory: '/Users/me/Documents/SuperWagie/文档/项目说明 2026-12-28',
+      },
+    } }));
+    for (let index = 0; index < 20 && !panel.document.body.textContent.includes('第 3/3 章'); index++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(panel.document.body.textContent).toContain('第 3/3 章');
+    expect(readPaths).not.toContain('需求.md');
+  } finally {
+    await panel.happyDOM.abort();
+    await parent.happyDOM.abort();
+    panel.close();
+    parent.close();
+  }
+});

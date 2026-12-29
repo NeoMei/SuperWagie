@@ -20,14 +20,24 @@ const AGENTWIKI_WORKSPACE_GUEST_ID = 'openchamber-builtin-agentwiki';
 const DEFAULT_WEB_ORIGIN = 'https://agentwiki.quukk.com';
 const BROWSER_PARTITION = 'persist:openchamber-browser';
 const WEB_ORIGIN_STORAGE_KEY = 'openchamber.agentwiki.webOrigin';
+const MISMATCH_DISMISS_STORAGE_KEY = 'openchamber.agentwiki.dismissedMismatchKey';
 
 const isChromiumHost = (): boolean => Boolean(globalThis.window?.__OPENCHAMBER_ELECTRON__);
+
+const handoffDiagnosticSchema = z.object({
+  httpStatus: z.number().int().positive().optional(),
+  code: z.string().min(1).max(64).optional(),
+  requestId: z.string().min(1).max(128).optional(),
+  authorityOrigin: z.string().min(1).max(256).optional(),
+  targetOrigin: z.string().min(1).max(256).optional(),
+});
 
 const handoffResponseSchema = z.object({
   status: z.enum(['handoff', 'direct', 'signed-out']),
   centralUserId: z.string().nullable(),
   url: z.string().min(1),
-  reason: z.enum(['legacy_password_required']).optional(),
+  reason: z.enum(['legacy_password_required', 'environment_mismatch']).optional(),
+  diagnostic: handoffDiagnosticSchema.optional(),
 });
 
 const serviceStatusSchema = z.object({
@@ -135,7 +145,24 @@ type McpSyncPayload = {
   electronRunAsNode?: boolean;
 };
 
-type HandoffNoticeKind = 'legacy' | 'failed' | null;
+type HandoffDiagnostic = z.infer<typeof handoffDiagnosticSchema>;
+type HandoffNoticeKind = 'legacy' | 'mismatch' | 'failed' | null;
+
+function formatHandoffDiagnostic(diagnostic: HandoffDiagnostic | null): string {
+  if (!diagnostic) return '';
+  if (diagnostic.authorityOrigin && diagnostic.targetOrigin) {
+    try {
+      return ` (${new URL(diagnostic.authorityOrigin).host} → ${new URL(diagnostic.targetOrigin).host})`;
+    } catch {
+      return ` (${diagnostic.authorityOrigin} → ${diagnostic.targetOrigin})`;
+    }
+  }
+  const parts: string[] = [];
+  if (diagnostic.httpStatus) parts.push(`HTTP ${diagnostic.httpStatus}`);
+  if (diagnostic.code) parts.push(diagnostic.code);
+  if (diagnostic.requestId) parts.push(diagnostic.requestId);
+  return parts.length > 0 ? ` (${parts.join(' · ')})` : '';
+}
 
 type AttachMetadata = {
   spaceId?: string;
@@ -182,6 +209,27 @@ const readStoredWebOrigin = (): string => {
 const writeStoredWebOrigin = (origin: string): void => {
   try {
     localStorage.setItem(WEB_ORIGIN_STORAGE_KEY, origin);
+  } catch {
+    // Storage unavailable.
+  }
+};
+
+const mismatchKeyFor = (diagnostic: HandoffDiagnostic | null): string | null => {
+  if (!diagnostic?.authorityOrigin || !diagnostic?.targetOrigin) return null;
+  return `${diagnostic.authorityOrigin}|${diagnostic.targetOrigin}`;
+};
+
+const readDismissedMismatchKey = (): string | null => {
+  try {
+    return localStorage.getItem(MISMATCH_DISMISS_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+};
+
+const writeDismissedMismatchKey = (key: string): void => {
+  try {
+    localStorage.setItem(MISMATCH_DISMISS_STORAGE_KEY, key);
   } catch {
     // Storage unavailable.
   }
@@ -399,12 +447,15 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
   const [iframeReloadNonce, setIframeReloadNonce] = React.useState(0);
   const [handoffPending, setHandoffPending] = React.useState(false);
   const [handoffNoticeKind, setHandoffNoticeKind] = React.useState<HandoffNoticeKind>(null);
+  const [handoffDiagnostic, setHandoffDiagnostic] = React.useState<HandoffDiagnostic | null>(null);
   const [noticeDismissed, setNoticeDismissed] = React.useState(false);
 
   const [webviewElement, setWebviewElement] = React.useState<WebviewElement | null>(null);
   const webviewRef = React.useRef<WebviewElement | null>(null);
   const syncedCentralUserRef = React.useRef<string | null>(null);
   const signedOutRef = React.useRef(false);
+  const environmentMismatchRef = React.useRef(false);
+  const pendingMismatchDiagnosticRef = React.useRef<HandoffDiagnostic | null>(null);
   const activeUrlRef = React.useRef<string>(`${webOrigin}/dashboard`);
   const handoffInFlightRef = React.useRef(false);
   const initialHandoffResolvedRef = React.useRef(false);
@@ -465,17 +516,64 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
     }
   }, [chromium, clearLoginRetryTimer]);
 
+  const clearHandoffNotice = React.useCallback(() => {
+    setHandoffNoticeKind(null);
+    setHandoffDiagnostic(null);
+  }, []);
+
+  const revealPendingMismatchNotice = React.useCallback(() => {
+    const diagnostic = pendingMismatchDiagnosticRef.current;
+    if (!environmentMismatchRef.current) return;
+    const key = mismatchKeyFor(diagnostic);
+    if (key && readDismissedMismatchKey() === key) return;
+    setHandoffNoticeKind('mismatch');
+    setHandoffDiagnostic(diagnostic);
+    setNoticeDismissed(false);
+  }, []);
+
   const updateNoticeFromDirectHandoff = React.useCallback((handoff: HandoffResponse, showWhenSignedOut: boolean) => {
     if (handoff.reason === 'legacy_password_required') {
+      environmentMismatchRef.current = false;
+      pendingMismatchDiagnosticRef.current = null;
       setHandoffNoticeKind('legacy');
+      setHandoffDiagnostic(null);
       setNoticeDismissed(false);
       return;
     }
+    if (handoff.reason === 'environment_mismatch') {
+      const diagnostic = handoff.diagnostic ?? null;
+      environmentMismatchRef.current = true;
+      pendingMismatchDiagnosticRef.current = diagnostic;
+      if (showWhenSignedOut) {
+        setHandoffNoticeKind('mismatch');
+        setHandoffDiagnostic(diagnostic);
+        setNoticeDismissed(false);
+        return;
+      }
+      const key = mismatchKeyFor(diagnostic);
+      if (key && readDismissedMismatchKey() === key) {
+        clearHandoffNotice();
+        return;
+      }
+      // On Chromium hosts, wait for in-page navigation/auth check before showing
+      // the notice so users already signed into AgentWiki enter silently.
+      if (!chromium) {
+        setHandoffNoticeKind('mismatch');
+        setHandoffDiagnostic(diagnostic);
+        setNoticeDismissed(false);
+      } else {
+        clearHandoffNotice();
+      }
+      return;
+    }
+    environmentMismatchRef.current = false;
+    pendingMismatchDiagnosticRef.current = null;
     if (handoff.centralUserId !== null || showWhenSignedOut) {
       setHandoffNoticeKind('failed');
+      setHandoffDiagnostic(handoff.diagnostic ?? null);
       setNoticeDismissed(false);
     }
-  }, []);
+  }, [chromium, clearHandoffNotice]);
 
   const attemptHandoffRecovery = React.useCallback(async (reason: 'auto' | 'manual'): Promise<boolean> => {
     if (handoffInFlightRef.current) return false;
@@ -499,16 +597,20 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
       if (!mountedRef.current || runtimeEpochRef.current !== epoch) return false;
       if (handoff.status === 'handoff') {
         signedOutRef.current = false;
+        environmentMismatchRef.current = false;
+        pendingMismatchDiagnosticRef.current = null;
         syncedCentralUserRef.current = handoff.centralUserId;
-        setHandoffNoticeKind(null);
+        clearHandoffNotice();
         setNoticeDismissed(false);
         navigateWorkspace(handoff.url);
         return true;
       }
       if (handoff.status === 'signed-out') {
         signedOutRef.current = true;
+        environmentMismatchRef.current = false;
+        pendingMismatchDiagnosticRef.current = null;
         syncedCentralUserRef.current = null;
-        setHandoffNoticeKind(null);
+        clearHandoffNotice();
         setNoticeDismissed(false);
         return false;
       }
@@ -524,13 +626,13 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
         if (mountedRef.current) setHandoffPending(false);
       }
     }
-  }, [navigateWorkspace, updateNoticeFromDirectHandoff, webOrigin]);
+  }, [clearHandoffNotice, navigateWorkspace, updateNoticeFromDirectHandoff, webOrigin]);
 
   const scheduleLoginRetry = React.useCallback((origin: string) => {
-    if (loginRetryTimerRef.current !== null || signedOutRef.current) return;
+    if (loginRetryTimerRef.current !== null || signedOutRef.current || environmentMismatchRef.current) return;
     loginRetryTimerRef.current = window.setTimeout(() => {
       loginRetryTimerRef.current = null;
-      if (!mountedRef.current || !initialHandoffResolvedRef.current || signedOutRef.current) return;
+      if (!mountedRef.current || !initialHandoffResolvedRef.current || signedOutRef.current || environmentMismatchRef.current) return;
       if (webOriginRef.current !== origin) return;
       if (!isAgentWikiUnauthenticatedUrl(activeUrlRef.current, origin)) return;
       if (isAgentWikiRegisterUrl(activeUrlRef.current, origin)) return;
@@ -549,6 +651,13 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
     }
     if (isAgentWikiUnauthenticatedUrl(nextUrl, webOrigin)) {
       clearAuthConfirmTimer();
+      // When cross-environment handoff is suppressed, keep the AgentWiki session
+      // independent and surface the gentle mismatch notice only on login pages.
+      if (environmentMismatchRef.current) {
+        clearLoginRetryTimer();
+        revealPendingMismatchNotice();
+        return;
+      }
       // Wait for redirects or in-flight handoffs to settle before minting a
       // recovery handoff, preventing premature exhaustion of the retry budget.
       if (!signedOutRef.current) {
@@ -565,7 +674,7 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
         if (syncedCentralUserRef.current !== null) {
           clearAuthConfirmTimer();
           consecutiveAutoHandoffsRef.current = 0;
-          setHandoffNoticeKind(null);
+          clearHandoffNotice();
           return;
         }
         if (chromium) {
@@ -585,7 +694,9 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
               if (!mountedRef.current || runtimeEpochRef.current !== epoch) return;
               if (confirmed === true && !isAgentWikiUnauthenticatedUrl(activeUrlRef.current, expectedOrigin)) {
                 consecutiveAutoHandoffsRef.current = 0;
-                setHandoffNoticeKind(null);
+                clearHandoffNotice();
+              } else if (environmentMismatchRef.current) {
+                revealPendingMismatchNotice();
               }
             }).catch(() => undefined);
           }, AUTH_CONFIRM_SETTLE_MS);
@@ -594,7 +705,7 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
     } catch {
       // Ignore malformed URLs.
     }
-  }, [chromium, clearAuthConfirmTimer, clearLoginRetryTimer, scheduleLoginRetry, webOrigin]);
+  }, [chromium, clearAuthConfirmTimer, clearHandoffNotice, clearLoginRetryTimer, revealPendingMismatchNotice, scheduleLoginRetry, webOrigin]);
 
   const navigation = useWebviewNavigation(webviewElement, {
     initialUrl: initialSrc ?? '',
@@ -616,13 +727,17 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
       initialHandoffResolvedRef.current = true;
       if (handoff.status === 'handoff') {
         signedOutRef.current = false;
+        environmentMismatchRef.current = false;
+        pendingMismatchDiagnosticRef.current = null;
         syncedCentralUserRef.current = handoff.centralUserId;
-        setHandoffNoticeKind(null);
+        clearHandoffNotice();
         setNoticeDismissed(false);
       } else if (handoff.status === 'signed-out') {
         signedOutRef.current = true;
+        environmentMismatchRef.current = false;
+        pendingMismatchDiagnosticRef.current = null;
         syncedCentralUserRef.current = null;
-        setHandoffNoticeKind(null);
+        clearHandoffNotice();
         setNoticeDismissed(false);
       } else {
         signedOutRef.current = false;
@@ -643,14 +758,14 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
       cancelled = true;
       handoffInFlightRef.current = false;
     };
-  }, [chromium, navigateWorkspace, runtimeEpoch, updateNoticeFromDirectHandoff, webOrigin]);
+  }, [chromium, clearHandoffNotice, navigateWorkspace, runtimeEpoch, updateNoticeFromDirectHandoff, webOrigin]);
 
   // Re-attempt seamless handoff when reopening the kept-alive panel if it is
   // currently unauthenticated or never completed a handoff.
   React.useEffect(() => {
     const becameVisible = visible && !wasVisibleRef.current;
     wasVisibleRef.current = visible;
-    if (!becameVisible || !initialHandoffResolvedRef.current || signedOutRef.current) return;
+    if (!becameVisible || !initialHandoffResolvedRef.current || signedOutRef.current || environmentMismatchRef.current) return;
     if (isAgentWikiRegisterUrl(activeUrlRef.current, webOrigin)) return;
     if (isAgentWikiUnauthenticatedUrl(activeUrlRef.current, webOrigin) || syncedCentralUserRef.current === null) {
       consecutiveAutoHandoffsRef.current = 0;
@@ -670,7 +785,7 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
       syncedCentralUserRef.current = null;
       consecutiveAutoHandoffsRef.current = 0;
       lastAutoHandoffAtRef.current = 0;
-      setHandoffNoticeKind(null);
+      clearHandoffNotice();
       setNoticeDismissed(false);
       if (hadSyncedUser && initialHandoffResolvedRef.current) {
         navigateWorkspace(`${webOrigin}/unihub?logout=1`);
@@ -685,10 +800,12 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
     void requestWebHandoff(webOrigin, returnTo).then((handoff) => {
       if (!mountedRef.current || runtimeEpochRef.current !== epoch) return;
       if (handoff.status === 'handoff') {
+        environmentMismatchRef.current = false;
+        pendingMismatchDiagnosticRef.current = null;
         syncedCentralUserRef.current = handoff.centralUserId ?? state.user.id;
         consecutiveAutoHandoffsRef.current = 0;
         lastAutoHandoffAtRef.current = 0;
-        setHandoffNoticeKind(null);
+        clearHandoffNotice();
         setNoticeDismissed(false);
         navigateWorkspace(handoff.url);
         return;
@@ -701,7 +818,7 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
         navigateWorkspace(`${webOrigin}/unihub?logout=1&returnTo=${encodeURIComponent(returnTo)}`);
       }
     });
-  }), [clearAuthConfirmTimer, clearLoginRetryTimer, navigateWorkspace, updateNoticeFromDirectHandoff, webOrigin]);
+  }), [clearAuthConfirmTimer, clearHandoffNotice, clearLoginRetryTimer, navigateWorkspace, updateNoticeFromDirectHandoff, webOrigin]);
 
   // --- MCP status & lightweight header popover state ------------------------
   const [popoverOpen, setPopoverOpen] = React.useState(false);
@@ -774,15 +891,17 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
     clearAuthConfirmTimer();
     syncedCentralUserRef.current = null;
     signedOutRef.current = false;
+    environmentMismatchRef.current = false;
+    pendingMismatchDiagnosticRef.current = null;
     initialHandoffResolvedRef.current = false;
     handoffInFlightRef.current = false;
     consecutiveAutoHandoffsRef.current = 0;
     lastAutoHandoffAtRef.current = 0;
     setHandoffPending(false);
-    setHandoffNoticeKind(null);
+    clearHandoffNotice();
     setNoticeDismissed(false);
     setRuntimeEpoch((epoch) => epoch + 1);
-  }), [clearAuthConfirmTimer, clearLoginRetryTimer]);
+  }), [clearAuthConfirmTimer, clearHandoffNotice, clearLoginRetryTimer]);
 
   // Dismiss MCP popover on outside click or Escape.
   React.useEffect(() => {
@@ -1531,12 +1650,17 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
               <div className="font-medium leading-snug">
                 {handoffNoticeKind === 'legacy'
                   ? t('builtins.agentwiki.handoff.legacyTitle')
-                  : t('builtins.agentwiki.handoff.failedTitle')}
+                  : handoffNoticeKind === 'mismatch'
+                    ? t('builtins.agentwiki.handoff.mismatchTitle')
+                    : t('builtins.agentwiki.handoff.failedTitle')}
               </div>
               <div className="text-[11px] leading-snug text-muted-foreground">
                 {handoffNoticeKind === 'legacy'
                   ? t('builtins.agentwiki.handoff.legacyBody')
-                  : t('builtins.agentwiki.handoff.failedBody')}
+                  : handoffNoticeKind === 'mismatch'
+                    ? t('builtins.agentwiki.handoff.mismatchBody')
+                    : t('builtins.agentwiki.handoff.failedBody')}
+                {handoffNoticeKind !== 'legacy' ? formatHandoffDiagnostic(handoffDiagnostic) : ''}
               </div>
             </div>
             <Button
@@ -1553,7 +1677,13 @@ export const AgentWikiWorkspacePane: React.FC<AgentWikiWorkspacePaneProps> = ({ 
               type="button"
               aria-label={t('builtins.agentwiki.handoff.dismiss')}
               title={t('builtins.agentwiki.handoff.dismiss')}
-              onClick={() => setNoticeDismissed(true)}
+              onClick={() => {
+                if (handoffNoticeKind === 'mismatch') {
+                  const key = mismatchKeyFor(handoffDiagnostic);
+                  if (key) writeDismissedMismatchKey(key);
+                }
+                setNoticeDismissed(true);
+              }}
               className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-base)]"
             >
               <span aria-hidden="true">×</span>

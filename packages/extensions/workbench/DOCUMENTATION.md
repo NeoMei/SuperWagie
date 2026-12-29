@@ -19,11 +19,15 @@ locales to the page, rail and background action.
 - A language redraw retains composer text, sticky-note drafts, unsaved task
   fields, segmented choices, selection, focus and scroll position. It does not
   write tasks, notes, schedules or sessions.
-- The composer keeps its text in page state across redraws and saves committed
-  edits in SDK device storage for the next visit. A late restore cannot replace
-  fresh edits. Hosts without device storage retain the in-page draft.
-  Redraws preserve focus and caret and wait for active IME composition to end.
-  Enter during composition only acts on the input method.
+- The composer is a wrapping multiline textarea (`resize: vertical`) that
+  auto-grows with content up to a comfortable cap while preserving any height
+  dragged manually by the user across redraws, submits on Enter, and inserts
+  newlines on Shift+Enter. It keeps its text in page state across redraws and
+  saves committed edits in SDK device storage for the next visit. A late
+  restore cannot replace fresh edits. Hosts without device storage retain the
+  in-page draft. Redraws preserve focus, caret, and scroll position and wait
+  for active IME composition to end. Enter during composition only acts on the
+  input method.
 - Create task and Start clear a draft only after its prompt is sent and only
   when the user has not edited it during submission. The page stays mounted
   until it can clear the saved draft and open the new session.

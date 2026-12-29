@@ -131,6 +131,66 @@ const startUpdate = (): Json => {
 
 const updateStatus = (): Json => ({ ...updateJob, code: updateJob.code ?? null, detail: updateJob.detail });
 
+// --- IM token auto-recovery ----------------------------------------------
+// The RongCloud token issued at pairing has a limited lifetime. When it
+// expires, the supervisor's IM bridge fails ("sidecar is closed" loops) and
+// the device shows offline in 虾说 even though the daemon is running. The CLI
+// can mint a fresh token with `agentsbb login` — no browser interaction needed.
+// Detect the broken state via /status (`token: missing`) plus the running
+// daemon, refresh, and restart the supervisor. Gated: one attempt per 10 min,
+// max 3 consecutive (a manual restart resets the counter).
+type LoginJob = { running: boolean; ok: boolean | null; detail: string; finishedAt: number | null };
+let loginJob: LoginJob = { running: false, ok: null, detail: '', finishedAt: null };
+let loginAttempts = 0;
+let lastLoginAttemptAt = 0;
+const LOGIN_COOLDOWN_MS = 10 * 60_000;
+const MAX_LOGIN_ATTEMPTS = 3;
+
+const loginStatus = (): Json => ({ ...loginJob, attempts: loginAttempts });
+
+const needsTokenRecovery = (st: Row): boolean => {
+  const daemonLine = str(st.daemon);
+  const running = /running/i.test(daemonLine);
+  const tokenMissing = str(st.token).toLowerCase() !== 'present';
+  return running && tokenMissing;
+};
+
+const startLogin = (): Json => {
+  const now = Date.now();
+  if (loginJob.running) return { ok: true, code: 'already-running' };
+  if (now - lastLoginAttemptAt < LOGIN_COOLDOWN_MS || loginAttempts >= MAX_LOGIN_ATTEMPTS) {
+    return { ok: false, code: 'login-cooldown', detail: '自动登录已达重试上限，请手动执行 agentsbb login' };
+  }
+  lastLoginAttemptAt = now;
+  loginAttempts += 1;
+  loginJob = { running: true, ok: null, detail: '', finishedAt: null };
+  void (async () => {
+    const login = await runCli(['login'], 30_000);
+    const refreshed = login.ok;
+    let restarted = false;
+    if (refreshed) {
+      const restart = await runCli(['daemon', 'restart'], 60_000);
+      restarted = restart.ok;
+    }
+    loginJob = {
+      running: false,
+      ok: refreshed && restarted,
+      detail: refreshed
+        ? (restarted ? 'token refreshed, supervisor restarted' : 'token refreshed; supervisor restart failed')
+        : (login.stderr || login.stdout || 'agentsbb login failed'),
+      finishedAt: Date.now(),
+    };
+  })().catch((error) => {
+    loginJob = {
+      running: false,
+      ok: false,
+      detail: error instanceof Error ? error.message : String(error),
+      finishedAt: Date.now(),
+    };
+  });
+  return { ok: true, code: 'started' };
+};
+
 // --- CLI install ----------------------------------------------------------
 // One-click install from the panel: the official install.ps1 scripts now
 // provision the multica CLI, which this panel does not drive. Download the
@@ -187,8 +247,9 @@ const downloadExe = async (dest: string, onProgress: (received: number, total: n
   const file = await fs.open(dest, 'w');
   try {
     for await (const chunk of response.body) {
-      await file.write(chunk as Buffer);
-      received += (chunk as Buffer).length;
+      const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+      await file.write(bytes);
+      received += bytes.byteLength;
       onProgress(received, total);
     }
   } finally {
@@ -308,8 +369,8 @@ const run = (command: string, args: string[], timeout: number): Promise<RunResul
 // `agentsbb status` prints human-readable "key: value" lines. Parse them into
 // a row so the panel can show node / daemon / agent data without depending on
 // any private file layout.
-const parseStatusText = (stdout: string): Row => {
-  const result: Row = {};
+const parseStatusText = (stdout: string) => {
+  const result: Record<string, string> = {};
   for (const line of stdout.split(/\r?\n/)) {
     const match = line.match(/^\s*([\w-]+)\s*:\s*(.*)$/);
     if (match) result[match[1]] = match[2].trim();
@@ -327,6 +388,13 @@ const readAgentStatus = async (): Promise<Row> => {
 
 const status = async (): Promise<Json> => {
   const [cli, st] = await Promise.all([probeInstalledCli(), readAgentStatus()]);
+  // IM token 过期会让设备在虾说侧显示离线（daemon 还在跑）。检测到这种状态
+  // 就自动刷新 token 并重启 supervisor；有冷却与次数上限，不会无限循环。
+  if (needsTokenRecovery(st)) {
+    startLogin();
+  } else if (str(st.token).toLowerCase() === 'present') {
+    loginAttempts = 0;
+  }
 
   const daemonLine = str(st.daemon);
   const pidMatch = daemonLine.match(/PID\s+(\d+)/i);
@@ -446,21 +514,38 @@ const readPlatformUser = async (): Promise<PlatformUser | null> => {
       ? parsedPort
       : DEFAULT_DESKTOP_PORT;
     if (!clientToken) return null;
-    const res = await fetch(`http://127.0.0.1:${rawPort}/api/platform-account/session`, {
-      headers: { Authorization: `Bearer ${clientToken}` },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) return null;
-    const body = row(parseJsonText(await res.text()));
-    const data = isRow(body.data) ? body.data : body;
-    const user = row(data.user);
-    const id = str(user.id);
-    if (!id) return null;
-    return {
-      id,
-      email: str(user.email),
-      name: str(user.name),
-    };
+    // settings.json may carry a stale desktopLocalPort (for example an earlier
+    // packaged run) while the current host listens on the default port or the
+    // dev HMR API port. Probe the known loopback ports before giving up.
+    const candidates = [
+      rawPort,
+      Number(process.env.OPENCHAMBER_HMR_API_PORT),
+      DEFAULT_DESKTOP_PORT,
+      3901,
+      5173,
+    ].filter((port) => Number.isInteger(port) && port > 0 && port <= 65535);
+    for (const port of [...new Set(candidates)]) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/api/platform-account/session`, {
+          headers: { Authorization: `Bearer ${clientToken}` },
+          signal: AbortSignal.timeout(3000),
+        });
+        if (!res.ok) continue;
+        const body = row(parseJsonText(await res.text()));
+        const data = isRow(body.data) ? body.data : body;
+        const user = row(data.user);
+        const id = str(user.id);
+        if (!id) continue;
+        return {
+          id,
+          email: str(user.email),
+          name: str(user.name),
+        };
+      } catch {
+        // Try the next local port.
+      }
+    }
+    return null;
   } catch {
     return null;
   }
@@ -556,6 +641,312 @@ const pairAssertion = async (): Promise<{ assertion: string } | { error: Json }>
   const user = await readPlatformUser();
   if (!user) return { error: { ok: false, code: 'no-platform-user' } };
   return { assertion: signAssertion(secret, user) };
+};
+
+
+// --- 犇马 → 虾说智能体消息桥 ----------------------------------------------
+// 用户在犇马输入框引用某条虾说会话后发送的消息，经本服务用机器设备凭据
+// （credentials.json）调用虾说的 agent-messages 接口转发给目标智能体：
+//   1. POST /api/claw/agent-messages/route —— 鉴权 + 解析目标路由
+//   2. POST /api/claw/agent-messages —— 服务端签 agent_request 信封投递给
+//      目标智能体节点，智能体在本机执行回合
+//   3. POST /api/claw/agent-messages/status —— 轮询 agent_reply 回执
+type MachineCredentials = { nodeId: string; token: string; credentialId: string; deviceSecret?: string; serverUrl: string };
+
+const CREDENTIALS_FILE = path.join(HOME, '.agentsbb', 'credentials.json');
+
+const readMachineCredentials = async (): Promise<MachineCredentials | null> => {
+  try {
+    const raw = row(parseJsonText(await fs.readFile(CREDENTIALS_FILE, 'utf8')));
+    const nodeId = str(raw.nodeId);
+    const credentialId = str(raw.credentialId);
+    const serverUrl = str(raw.serverUrl);
+    if (!nodeId || !credentialId || !serverUrl) return null;
+    return {
+      nodeId,
+      token: str(raw.token),
+      credentialId,
+      deviceSecret: str(raw.deviceSecret),
+      serverUrl,
+    };
+  } catch {
+    return null;
+  }
+};
+
+const agentApiCall = async (
+  base: string,
+  method: 'GET' | 'POST',
+  path: string,
+  creds: MachineCredentials,
+  body?: Row,
+): Promise<{ status: number; body: Row }> => {
+  const headers = new Headers({ Accept: 'application/json' });
+  if (body) headers.set('Content-Type', 'application/json');
+  const requestInit: RequestInit = { method, headers, signal: AbortSignal.timeout(15000) };
+  if (body) requestInit.body = JSON.stringify(body);
+  const res = await fetch(`${base}${path}`, requestInit);
+  const raw = await res.text().catch(() => '');
+  return { status: res.status, body: row(parseJsonText(raw)) };
+};
+
+const xiashuoAgentMessage = async (payload: Row): Promise<Json> => {
+  const to = str(payload.to).trim();
+  const text = str(payload.text).trim();
+  const callerSessionId = str(payload.sessionId).trim();
+  if (!to || !text) return { ok: false, code: 'bad-request' };
+  const timeoutSeconds = Math.max(5, Math.min(240, Number(payload.timeoutSeconds) || 180));
+  const creds = await readMachineCredentials();
+  const base = creds?.serverUrl.replace(/\/+$/, '') ?? '';
+  let targetNodeId = '';
+  let targetMachineId = '';
+  if (creds && creds.credentialId && creds.deviceSecret) {
+    try {
+      const route = await agentApiCall(base, 'POST', '/api/claw/agent-messages/route', creds, {
+        nodeId: creds.nodeId,
+        credentialId: creds.credentialId,
+        secret: creds.deviceSecret,
+        to,
+      });
+      if (route.status === 200) {
+        const rdata = row(route.body.data ?? route.body);
+        const target = row(rdata.target);
+        targetNodeId = str(target?.nodeId);
+        targetMachineId = str(target?.machineId);
+      }
+    } catch {
+      // Route lookup is only used to avoid picking the target's own runtime as sender.
+    }
+  }
+  // Prefer the 犇马 (superwagie) runtime as the sender so the inter-agent
+  // request is labelled as coming from 犇马 on the 虾说 side.
+  let preferredNodeId = '';
+  if (creds && creds.credentialId && creds.deviceSecret && targetMachineId) {
+    try {
+      const senderRoute = await agentApiCall(base, 'POST', '/api/claw/agent-messages/route', creds, {
+        nodeId: creds.nodeId,
+        credentialId: creds.credentialId,
+        secret: creds.deviceSecret,
+        to: `superwagie_${targetMachineId}`,
+      });
+      if (senderRoute.status === 200) {
+        const sdata = row(senderRoute.body.data ?? senderRoute.body);
+        preferredNodeId = str(row(sdata.target)?.nodeId);
+      }
+    } catch {
+      // Fall back to any other running local runtime as sender.
+    }
+  }
+  // Preferred path: hand the message to a local running agent runtime's loopback
+  // IPC (`agentsbb message send` uses the same endpoint). That runtime sends the
+  // signed agent_request over its own RongCloud connection and waits for the
+  // target agent's reply directly — no server-side polling needed.
+  const ipcCandidates = (await readPeerIpcCandidates())
+    .filter((candidate) => candidate.nodeId !== targetNodeId)
+    .sort((left, right) => {
+      if (left.nodeId === preferredNodeId) return -1;
+      if (right.nodeId === preferredNodeId) return 1;
+      return left.port - right.port;
+    });
+  const ipcErrors: string[] = [];
+  for (const candidate of ipcCandidates) {
+    const result = await sendViaPeerIpc(candidate, to, text, timeoutSeconds, callerSessionId);
+    if (result.ok) {
+      return {
+        ok: true,
+        reply: result.reply,
+        requestId: result.requestId ?? '',
+        responderSessionId: result.responderSessionId ?? '',
+        via: 'peer-ipc',
+      };
+    }
+    ipcErrors.push(`${candidate.nodeId}: ${result.error}`);
+  }
+  // Fallback: server broker (used when no other local runtime is available).
+  if (creds && creds.credentialId && creds.deviceSecret) {
+    const deviceSecret = creds.deviceSecret;
+    try {
+      const sessionId = `benma-${Date.now()}`;
+      const send = await agentApiCall(base, 'POST', '/api/claw/agent-messages', creds, {
+        nodeId: creds.nodeId,
+        credentialId: creds.credentialId,
+        secret: deviceSecret,
+        to,
+        sessionId,
+        content: text,
+        timeoutSeconds,
+      });
+      if (send.status !== 200) {
+        return { ok: false, code: 'send-failed', status: send.status, detail: send.body, detailText: ipcErrors.join('; ') };
+      }
+      const sendData = row(send.body.data ?? send.body);
+      const requestId = str(sendData.requestId);
+      const deadline = Date.now() + timeoutSeconds * 1000;
+      while (requestId && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        const status = await agentApiCall(base, 'POST', '/api/claw/agent-messages/status', creds, {
+          nodeId: creds.nodeId,
+          credentialId: creds.credentialId,
+          secret: deviceSecret,
+          requestId,
+          sessionId,
+        });
+        const sdata = row(status.body.data ?? status.body);
+        const state = str(sdata.status);
+        if (state === 'done' || state === 'replied') {
+          return {
+            ok: true,
+            reply: str(sdata.reply),
+            requestId,
+            responderSessionId: str(sdata.responderSessionId),
+            via: 'server-broker',
+          };
+        }
+        if (state === 'timeout' || state === 'failed' || state === 'error') {
+          return { ok: false, code: 'reply-timeout', detail: str(sdata.error) || state };
+        }
+      }
+      return { ok: false, code: 'reply-timeout', detail: '等待智能体回复超时' };
+    } catch (error) {
+      return { ok: false, code: 'bridge-error', detail: error instanceof Error ? error.message : String(error), detailText: ipcErrors.join('; ') };
+    }
+  }
+  if (ipcCandidates.length === 0) {
+    return { ok: false, code: 'no-local-runtime', detail: '本机没有正在运行的智能体运行时' };
+  }
+  return { ok: false, code: 'bridge-error', detail: ipcErrors.join('; ') || '转发失败' };
+};
+
+type RelayJobState = {
+  id: string;
+  status: 'pending' | 'done' | 'error';
+  reply?: string;
+  error?: string;
+  requestId?: string;
+  via?: string;
+  createdAt: number;
+  updatedAt: number;
+};
+
+const relayJobs = new Map<string, RelayJobState>();
+let relayJobSequence = 0;
+
+const pruneRelayJobs = (): void => {
+  const cutoff = Date.now() - 15 * 60_000;
+  for (const [id, job] of relayJobs) {
+    if (job.updatedAt < cutoff) relayJobs.delete(id);
+  }
+};
+
+// The host kills a single service request after ~20s, while an agent reply can
+// take much longer. Starting a job returns at once and the UI polls status.
+const startXiashuoAgentMessage = (payload: Row): Json => {
+  const to = str(payload.to).trim();
+  const text = str(payload.text).trim();
+  if (!to || !text) return { ok: false, code: 'bad-request' };
+  pruneRelayJobs();
+  const id = `xiashuo-relay-${Date.now()}-${++relayJobSequence}`;
+  const now = Date.now();
+  relayJobs.set(id, { id, status: 'pending', createdAt: now, updatedAt: now });
+  void xiashuoAgentMessage(payload).then((result) => {
+    const job = relayJobs.get(id);
+    if (!job) return;
+    if (result.ok === true) {
+      job.status = 'done';
+      job.reply = str(result.reply);
+      job.requestId = str(result.requestId);
+      job.via = str(result.via);
+    } else {
+      job.status = 'error';
+      job.error = str(result.detail) || str(result.code) || '发送失败';
+    }
+    job.updatedAt = Date.now();
+  }).catch((error) => {
+    const job = relayJobs.get(id);
+    if (!job) return;
+    job.status = 'error';
+    job.error = error instanceof Error ? error.message : String(error);
+    job.updatedAt = Date.now();
+  });
+  return { ok: true, jobId: id };
+};
+
+const xiashuoAgentMessageStatus = (payload: Row): Json => {
+  const id = str(payload.id).trim();
+  const job = relayJobs.get(id);
+  if (!job) return { ok: false, code: 'relay-job-lost' };
+  return { ok: true, data: job };
+};
+
+type PeerIpcCandidate = { nodeId: string; port: number; token: string; pid: number };
+type PeerIpcSendBody = { to: string; content: string; timeoutSeconds: number; replySessionId?: string };
+
+const readPeerIpcCandidates = async (): Promise<PeerIpcCandidate[]> => {
+  const dir = path.join(HOME, '.agentsbb');
+  try {
+    const names = await fs.readdir(dir);
+    const candidates: PeerIpcCandidate[] = [];
+    for (const name of names) {
+      if (!name.startsWith('agent-msg-') || !name.endsWith('.json')) continue;
+      const nodeId = name.slice('agent-msg-'.length, -'.json'.length);
+      try {
+        const parsed = row(JSON.parse(await fs.readFile(path.join(dir, name), 'utf8')));
+        const port = Number(parsed.port);
+        const token = str(parsed.token);
+        const pid = Number(parsed.pid);
+        if (Number.isFinite(port) && port > 0 && token) {
+          candidates.push({ nodeId, port, token, pid: Number.isFinite(pid) ? pid : 0 });
+        }
+      } catch {
+        // Skip a state file that is being rewritten.
+      }
+    }
+    return candidates;
+  } catch {
+    return [];
+  }
+};
+
+const sendViaPeerIpc = async (
+  candidate: PeerIpcCandidate,
+  to: string,
+  text: string,
+  timeoutSeconds: number,
+  callerSessionId = '',
+): Promise<{ ok: true; reply: string; requestId?: string; responderSessionId?: string } | { ok: false; error: string }> => {
+  try {
+    const requestBody: PeerIpcSendBody = {
+      to,
+      content: text,
+      timeoutSeconds,
+    };
+    if (callerSessionId) requestBody.replySessionId = callerSessionId;
+    const res = await fetch(`http://127.0.0.1:${candidate.port}/send`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${candidate.token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(requestBody),
+      signal: AbortSignal.timeout((timeoutSeconds + 10) * 1000),
+    });
+    const raw = await res.text().catch(() => '');
+    const body = row(parseJsonText(raw));
+    if (!res.ok) return { ok: false, error: str(body.error) || `http-${res.status}` };
+    const error = str(body.error);
+    if (error) return { ok: false, error };
+    const reply = str(body.reply);
+    if (!reply) return { ok: false, error: 'empty-reply' };
+    return {
+      ok: true,
+      reply,
+      requestId: str(body.requestId) || undefined,
+      responderSessionId: str(body.responderSessionId) || undefined,
+    };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
 };
 
 const normalizePairOrigin = (rawOrigin: string): string | null => {
@@ -804,7 +1195,7 @@ const spawnPairCommand = async (agents: string[]): Promise<
   return { ok: true, code, exited, kill };
 };
 
-const CREDENTIALS_FILE = path.join(HOME, '.agentsbb', 'credentials.json');
+
 
 const readCredentialsSnapshot = async (): Promise<string | null> => {
   try {
@@ -994,6 +1385,10 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     send(res, 200, updateStatus());
     return;
   }
+  if (route === 'GET /login-status') {
+    send(res, 200, loginStatus());
+    return;
+  }
   if (route === 'POST /install') {
     send(res, 200, startInstall());
     return;
@@ -1024,6 +1419,14 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
   }
   if (route === 'POST /pair-bind') {
     send(res, 200, await pairBind(await readJsonBody(req)));
+    return;
+  }
+  if (route === 'POST /xiashuo-agent-message') {
+    send(res, 200, startXiashuoAgentMessage(await readJsonBody(req)));
+    return;
+  }
+  if (route === 'POST /xiashuo-agent-message-status') {
+    send(res, 200, xiashuoAgentMessageStatus(await readJsonBody(req)));
     return;
   }
   if (route === 'GET /local-agents') {

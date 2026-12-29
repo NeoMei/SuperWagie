@@ -53,6 +53,7 @@ describe('Dock badge with the macOS menu bar disabled', () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 550)); });
   };
 
+  let previousProjects = useProjectsStore.getState().projects;
   beforeEach(() => {
     dom = new Window({ url: 'http://localhost/' });
     Object.assign(dom, {
@@ -65,6 +66,8 @@ describe('Dock badge with the macOS menu bar disabled', () => {
       window: dom, document: dom.document, navigator: dom.navigator,
       IS_REACT_ACT_ENVIRONMENT: true,
     });
+    previousProjects = useProjectsStore.getState().projects;
+    useProjectsStore.setState({ projects: [{ id: 'p', path: '/project', label: 'Project' }] });
     useGlobalSessionsStore.setState({ activeSessions: [session('root'), session('child', 'root')] });
     useUIStore.setState({ dockBadgeEnabled: true, notifyOnSubtasks: false });
     counts.length = 0;
@@ -75,6 +78,7 @@ describe('Dock badge with the macOS menu bar disabled', () => {
 
   afterEach(async () => {
     await act(async () => root.unmount());
+    useProjectsStore.setState({ projects: previousProjects });
     await dom.happyDOM.close();
   });
 
@@ -302,14 +306,14 @@ describe('Tray sessions follow the configured projects', () => {
   });
 
   test('lists a project session but not one from an unconfigured directory', async () => {
-    // Both finished a turn nobody has viewed yet, so both count on the dock.
+    // Only the openable project session counts in the tray, bell, and Dock badge.
     useGlobalSessionsStore.setState((state) => ({
       activeSessions: state.activeSessions.map((item) => ({ ...item, time: { ...item.time, idle: 2 } })),
     }));
     await act(async () => root.render(<Harness />));
     await flush();
     expect(lastSnapshot()?.sessions?.map((entry) => entry.id)).toEqual(['in-project']);
-    expect(lastSnapshot()?.dockBadgeCount).toBe(2);
+    expect(lastSnapshot()?.dockBadgeCount).toBe(1);
   });
 
   test('keeps a managed chat and an isolated space session', async () => {

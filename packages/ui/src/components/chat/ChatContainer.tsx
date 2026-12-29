@@ -1,6 +1,7 @@
 import { leadConversation, leadPublications, mayHaveReplyBlock, withLeadStream } from '@/lib/leadConversation';
 import { useLeadView, useSeekLeadConversation } from '@/hooks/useLeadView';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { getSessionUnreadBoundary } from '@/sync/session-unread';
 import { compareLeadStream } from './column/leadStream';
 import { LeadDigestRow } from './column/LeadDigestRow';
 import { useLeadReplyBlocks } from './uiBlocks/useLeadReplyBlocks';
@@ -1639,6 +1640,11 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             onManualNavigation();
             return;
         }
+        if (getSessionUnreadBoundary(currentSessionId)?.scrollPending) {
+            // MessageList scrolls to the unread divider once messages mount.
+            onManualNavigation();
+            return;
+        }
 
         const run = () => {
             void restoreSnapshot();
@@ -1839,15 +1845,32 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             );
         }
 
-        if (allMessages.length === 0 && !sessionIsWorking) {
+        if (sessionMessages.length === 0 && !sessionIsWorking) {
+            const hasHiddenOnly = allMessages.length > 0;
             return (
                 <div
+                    data-chat-empty-session=""
                     className={cn(
-                        'relative min-h-0',
+                        'flex min-h-0 items-center justify-center px-6',
                         isDesktopExpandedInput ? 'pointer-events-none absolute inset-0 opacity-0' : 'flex-1',
                     )}
                     aria-hidden={isDesktopExpandedInput}
-                />
+                >
+                    <div className="max-w-sm text-center">
+                        <div className="mx-auto mb-3 flex size-9 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                            <Icon name="chat-3" className="size-4" />
+                        </div>
+                        <p className="typography-ui-label font-medium text-foreground">
+                            {t(hasHiddenOnly ? 'chat.container.emptySession.hiddenOnlyTitle' : 'chat.container.emptySession.title')}
+                        </p>
+                        <p className="typography-meta mt-1 text-muted-foreground">
+                            {t(hasHiddenOnly ? 'chat.container.emptySession.hiddenOnlyDescription' : 'chat.container.emptySession.description')}
+                        </p>
+                        <Button variant="outline" size="sm" className="mt-4" onClick={retrySessionLoad}>
+                            {t('chat.container.sessionLoadError.retry')}
+                        </Button>
+                    </div>
+                </div>
             );
         }
 

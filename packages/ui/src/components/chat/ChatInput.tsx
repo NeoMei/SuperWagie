@@ -12,7 +12,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { queuedSelectionPolicy, isServerOwnedMessageQueue, createMessageQueueTarget, getMessageQueueKey, useMessageQueueStore, type QueuedContextPart, type QueuedMessage, type QueuedMessageGoal } from '@/stores/messageQueueStore';
 import { useAutoReviewStore } from '@/stores/useAutoReviewStore';
 import { useSessionGoalArmStore } from '@/stores/useSessionGoalArmStore';
-import { DraftSendError, AttachmentPathPreparationError, useSessionUIStore, type SendMessageOptions } from '@/sync/session-ui-store';
+import { DraftSendError, AttachmentPathPreparationError, materializeOpenDraftSession, useSessionUIStore, type SendMessageOptions } from '@/sync/session-ui-store';
 import { captureComposerSelection, compactSession } from '@/sync/session-selection';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useRetryModelPick } from '@/hooks/useRetryModelPick';
@@ -127,6 +127,23 @@ import { runGuestCommand } from '@/lib/guests/run-command';
 import { useGuestsStore } from '@/lib/guests/store';
 import { isGuestActive } from '@/lib/guests/capabilities';
 import { routeGuestSlashCommand } from './composer/submit/guestCommands';
+import { useSync } from '@/sync/use-sync';
+import {
+    applyRelayExchange,
+    buildXiashuoRelayPrompt,
+    findXiashuoAgentReferences,
+    isXiashuoGuestReference,
+    readSessionRelayExchanges,
+    recoverXiashuoRelayStreamReply,
+    requestXiashuoAgentMessage,
+    registerActiveRelay,
+    saveRelayExchange,
+    setActiveRelayTarget,
+    unregisterActiveRelay,
+    type RelayExchange,
+    type RelayTranscriptSink,
+    type XiashuoAgentReference,
+} from '@/lib/xiashuoRelay';
 import { pluginModeFromId } from '@/lib/surfaces/modes';
 import { OpencodeApiError, opencodeClient } from '@/lib/opencode/client';
 import type { FormRequest } from '@/lib/opencode/model';
@@ -619,6 +636,139 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const pendingGuestIssue = useInputStore((s) => s.pendingGuestIssue);
     const consumePendingGuestIssue = useInputStore((s) => s.consumePendingGuestIssue);
     const pendingComposerReferenceCount = usePendingComposerReferences((s) => s.references.length);
+    const sync = useSync();
+    const syncRef = React.useRef(sync);
+    syncRef.current = sync;
+
+    const relaySink = React.useCallback((): RelayTranscriptSink => ({
+        add: (input) => syncRef.current.optimistic.add({
+            sessionID: input.sessionID,
+            directory: input.directory,
+            message: input.message,
+            parts: input.parts,
+        }),
+        remove: (input) => syncRef.current.optimistic.remove({
+            sessionID: input.sessionID,
+            directory: input.directory,
+            messageID: input.messageID,
+        }),
+    }), []);
+
+    const relayXiashuoAgentMessage = React.useCallback(async (
+        references: XiashuoAgentReference[],
+        text: string,
+        sessionId: string,
+        directory: string,
+    ): Promise<void> => {
+        if (references.length === 0) return;
+        const batchCreatedAt = Date.now();
+        const batchNonce = `${batchCreatedAt.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        const entry: RelayExchange = {
+            id: `relay-${batchNonce}`,
+            sessionId,
+            directory,
+            userMessageId: `xiashuo-user-${batchNonce}`,
+            assistantMessageId: `xiashuo-assistant-${batchNonce}`,
+            userText: text,
+            segments: references.map((reference) => ({
+                target: reference.target,
+                title: reference.title,
+                replyText: '',
+                status: 'waiting' as const,
+            })),
+            status: 'pending',
+            streaming: true,
+            userMessageCreatedAt: batchCreatedAt,
+            createdAt: batchCreatedAt,
+            updatedAt: batchCreatedAt,
+        };
+        const sink = relaySink();
+        const segments = entry.segments!;
+        saveRelayExchange(entry);
+        registerActiveRelay(entry, sink, references[0].target);
+        applyRelayExchange(sink, entry, { replaceExisting: true });
+        const previousReplies: Array<{ title: string; reply: string }> = [];
+        for (let index = 0; index < references.length; index += 1) {
+            const reference = references[index];
+            const segment = segments[index];
+            setActiveRelayTarget(entry.id, reference.target);
+            segment.status = 'pending';
+            segment.createdAt = Math.max(
+                Date.now(),
+                index === 0 ? batchCreatedAt + 1 : (segments[index - 1].createdAt ?? batchCreatedAt) + 2,
+            );
+            entry.status = 'pending';
+            entry.streaming = true;
+            entry.updatedAt = Date.now();
+            saveRelayExchange(entry);
+            applyRelayExchange(sink, entry, { replaceExisting: true });
+            const prompt = buildXiashuoRelayPrompt({ text, references, index, previousReplies });
+            let result = await requestXiashuoAgentMessage(reference.target, prompt, sessionId);
+            const streamObserved = Boolean(segment.streamStatus || segment.reasoning || segment.replyText);
+            if (!result.ok && (result.error === 'relay-job-lost' || (result.error === 'not-found' && streamObserved))) {
+                // 宿主服务重启会丢掉后台任务；webview 的 chat_stream 仍可收回终态回复。
+                result = await recoverXiashuoRelayStreamReply(entry.id, reference.target)
+                    ?? { ok: false, error: '回复连接已中断，请重新发送' };
+            } else if (!result.ok && result.error === 'not-found') {
+                result = { ok: false, error: '未找到目标智能体，请确认对方在线' };
+            }
+            segment.status = result.ok ? 'done' : 'error';
+            segment.replyText = result.ok ? (result.reply || segment.replyText) : '';
+            if (!result.ok) segment.error = result.error;
+            segment.completedAt = Date.now();
+            entry.streaming = false;
+            entry.updatedAt = Date.now();
+            if (!result.ok) {
+                entry.status = 'error';
+                saveRelayExchange(entry);
+                applyRelayExchange(sink, entry, { replaceExisting: true });
+                unregisterActiveRelay(entry.id);
+                toast.error(`发送给 ${reference.title} 失败：${result.error}`);
+                return;
+            }
+            previousReplies.push({ title: reference.title, reply: segment.replyText });
+            entry.status = index === references.length - 1 ? 'done' : 'pending';
+            saveRelayExchange(entry);
+            applyRelayExchange(sink, entry, { replaceExisting: true });
+        }
+        unregisterActiveRelay(entry.id);
+        if (references.length > 1) {
+            toast.success(`${references.map((item) => item.title).join('、')} 已回复`);
+        } else {
+            toast.success(`${references[0].title} 已回复`);
+        }
+    }, [relaySink]);
+
+    // Re-attach stored 虾说 relay exchanges when this session is opened again
+    // (session switch or app restart), so the transcript keeps the conversation.
+    React.useEffect(() => {
+        if (!currentSessionId) return;
+        const directory = currentSessionDirectoryForSync ?? currentDirectory ?? '';
+        const exchanges = readSessionRelayExchanges(currentSessionId);
+        if (exchanges.length === 0) return;
+        const sink = relaySink();
+        for (const stored of exchanges) {
+            const normalized = stored.status === 'pending' && Date.now() - stored.createdAt > 240_000
+                ? {
+                    ...stored,
+                    status: 'error' as const,
+                    error: '上次发送未完成，请重新发送',
+                    segments: stored.segments?.map((segment) => (
+                        segment.status === 'pending'
+                            ? { ...segment, status: 'error' as const, error: '上次发送未完成，请重新发送', completedAt: Date.now() }
+                            : segment
+                    )),
+                    updatedAt: Date.now(),
+                }
+                : stored;
+            const targetDirectory = directory || normalized.directory;
+            applyRelayExchange(
+                sink,
+                targetDirectory === normalized.directory ? normalized : { ...normalized, directory: targetDirectory },
+                { replaceExisting: true },
+            );
+        }
+    }, [currentSessionId, currentSessionDirectoryForSync, currentDirectory, relaySink]);
 
     React.useEffect(() => {
         if (!newSessionDraftOpen || newSessionDraft.target !== 'chat' || message.trim().length === 0) return;
@@ -1553,6 +1703,19 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         const inputSnapshot = getCurrentInputSnapshot();
         if (!inputSnapshot.hasContent || !currentSessionId || !messageQueueTarget) return;
 
+        // A message composed with a 虾说 agent reference talks to that agent
+        // directly instead of waiting in the local model queue.
+        if (!isBtwActive && inputMode === 'normal' && currentSessionId) {
+            const queueReferences = withReferencesFromText(
+                selectAnchoredReferences(inputSnapshot.message, linkedReferences),
+                pastedReferences.manager.inText(inputSnapshot.message),
+            );
+            if (findXiashuoAgentReferences(queueReferences).length > 0) {
+                void handleSubmitRef.current();
+                return;
+            }
+        }
+
         // A local or extension command is run, not queued: the queue delivers
         // text to the model, and `/compact`, `/btw`, or `/task` mean nothing there.
         if (planLocalSlashCommand(inputSnapshot.message, inputMode, hasDrafts, true)
@@ -1894,6 +2057,75 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         if (!queuedOnly && !isBtwActive && !isVSCodeRuntime() && inputMode === 'normal'
             && !await pastedReferences.manager.beforeSend(inputSnapshot.message)) return;
         const referencesToSend = withReferencesFromText(selectAnchoredReferences(inputSnapshot.message, linkedReferences), pastedReferences.manager.inText(inputSnapshot.message));
+
+        // 引用虾说智能体后发送的消息：经本机 agentsbb 运行时的直连通道送达该
+        // 智能体并等待回复，把往来写回当前对话时间线；不再交给本地模型。
+        if (!queuedOnly && !isBtwActive && inputMode === 'normal' && (currentSessionId || newSessionDraft?.open)) {
+            const xiashuoAgents = findXiashuoAgentReferences(referencesToSend);
+            const relayText = inputSnapshot.message.trim();
+            if (xiashuoAgents.length > 0 && relayText) {
+                const relayDirectory = currentSessionDirectoryForSync ?? currentDirectory ?? '';
+                const relayReferences = xiashuoAgents.map(({ target, title }) => ({ target, title }));
+                if (!currentSessionId) {
+                    // 新会话草稿还没有 session id：先按当前草稿创建犇马会话，再把转发消息写进新会话。
+                    const providerId = currentProviderId;
+                    const modelId = currentModelId;
+                    if (!providerId || !modelId) {
+                        toast.error(t('chat.chatInput.toast.noModelSelected'));
+                        return;
+                    }
+                    const referencesSnapshot = [...referencesToSend];
+                    const draftIdentity = chatDraftIdentity;
+                    const draftOverride = newSessionDraft;
+                    setMessage('');
+                    messageRef.current = '';
+                    persistDraftImmediately(chatDraftIdentity, '');
+                    messageHistory.reset();
+                    setExpandedInput(false);
+                    if (!isMobile) composerRef.current?.focus();
+                    void (async () => {
+                        try {
+                            const materialized = await materializeOpenDraftSession({
+                                providerID: providerId,
+                                modelID: modelId,
+                                agent: currentAgentName || undefined,
+                                variant: currentVariant || undefined,
+                            }, draftOverride);
+                            if (!materialized) throw new Error('创建会话失败');
+                            if (referencesSnapshot.length > 0) {
+                                usePendingComposerReferences.getState().push(referencesSnapshot);
+                            }
+                            await relayXiashuoAgentMessage(
+                                relayReferences,
+                                relayText,
+                                materialized.sessionId,
+                                materialized.directory ?? relayDirectory,
+                            );
+                        } catch (error) {
+                            const message = error instanceof Error ? error.message : '创建会话失败';
+                            setMessage(relayText);
+                            messageRef.current = relayText;
+                            persistDraftImmediately(draftIdentity, relayText);
+                            toast.error(message);
+                        }
+                    })();
+                    return;
+                }
+                setMessage('');
+                messageRef.current = '';
+                persistDraftImmediately(chatDraftIdentity, '');
+                messageHistory.reset();
+                setExpandedInput(false);
+                if (!isMobile) composerRef.current?.focus();
+                void relayXiashuoAgentMessage(
+                    relayReferences,
+                    relayText,
+                    currentSessionId,
+                    relayDirectory,
+                );
+                return;
+            }
+        }
 
         // Local slash commands are planned before anything is taken or
         // consumed. An action command must leave the queue and the attached
@@ -4289,7 +4521,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                         return (
                             <LinkedReferenceRow
                                 key={key}
-                                numberLabel={reference.thread === 'pull'
+                                numberLabel={isXiashuoGuestReference(reference) ? '' : reference.thread === 'pull'
                                     ? t('chat.chatInput.linked.guest.pr.number', { id: reference.id })
                                     : reference.id}
                                 title={reference.title}

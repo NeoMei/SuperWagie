@@ -74,6 +74,7 @@ import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatch
 import { refTintStyle } from '@/lib/source-control/prVisualState';
 import { getLinkedSidebarChanges, getLinkedSidebarIssues, type LinkedSidebarChange, type LinkedSidebarIssue } from '@/lib/linkedIssues';
 import { CREATION_TITLE_KEY, CREATION_WORK_URL_PREFIX, implicitCreationWorkIssue } from '@/lib/creation';
+import { useHasFinalWorkArtifact } from '@/lib/creation/workArtifactAvailability';
 import { buildSessionIssueItems, combineSessionPrSummaries, findLinkedPrsWithoutState } from './sessionPrSummaries';
 import { setSessionUnread, useSessionUnread } from '@/sync/session-unread';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
@@ -488,8 +489,9 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   const branchPrIconColor = branchPrSummary ? `var(--pr-${branchPrSummary.visualState})` : undefined;
   const sessionDirectory = normalizePath(session.directory ?? null) ?? normalizePath(groupDirectory ?? null);
   // Linked issues show only while the session has no PR: once a PR exists it
-  // is the thing to follow, and it usually closes the issue anyway.
-  const linkedIssues = React.useMemo(
+  // is the thing to follow, and it usually closes the issue anyway. Creation
+  // work links stay hidden until a final deliverable file exists in the folder.
+  const rawLinkedIssues = React.useMemo(
     () => {
       if (isVSCode) return EMPTY_LINKED_SIDEBAR_ISSUES;
       const base = getLinkedSidebarIssues(session, urlMatcher);
@@ -504,6 +506,14 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
       return implicit ? [...base, { source: 'guest' as const, ...implicit }] : base;
     },
     [isVSCode, session, sessionDirectory, t, urlMatcher],
+  );
+  const hasCreationWorkLink = rawLinkedIssues.some((issue) => issue.url.startsWith(CREATION_WORK_URL_PREFIX));
+  const hasFinalWorkArtifact = useHasFinalWorkArtifact(sessionDirectory, hasCreationWorkLink, session.time?.idle);
+  const linkedIssues = React.useMemo(
+    () => (!hasCreationWorkLink || hasFinalWorkArtifact
+      ? rawLinkedIssues
+      : rawLinkedIssues.filter((issue) => !issue.url.startsWith(CREATION_WORK_URL_PREFIX))),
+    [hasCreationWorkLink, hasFinalWorkArtifact, rawLinkedIssues],
   );
   const repositoryIssueItems = React.useMemo(
     () => linkedIssues.flatMap((issue) => (issue.source === 'repository' ? [repositoryThread('issue', issue.ref)] : [])),

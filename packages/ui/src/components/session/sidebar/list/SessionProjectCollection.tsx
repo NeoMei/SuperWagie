@@ -128,6 +128,7 @@ type SessionProjectCollectionProps = {
   };
   view: {
     unreadOpen: boolean;
+    onCloseUnread?: () => void;
     isVisible: boolean;
     hasSessionSearchQuery: boolean;
     normalizedSessionSearchQuery: string;
@@ -1316,6 +1317,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       projects={topology.projects}
       owners={ownership.bySessionId}
       onSessionSelected={rowActions.onSessionSelected}
+      onClose={view.onCloseUnread}
     /> : <SessionPrefetchProvider
       sortedSessions={collection.orderedSessions}
       workSessions={workSessions}

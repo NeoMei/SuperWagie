@@ -5,10 +5,13 @@ import { readEventPayload, useWebviewNavigation } from '@/components/browser/use
 import { openXiashuoAddAgentDialog } from '@/components/chat/xiashuoAddAgentDialogStore';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { toast } from '@/components/ui';
 import { isDesktopShell } from '@/lib/desktop';
 import { invokeDesktopCommand } from '@/lib/desktopNative';
 import { proxyGuestServiceRequest } from '@/lib/guests/service';
 import { useI18n } from '@/lib/i18n';
+import { useInputStore } from '@/sync/input-store';
+import { applyXiashuoStreamUpdate, parseXiashuoAttachPayload, parseXiashuoStreamUpdate } from '@/lib/xiashuoRelay';
 import { readPlatformIdentitySession, subscribePlatformAccountState } from '@/lib/platformAccount';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { openExternalUrl } from '@/lib/url';
@@ -19,6 +22,7 @@ import {
   isXiashuoAppUrl,
   isXiashuoSignedOutUrl,
   resolveXiashuoOrigin,
+  withXiashuoBenmaEmbed,
 } from '@/lib/xiashuoUrls';
 import { useUIStore } from '@/stores/useUIStore';
 import { ContextPanelHeaderToolbar } from './contextPanelHeaderSlot';
@@ -29,10 +33,20 @@ const AUTO_RELOGIN_COOLDOWN_MS = 10_000;
 const MAX_CONSECUTIVE_AUTO_RELOGINS = 2;
 
 const BENMA_ADD_AGENT_REQUEST = '__OC_BENMA_ADD_AGENT__';
+const BENMA_ATTACH_PREFIX = '__OC_BENMA_ATTACH__::';
+const BENMA_STREAM_PREFIX = '__OC_BENMA_STREAM__::';
 const ADD_AGENT_HOOK_SCRIPT = [
   '(() => {',
   '  if (window.__ocBenmaAddAgentHook) return;',
   '  window.__ocBenmaAddAgentHook = true;',
+  '  let alreadyEmbed = false;',
+  '  try { alreadyEmbed = window.sessionStorage.getItem("xiashuo.benmaEmbed") === "1"; window.sessionStorage.setItem("xiashuo.benmaEmbed", "1"); } catch {}',
+  '  const atApp = String(window.location.pathname || "").replace(/\\/+$/, "") === "/app";',
+  '  if (atApp && !alreadyEmbed && !window.sessionStorage.getItem("xiashuo.benmaEmbedReloaded")) {',
+  '    window.sessionStorage.setItem("xiashuo.benmaEmbedReloaded", "1");',
+  '    window.location.reload();',
+  '    return;',
+  '  }',
   "  const labels = new Set(['添加智能体', 'Add agent', 'Add Agent']);",
   '  const findTarget = (node) => {',
   '    let el = node && node.nodeType === 1 ? node : (node && node.parentElement) || null;',
@@ -70,7 +84,7 @@ const resolveLoginUrl = async (): Promise<ResolvedLoginUrl | null> => {
     if (proxy.ok && 'body' in proxy.result) {
       const parsed = loginUrlSuccessSchema.safeParse(JSON.parse(proxy.result.body));
       if (parsed.success) {
-        return { url: parsed.data.url, sub: parsed.data.sub ?? null };
+        return { url: withXiashuoBenmaEmbed(parsed.data.url), sub: parsed.data.sub ?? null };
       }
     }
   } catch {
@@ -116,7 +130,6 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
   const initialResolvedRef = React.useRef(false);
   const authEpochRef = React.useRef(0);
   const mountedRef = React.useRef(true);
-
   React.useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -340,6 +353,46 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
     const onConsoleMessage = (event: Event): void => {
       const detail = readEventPayload<{ message?: string }>(event);
       if (String(detail.message ?? '') === BENMA_ADD_AGENT_REQUEST) openXiashuoAddAgentDialog();
+      const message = String(detail.message ?? '');
+      if (message.startsWith(BENMA_STREAM_PREFIX)) {
+        try {
+          const payload = parseXiashuoStreamUpdate(JSON.parse(message.slice(BENMA_STREAM_PREFIX.length)));
+          if (payload?.target) applyXiashuoStreamUpdate(payload);
+        } catch {
+          // Malformed stream payload: ignore.
+        }
+      }
+      if (message.startsWith(BENMA_ATTACH_PREFIX)) {
+        try {
+          const payload = parseXiashuoAttachPayload(JSON.parse(message.slice(BENMA_ATTACH_PREFIX.length)));
+          if (!payload) return;
+          // 记录被引用的会话 id + 通知工具栏启用「发送到虾说」。
+          const conversationId = payload.kind === undefined || payload.kind === 'conversation' ? payload.id : null;
+          window.dispatchEvent(new CustomEvent('oc:benma-attached', { detail: { conversationId, title: payload.title } }));
+          // 引用后的消息统一走犇马输入框里的直连转发；不再在面板顶栏另起转发输入框。
+          useInputStore.getState().setPendingGuestIssue({
+            providerId: CLAW_GUEST_ID,
+            id: `${payload.kind ?? 'conversation'}:${payload.id}`,
+            title: payload.title,
+            url: '',
+            text: payload.text,
+            kind: 'issue',
+            data: { source: 'xiashuo', benmaKind: payload.kind ?? 'conversation' },
+          });
+          // 引用只把目标放进犇马输入框，不再驱动内嵌 webview 跳转或刷新。
+          toast.success((payload.kind ?? 'conversation') === 'agent'
+            ? '已引用该智能体；直接在犇马输入框发送消息即可对话'
+            : '已引用该会话；直接在犇马输入框发送消息即可');
+        } catch {
+          // Malformed payload: ignore.
+        }
+      }
+      if (message === '__OC_BENMA_SEND_OK__') {
+        toast.success('已发送到虾说智能体');
+      }
+      if (message.startsWith('__OC_BENMA_SEND_FAIL__')) {
+        toast.error('发送失败：' + message.split('::').slice(1).join('::'));
+      }
     };
     webview.addEventListener('dom-ready', onDomReady);
     webview.addEventListener('console-message', onConsoleMessage);
@@ -399,7 +452,7 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
   );
 
   return (
-    <div className={cn('relative h-full w-full min-h-0 min-w-0 bg-background', !visible && 'invisible pointer-events-none')}>
+    <div className={cn('relative flex h-full w-full min-h-0 min-w-0 flex-col bg-background', !visible && 'invisible pointer-events-none')}>
       <ContextPanelHeaderToolbar>
         <div className="flex min-w-0 flex-1 items-center gap-1 pe-1">
           <div className="flex min-w-0 items-center gap-1.5 ps-1.5 pe-1">
@@ -413,13 +466,15 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
         </div>
       </ContextPanelHeaderToolbar>
       {src ? (
-        <webview
-          ref={attachWebview}
-          src={src}
-          partition={BROWSER_PARTITION}
-          allowpopups
-          style={{ width: '100%', height: '100%', border: 'none' }}
-        />
+        <div className="min-h-0 min-w-0 flex-1">
+          <webview
+            ref={attachWebview}
+            src={src}
+            partition={BROWSER_PARTITION}
+            allowpopups
+            style={{ width: '100%', height: '100%', border: 'none' }}
+          />
+        </div>
       ) : null}
     </div>
   );
