@@ -868,7 +868,7 @@ it('aborts typing on a non-editable visual target when a distant native AX input
   expect(feed.at(-1).ok).toBe(false);
 });
 
-it('aborts backspace when double-click selects an unexpected word or zero characters', async () => {
+it.each(['BRAVO', '', 'ALPHA'])('checks the user-named word before backspace with planner label %s', async (text) => {
   const liveMeta = { frontmost_window: win, target_pid: win.pid, using_background_target: false };
   const area = { id: 7, role: 'TextArea', editable: true, single_line: false, x: 160, y: 140, w: 420, h: 160, cx: 280, cy: 190, nx: 280, ny: 190 };
   for (const badSelection of [{ selected_len: 0, selected_text: '' }, { selected_len: 5, selected_text: 'ALPHA' }, { selected_text: 'BRAVO\nCHARLIE' }]) {
@@ -877,7 +877,7 @@ it('aborts backspace when double-click selects an unexpected word or zero charac
       plans: [{
         intent: 'execute',
         done: false,
-        actions: [{ type: 'delete_text', mode: 'word', target_id: 7, text: 'BRAVO' }],
+        actions: [{ type: 'delete_text', mode: 'word', target_id: 7, text }],
       }],
       frames: [
         { ...frame(1, [area]), ...liveMeta },

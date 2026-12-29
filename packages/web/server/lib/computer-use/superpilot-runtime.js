@@ -3483,7 +3483,7 @@ export const createSuperPilotRuntime = ({
           + '6. 【删除一行、删除文字与删除文件的通用操作规范】：当用户明确要求删除时：\n'
           + '   - **删除某一行文字**：执行 `{"type": "delete_line", "target_id": 该行独立编号或0, "point": [该行文字视觉中心x, y]}`（系统自动在该行三击整行选中并单次退格删除整行；注意若目标行位于一个多行大编辑框内部，务必在 `"point"` 填入该行文字自身的视觉坐标而不要落到大编辑框空白处！）；\n'
           + '   - **【大选区防误删铁律】**：若最新截图中出现**超过 1 行**的大片灰色/蓝色高亮选区（或状态栏显示类似 `500/1770` 的多字选中统计），**严禁直接输入或按 `backspace`**！必须先按 `escape` / `right` 或单击空白处取消选区，下一帧确认恢复无选区后再重新定位单行/单词；也严禁连续 3 次点击几乎相同的坐标，无变化时立刻改用方向键微调、滚动或 `escape`！\n'
-          + '   - **删除某个词或若干字（先选中核对，严禁盲删多格）**：删词用 `{"type": "delete_text", "mode": "word", "target_id": 0, "point": [该词视觉中心x, y]}`（双击选中该词并退格）；删除任意一段/多个字时，优先用 `drag` 或 `shift+方向键` 高亮选中目标范围，下一帧亲眼确认选区准确后再按 1 次 `backspace`（在大画布内调用多字 `delete_text(mode:"chars", count:N)` 时系统也会先用 `shift+left` 可逆高亮选中而不直接删除，待下一帧核对高亮后再删）；若上一帧发现误删/多删，立刻按 `cmd+z` 撤销并重新定位；清空整个输入框内容可在点击聚焦后发送 `cmd+a` 与 `backspace`；\n'
+          + '   - **删除某个词或若干字（先选中核对，严禁盲删多格）**：删词用 `{"type": "delete_text", "mode": "word", "text": "要删除的原词（逐字复制）", "target_id": 0, "point": [该词视觉中心x, y]}`（双击选中该词并退格）；删除任意一段/多个字时，优先用 `drag` 或 `shift+方向键` 高亮选中目标范围，下一帧亲眼确认选区准确后再按 1 次 `backspace`（在大画布内调用多字 `delete_text(mode:"chars", count:N)` 时系统也会先用 `shift+left` 可逆高亮选中而不直接删除，待下一帧核对高亮后再删）；若上一帧发现误删/多删，立刻按 `cmd+z` 撤销并重新定位；清空整个输入框内容可在点击聚焦后发送 `cmd+a` 与 `backspace`；\n'
           + '   - **删除文件 / 文件夹 / 列表文档**：先定位该文件或列表项 `#target_id`，单步执行 `{"type": "right_click", "target_id": 编号}` 打开右键菜单（`done: false`），下一轮点击弹出菜单中的「移到废纸篓 / 删除 / Move to Trash」（或在访达 Finder 单击选中该文件后执行 `{"type": "press", "keys": "cmd+backspace"}`）。\n'
           + '7. 若 `viaVoice=true` 且明显是与旁人闲聊（非对助手说话），返回 `"intent": "ignore_ambient", "done": true, "actions": [{"type": "none"}]`。严禁未点名向 Antigravity / 犇马 自身窗口输入或删除文字！';
 
@@ -3810,7 +3810,15 @@ export const createSuperPilotRuntime = ({
           const hasMissingCoords = !resolvedPt.found || (!viaSom && nx <= 8 && ny <= 8);
           const hasTargetDesc = Boolean(act.target_desc?.trim && act.target_desc.trim().length >= 2);
           const isLargeContainerPoint = Boolean(resolvedPt.isLargeContainerPoint);
-          const refineQuery = String(act.target_desc || stepLabel || '').trim();
+          const wordDelete = actType === 'delete_text' && String(act.mode).toLowerCase() === 'word';
+          // A single literal in the user's request outranks a missing or mistaken planner label.
+          const explicitWord = wordDelete
+            ? [...affirmativeGoal(goal).matchAll(/(?:单词|\bword\b)\s+([a-z0-9_+#.-]+)(?=$|[\s，。！；,;!?])/gi)]
+            : [];
+          const wordTarget = explicitWord.length === 1 ? explicitWord[0][1] : String(act.text || act.expected_text || '').trim();
+          const refineQuery = wordDelete && wordTarget
+            ? '可编辑区域中单词「' + wordTarget + '」的字形中心，避开行尾空白。' + String(act.target_desc || stepLabel || '')
+            : String(act.target_desc || stepLabel || '').trim();
           const isSpatialRefineAct = ['click', 'double_click', 'triple_click', 'right_click', 'type_into', 'append_line', 'delete_line', 'delete_text'].includes(actType);
           const shouldUseRoiZoom =
             (!viaSom || isLargeContainerPoint)
@@ -4187,7 +4195,7 @@ export const createSuperPilotRuntime = ({
             const delMode = String(act.mode || 'chars').toLowerCase();
             const hasExplicitFocusTarget = Boolean(viaSom || readNormalizedPoint(act, imageSize) || grounderRefinedBadge);
             const deleteField = somTarget || (hasExplicitFocusTarget ? { editable: false, cx: px, cy: py } : focusedNow);
-            const expectedDelText = String(act.text || act.expected_text || '').trim();
+            const expectedDelText = wordTarget;
             if (hasExplicitFocusTarget && !suppressBgHudCursor) {
               await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3200 }).catch(() => null);
             }
