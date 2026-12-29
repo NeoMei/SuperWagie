@@ -1,7 +1,8 @@
 param(
   [string]$DistDir = 'packages/electron/dist',
   [string]$PackageJsonPath = 'packages/electron/package.json',
-  [string]$ExpectedPublisher = $env:ESIGNER_PUBLISHER_NAME
+  [string]$ExpectedPublisher = $(if ($env:WINDOWS_SIGNING_PUBLISHER) { $env:WINDOWS_SIGNING_PUBLISHER } elseif ($env:CERTUM_PUBLISHER_NAME) { $env:CERTUM_PUBLISHER_NAME } else { $env:ESIGNER_PUBLISHER_NAME }),
+  [string]$ExpectedThumbprint = $(if ($env:WINDOWS_SIGNING_THUMBPRINT) { $env:WINDOWS_SIGNING_THUMBPRINT } else { $env:CERTUM_THUMBPRINT })
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,8 +37,18 @@ foreach ($target in $targets) {
   if (-not $signature.TimeStamperCertificate) {
     throw "Missing RFC 3161 TimeStamperCertificate on $target"
   }
-  if ($ExpectedPublisher -and ($signature.SignerCertificate.Subject -notlike "*CN=$ExpectedPublisher*")) {
+  if ($ExpectedPublisher -and (
+    $signature.SignerCertificate.Subject -notlike "*CN=$ExpectedPublisher*" -and
+    $signature.SignerCertificate.Subject -notlike "*CN=`"$ExpectedPublisher`"*"
+  )) {
     throw "Signer subject mismatch on $target. Expected CN=$ExpectedPublisher, got: $($signature.SignerCertificate.Subject)"
+  }
+  if ($ExpectedThumbprint) {
+    $expectedNorm = ($ExpectedThumbprint -replace '\s+', '').ToUpperInvariant()
+    $actualNorm = ([string]$signature.SignerCertificate.Thumbprint -replace '\s+', '').ToUpperInvariant()
+    if ($actualNorm -ne $expectedNorm) {
+      throw "Signer thumbprint mismatch on $target. Expected $expectedNorm, got: $actualNorm"
+    }
   }
 
   $results += [ordered]@{

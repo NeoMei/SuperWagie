@@ -111,7 +111,10 @@ if (process.platform === 'darwin') {
 if (hasWindowsTarget(process.platform, builderArgs)) {
   const windowsSigningHook = fileURLToPath(new URL('./windows-signing.cjs', import.meta.url));
   const { config: windowsSigning, builderArgs: windowsSigningArgs } = buildElectronBuilderWindowsSigningArgs(env, windowsSigningHook);
-  if (windowsSigning.mode === 'esigner') {
+  if (windowsSigning.mode === 'certum-ssign') {
+    builderArgs.push(...windowsSigningArgs);
+    console.log('[electron] Windows code signing enabled (Certum SimplySign via ssign).');
+  } else if (windowsSigning.mode === 'esigner') {
     builderArgs.push(...windowsSigningArgs);
     console.log('[electron] Windows code signing enabled (SSL.com eSigner).');
   } else if (windowsSigning.mode === 'csc') {
