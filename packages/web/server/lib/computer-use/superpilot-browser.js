@@ -84,15 +84,17 @@ export const browserCommand = (act, page) => {
   return 'web_action ' + JSON.stringify(data);
 };
 
+const LIVE_TICKER_ROW_RE = /^StaticText\s+"(?:(?:(?:实时)?在线(?:人数)?|当前在线|观看(?:人数|中)?|live|online|watching|viewers?)[：:\s]*[\d,]+|[\d,]+\s*(?:人在线|人在看|watching|online|viewers?)|(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}\s+)?\d{1,2}:\d{2}(?::\d{2})?(?:\s*(?:AM|PM|am|pm))?(?:\s*\/\s*\d{1,2}:\d{2}(?::\d{2})?)?|(?:已运行|更新于|updated|elapsed)?[：:\s]*\d+\s*(?:s|sec|secs|seconds?|秒)(?:前|\s*ago)?)"$/i;
+
 // Preserve document headings and the target's interactive neighborhood while
-// allowing unrelated live StaticText counters or clocks elsewhere to tick.
+// allowing unrelated live StaticText counters, media durations, or clocks to tick.
 const pageContextSignature = (page, id) => {
   const lines = page.contextRows || page.table.split('\n');
   const headings = lines.filter((l) => /^(?:@e\d+\s+)?(?:RootWebArea|heading)\b/.test(l));
   const refs = lines.filter((l) => /^@e\d+\s+/.test(l));
   const idx = refs.findIndex((l) => l.startsWith(id + ' '));
   const neighbors = refs.slice(Math.max(0, idx - 2), idx + 3);
-  const stable = lines.filter((l) => !/^StaticText\s+"(?:(?:实时)?在线(?:人数)?[：:\s]*\d+|\d{1,2}:\d{2}(?::\d{2})?)"$/.test(l));
+  const stable = lines.filter((l) => !LIVE_TICKER_ROW_RE.test(l));
   const pos = stable.findIndex((l) => l.startsWith(id + ' '));
   return JSON.stringify([headings, neighbors, stable.slice(Math.max(0, pos - 2), pos + 3)]);
 };

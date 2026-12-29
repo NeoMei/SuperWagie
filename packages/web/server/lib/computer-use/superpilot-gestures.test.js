@@ -116,6 +116,17 @@ it('keeps raw selection boundaries, Unicode and explicit visual point when check
   expect(await confirm({ selected_text: 'e\u0301🚀\r\n', selected_len: 6 }, 'é🚀')).toBe(true);
   expect(await confirm({ selected_text: 'C++' }, 'C', 'word')).toBe(false);
   expect(await confirm({ selected_text: 'C++' }, 'C++', 'word')).toBe(true);
+  // Spoken ASR words often arrive lowercase while document tokens are uppercase/titlecase.
+  expect(await confirm({ selected_text: 'DRAFT', selected_len: 5 }, 'draft', 'word')).toBe(true);
+  expect(await confirm({ selected_text: 'DRAFT_V2', selected_len: 8 }, 'draft', 'word')).toBe(false);
+  // `delete_line` accepts a distinctive token-bounded line anchor while rejecting partial identifier prefixes.
+  expect(await confirm({ selected_text: '2. BRAVO — 待删草稿\n', selected_len: 16 }, 'BRAVO', 'line')).toBe(true);
+  expect(await confirm({ selected_text: '2. 待删草稿 — 备注\n', selected_len: 13 }, '待删草稿', 'line')).toBe(true);
+  expect(await confirm({ selected_text: 'ROW10 = active\n', selected_len: 15 }, 'ROW1', 'line')).toBe(false);
+  // Raw `press backspace` (`single_span`) permits a 0-length caret or single-line selection, but blocks multi-line spans.
+  expect(await confirm({ selected_text: '', selected_len: 0 }, '', 'single_span')).toBe(true);
+  expect(await confirm({ selected_text: 'ABC', selected_len: 3 }, '', 'single_span')).toBe(true);
+  expect(await confirm({ selected_text: 'LINE1\nLINE2', selected_len: 11 }, '', 'single_span')).toBe(false);
   for (const attrs of [
     { selected_len: 1.5 }, { selected_len: 8, selected_text: 'A' }, { selected_text: 'A\nB' },
     { selected_text: 'A\n\n' }, { selected_text: 'BA' }, { selected_text: 'A\nB\n' },

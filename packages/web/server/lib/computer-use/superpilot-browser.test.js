@@ -87,6 +87,13 @@ it('rejects a recycled action in a different document section at the same URL wh
   expect(await checkedBrowserCommand(act, page, () => section('草稿甲', '128'))).toBeTruthy();
   expect(await checkedBrowserCommand(act, page, () => section('草稿甲', '129'))).toBeTruthy();
   expect(await checkedBrowserCommand(act, page, () => section('草稿乙', '128'))).toBeNull();
+  // Live media player durations and relative elapsed timers adjacent to buttons do not invalidate stable refs.
+  const media = (ticker) => readBrowserPage(window, 21, async ([cmd]) => cmd === 'tab'
+    ? { tabs: [agent] } : { tab_id: 21, text: `heading "草稿甲"\nStaticText "${ticker}"\n@e1 button "确认"` });
+  const mediaBase = await media('00:15 / 03:42');
+  expect(await checkedBrowserCommand(act, mediaBase, () => media('00:17 / 03:42'))).toBeTruthy();
+  const elapsedBase = await media('Updated 3s ago');
+  expect(await checkedBrowserCommand(act, elapsedBase, () => media('Updated 5s ago'))).toBeTruthy();
 });
 
 it('only retries known no-effect browser failures in the foreground target', () => {

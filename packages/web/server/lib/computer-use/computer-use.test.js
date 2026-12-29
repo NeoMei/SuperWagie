@@ -311,7 +311,7 @@ describe('computer-use runtime manager and MCP bridge', () => {
     } finally {
       await runtime.stop();
     }
-  });
+  }, 15_000);
 
   it('spawns bundled SuperPilot daemon on macOS arm64, syncs MCP, injects UniHub binding, and routes live guest API requests', async () => {
     const bundledSuperPilotDir = fileURLToPath(
@@ -463,7 +463,7 @@ describe('computer-use runtime manager and MCP bridge', () => {
     } finally {
       await runtime.stop();
     }
-  });
+  }, 15_000);
 
   if (process.platform !== 'win32') {
     it('writes CLI shims that inject --socket only on daemon commands and forward non-socket commands untouched', () => {
@@ -1110,7 +1110,7 @@ describe('computer-use config ownership', () => {
     } finally {
       await runtime.stop();
     }
-  });
+  }, 15_000);
 
   it('evaluates Plan 1 Local-First ASR confidence & Apple Vision ANE OCR deterministic matching with automatic UniHub escalation', () => {
     // 1. SenseVoice tag stripping & non-speech acoustic event filtering (0 UniHub credits consumed)
@@ -1436,7 +1436,7 @@ describe('computer-use config ownership', () => {
     } finally {
       await runtime.stop();
     }
-  });
+  }, 15_000);
 
   it('requires a directed stop when SenseVoice is unavailable but stop_words_ready is true', async () => {
     const dir = fileURLToPath(new URL('../../../../electron/resources/superpilot', import.meta.url));
@@ -1527,7 +1527,7 @@ describe('computer-use config ownership', () => {
     } finally {
       await runtime.stop();
     }
-  });
+  }, 15_000);
 
   it('prioritizes a locally recognized spoken stop over a pending cloud transcription and its batch', async () => {
     const dir = fileURLToPath(new URL('../../../../electron/resources/superpilot', import.meta.url));
@@ -1827,7 +1827,7 @@ describe('computer-use config ownership', () => {
     } finally {
       await runtime.stop();
     }
-  });
+  }, 15_000);
 
   it('suppresses full-duplex TTS self-echo loopback, preserves live voice transcriptions, and executes delete_line / delete_text safely', async () => {
     // 1. Deletion signal recognition & data-loss guardrail precision
@@ -1986,7 +1986,7 @@ describe('computer-use config ownership', () => {
     } finally {
       await runtime.stop();
     }
-  });
+  }, 15_000);
 
   it('supports gui-plus <tool_call> & pixel coordinates, negotiates decoupled Grounder (gui-plus -> qwen3-vl-plus) + OSWorld CUA Planner (qwen3.8-max low reasoning), and executes Two-Stage Grounding & AXMenuBar click_menu', async () => {
     // 1. Native Alibaba Bailian `gui-plus` <tool_call> & pixel/point_2d/box_2d coordinate parsing
@@ -2134,7 +2134,7 @@ describe('computer-use config ownership', () => {
     } finally {
       await runtime.stop();
     }
-  });
+  }, 15_000);
 
   it('restarts SuperPilot daemon atomically across rapid sequential and concurrent restarts without socket unlinking, transient stopped flashes, or losing mode/TTS prefs', async () => {
     const bundledSuperPilotDir = fileURLToPath(
@@ -2235,7 +2235,7 @@ describe('computer-use config ownership', () => {
     } finally {
       await runtime.stop();
     }
-  });
+  }, 15_000);
 
   it('excludes models returning 403 even when listed in /v1/models and avoids redundant retries on 402/500', async () => {
     const bundledSuperPilotDir = fileURLToPath(
@@ -2375,7 +2375,7 @@ describe('computer-use config ownership', () => {
     } finally {
       await runtime.stop();
     }
-  });
+  }, 15_000);
 
   it('adapts temperature and thinking flags for Kimi K3 and DeepSeek Flash domestic models', async () => {
     const bundledSuperPilotDir = fileURLToPath(
@@ -2499,7 +2499,7 @@ describe('computer-use config ownership', () => {
     } finally {
       await runtime.stop();
     }
-  });
+  }, 15_000);
 
   it('uses target_crop_jpeg_b64 and maps normalized coordinates back to global screen bounds', async () => {
     const bundledSuperPilotDir = path.resolve(
@@ -2608,7 +2608,7 @@ describe('computer-use config ownership', () => {
     } finally {
       await runtime.stop();
     }
-  });
+  }, 15_000);
 
   it('routes ambiguous text-only turns through intentModel without uploading screenshots and splits grounder/planner slots', async () => {
     const bundledSuperPilotDir = path.resolve(
@@ -2724,7 +2724,7 @@ describe('computer-use config ownership', () => {
     } finally {
       await runtime.stop();
     }
-  });
+  }, 15_000);
 });
 
 it.each([

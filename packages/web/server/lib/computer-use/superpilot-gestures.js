@@ -74,19 +74,35 @@ export const waitForUiIdle = async (rpc, timeoutMs = 850) => {
   return result?.idle === true;
 };
 
-const matchesDeleteSelection = (focusedEl, selection) => {
+export const matchesDeleteSelection = (focusedEl, selection) => {
   if (!selection || !focusedEl) return true;
   if (focusedEl.selection_truncated || focusedEl.subrole === 'AXSecureTextField') return false;
   const { selected_text: raw, selected_len: len } = focusedEl;
+  const normalize = (s) => s.normalize('NFC').replace(/\r\n?|↵|\u2028|\u2029/g, '\n');
+  if (selection.mode === 'single_span') {
+    if (len !== undefined && (!Number.isSafeInteger(len) || len < 0)) return false;
+    if (raw === undefined) return true;
+    const parsedRaw = z.string().max(32000).safeParse(raw);
+    if (!parsedRaw.success || (len !== undefined && len !== raw.length)) return false;
+    return !normalize(raw).replace(/\n$/, '').includes('\n');
+  }
   if (len !== undefined && (!Number.isSafeInteger(len) || len <= 0)) return false;
   if (raw === undefined) return true; // Some AX implementations expose only the range or neither attribute.
   if (!text.safeParse(raw).success || (len !== undefined && len !== raw.length)) return false;
-  const normalize = (s) => s.normalize('NFC').replace(/\r\n?|↵|\u2028|\u2029/g, '\n');
   const normalized = normalize(raw);
   const actual = selection.mode === 'line' ? normalized.replace(/\n$/, '') : normalized;
-  if (!actual.trim() || actual.includes('\n')) return false;
+  const trimmedActual = actual.trim();
+  if (!trimmedActual || actual.includes('\n')) return false;
   const expected = normalize(String(selection.expectedText || '')).trim();
-  return !expected || actual.trim() === expected;
+  if (!expected) return true;
+  if (trimmedActual.toLowerCase() === expected.toLowerCase()) return true;
+  if (selection.mode === 'line' && expected.length >= 2) {
+    const escaped = expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return /^[\x20-\x7e]+$/.test(expected)
+      ? new RegExp(`(?<![a-z0-9_+#.-])${escaped}(?![a-z0-9_+#.-])`, 'i').test(trimmedActual)
+      : trimmedActual.toLowerCase().includes(expected.toLowerCase());
+  }
+  return false;
 };
 
 // A settled window can differ from the one that received the focus click.

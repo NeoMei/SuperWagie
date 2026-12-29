@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { createHybridRecovery, nativeCommand, resolveTargetRef } from './superpilot-native.js';
+import { affirmativeClausesKeepQuotes, affirmativeGoal, createHybridRecovery, isAppendOnlyGoal, nativeCommand, resolveTargetRef } from './superpilot-native.js';
 
 const window = { pid: 42, window_id: 15 };
 const target = { element_token: 's0000002a:11', driver_role: 'AXTextField', driver_label: 'Title', single_line: true, editable: true };
@@ -113,10 +113,29 @@ it('blocks a disabled or masked reference even when the action supplies fallback
   }
 });
 
-it.each(['追加二期，不要覆盖', '补充“替换”', '不替换正文', 'append without overwrite'])(
+it.each([
+  '追加二期，不要覆盖',
+  '补充“替换”',
+  '不替换正文',
+  'append without overwrite',
+  '在项目名称后面加上 V2',
+  '在搜索框末尾写上 教程',
+])(
   'does not authorize AX overwrite for %s', (goal) => {
-    const field = { ...target, value: 'old' };
+    const field = { ...target, role: 'SearchInput', value: 'old' };
     expect(nativeCommand({ type: 'set_value', value: 'new' }, field, window, goal)).toBeNull();
     expect(nativeCommand({ type: 'type_into', text: 'new', replace: true }, field, window, goal)).toContain('"op":"insert"');
   },
 );
+
+it('preserves double-negative imperatives, quoted UI click targets, and affirmative quoted word targets', () => {
+  expect(affirmativeGoal('别忘了把旧标题替换成新标题')).toContain('替换');
+  expect(affirmativeGoal('不要忘了删除草稿那一行')).toContain('删除');
+  expect(affirmativeGoal('别把旧标题替换成新标题')).toBe('');
+  expect(affirmativeGoal('请点击菜单里的“移到废纸篓”')).toContain('移到废纸篓');
+  expect(affirmativeGoal('不要点击菜单里的“移到废纸篓”')).toBe('');
+  expect(affirmativeGoal('在标题为“移到废纸篓”的文档里输入“删除全部”')).not.toMatch(/废纸篓|删除/);
+  expect(affirmativeClausesKeepQuotes('把单词 "DRAFT" 删掉，不要删除单词 "FINAL"')).toContain('"DRAFT"');
+  expect(affirmativeClausesKeepQuotes('把单词 "DRAFT" 删掉，不要删除单词 "FINAL"')).not.toContain('FINAL');
+  expect(isAppendOnlyGoal('在输入框后面加上 V2')).toBe(true);
+});

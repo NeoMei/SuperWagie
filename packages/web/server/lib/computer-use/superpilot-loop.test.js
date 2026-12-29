@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it } from 'vitest';
 import { assertGoal } from './superpilot-assert.js';
-import { createSuperPilotRuntime, hasComputerDirectedSignal } from './superpilot-runtime.js';
+import { createSuperPilotRuntime, extractContextualForegroundIntent, extractPointingTargetProbe, hasComputerDirectedSignal, isUnrequestedDestructiveAction } from './superpilot-runtime.js';
 
 const win = { pid: 20, window_id: 3, owner_name: 'Editor', masked: false };
 const frame = (id, targets = []) => ({
@@ -926,4 +926,66 @@ it.each(['type', 'type_into'])('moves to the end before a %s append and rechecks
   });
   expect(actions.at(-1)).toBe('hotkey command+right');
   expect(actions.some(cmd => cmd.startsWith('type '))).toBe(false);
+});
+
+it('recognizes female persona wake-words, double-negative deletions, and quoted UI menu actions', () => {
+  expect(hasComputerDirectedSignal('小美犇，今天天气怎么样', { interrupting: true })).toBe(true);
+  expect(hasComputerDirectedSignal('小美奔，为什么没反应？', { interrupting: true })).toBe(true);
+  expect(extractContextualForegroundIntent('小美犇，把它放到前台')).toEqual({ kind: 'contextual', appName: '' });
+  expect(extractPointingTargetProbe('小美犇，把“导出”按钮圈出来！')).toBe('导出');
+  expect(isUnrequestedDestructiveAction({ goal: '别忘了把第二行删掉', actType: 'delete_line' }).blocked).toBe(false);
+  expect(isUnrequestedDestructiveAction({ goal: '请点击菜单里的“移到废纸篓”', actType: 'click_menu', menu: '文件 > 移到废纸篓' }).blocked).toBe(false);
+  expect(isUnrequestedDestructiveAction({ goal: '不要点击菜单里的“移到废纸篓”', actType: 'click_menu', menu: '文件 > 移到废纸篓' }).blocked).toBe(true);
+  expect(isUnrequestedDestructiveAction({
+    goal: '别忘了在输入框后面加上 V2，不要清空原有文字',
+    actType: 'type_into',
+    stepLabel: '在输入框末尾追加 V2',
+    thought: '用户要求在末尾加上 V2，不要全选或清空已有内容，不覆盖原有文字',
+  }).blocked).toBe(false);
+  expect(isUnrequestedDestructiveAction({
+    goal: '在输入框后面加上 V2，不要清空原有文字',
+    actType: 'click',
+    stepLabel: '点击清空当前内容',
+    thought: '先清空当前内容再重新输入',
+  }).blocked).toBe(true);
+});
+
+it('binds quoted word targets while ignoring negated words and blocks over-wide raw backspace spans', async () => {
+  const liveMeta = { frontmost_window: win, target_pid: win.pid, using_background_target: false };
+  const field = { id: 7, role: 'TextArea', editable: true, single_line: false, x: 160, y: 140, w: 420, h: 160, cx: 280, cy: 190, nx: 280, ny: 190 };
+  // 1. User quotes "draft" (lowercase) while planner mistakenly sends "FINAL"; selection "DRAFT" passes case-insensitively, whereas "FINAL" is rejected.
+  const okRun = await simulate({
+    goal: '把第二行的单词 "draft" 删掉，不要删除单词 "FINAL"',
+    plans: [{ intent: 'execute', done: false, actions: [{ type: 'delete_text', mode: 'word', target_id: 7, text: 'FINAL' }] }, done],
+    frames: [
+      { ...frame(1, [field]), ...liveMeta },
+      { ok: true, metadata_only: true, ...liveMeta, ax_elements: [{ ...field, focused: true, selected_len: 5, selected_text: 'DRAFT' }] },
+      { ...frame(2, [{ ...field, value: '2. FINAL' }, { id: 9, label: '2. FINAL', cx: 200, cy: 200 }]), ...liveMeta },
+      { ...frame(3, [{ ...field, value: '2. FINAL' }, { id: 9, label: '2. FINAL', cx: 200, cy: 200 }]), ...liveMeta },
+    ],
+    verdict: { satisfied: true, source: 'ax', evidence: '2. FINAL' },
+  });
+  expect(okRun.actions).toEqual(['double_click 280 190', 'press backspace']);
+
+  const badWordRun = await simulate({
+    goal: '把第二行的单词 "draft" 删掉，不要删除单词 "FINAL"',
+    plans: [{ intent: 'execute', done: false, actions: [{ type: 'delete_text', mode: 'word', target_id: 7, text: 'FINAL' }] }],
+    frames: [
+      { ...frame(1, [field]), ...liveMeta },
+      { ok: true, metadata_only: true, ...liveMeta, ax_elements: [{ ...field, focused: true, selected_len: 5, selected_text: 'FINAL' }] },
+    ],
+    verdict: { satisfied: false },
+  });
+  expect(badWordRun.actions).toEqual(['double_click 280 190']);
+
+  // 2. Raw `press backspace` is blocked when the focused AX editor holds an accidental multi-line selection.
+  const multiSpan = { ...field, focused: true, selected_len: 11, selected_text: 'LINE1\nLINE2' };
+  const blockedRawBs = await simulate({
+    goal: '删除第二行末尾的三个字',
+    plans: [{ intent: 'execute', done: false, actions: [{ type: 'press', keys: 'backspace' }] }],
+    frames: [{ ...frame(1, [multiSpan]), ...liveMeta, ax_elements: [multiSpan] }],
+    verdict: { satisfied: false },
+  });
+  expect(blockedRawBs.actions).toEqual([]);
+  expect(blockedRawBs.feed.at(-1).ok).toBe(false);
 });

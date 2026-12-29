@@ -1,6 +1,6 @@
 import { createTrajectory } from './superpilot-trajectory.js';
-import { confirmInputTarget, desktopActions, desktopCommand, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
-import { affirmativeGoal, createHybridRecovery, nativeCommand, resolveTargetRef } from './superpilot-native.js';
+import { confirmInputTarget, desktopActions, desktopCommand, matchesDeleteSelection, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
+import { affirmativeClausesKeepQuotes, affirmativeGoal, createHybridRecovery, isAppendOnlyGoal, nativeCommand, resolveTargetRef } from './superpilot-native.js';
 import { canRetryBrowserVisually, checkedBrowserCommand, readBrowserPage, requiresBrowserRef } from './superpilot-browser.js';
 import { requestedTool, runApprovedTool } from './superpilot-tools.js';
 import { speculate } from './superpilot-batch.js';
@@ -169,9 +169,9 @@ export const hasComputerDirectedSignal = (
     return true;
   }
 
-  // 1. Explicit wake-words, direct second-person assistant follow-ups, imperative "把/将...", or polite requests
+  // 1. Explicit wake-words (both 小傻犇 & 小美犇 plus ASR homophones), direct second-person assistant follow-ups, imperative "把/将...", or polite requests
   if (
-    /(小傻犇|傻犇|领航伴侣|领航员|犇马|superpilot|skydive|帮我|帮俺|请帮|麻烦帮|麻烦你|请你|替我|教我|指给我|给我|给俺|你怎么|为什么没|怎么没|你不会|你会不会|你干嘛|你在干嘛|再来一次|再试一次|重新来|重试一下)/.test(lower)
+    /(小[傻美][犇奔苯笨瓜]|小米[犇奔]|[傻美][犇奔]|领航伴侣|领航员|犇马|superpilot|skydive|帮我|帮俺|请帮|麻烦帮|麻烦你|请你|替我|教我|指给我|给我|给俺|你怎么|为什么没|怎么没|你不会|你会不会|你干嘛|你在干嘛|再来一次|再试一次|重新来|重试一下)/.test(lower)
     || /^(?:请|麻烦)?(?:把|将)\S{1,28}(?:打开|关掉|关闭|删掉|删除|去掉|抹掉|移除|清空|拿出来|拉出来|调出来|弹出来|放出来|收起来|最小化|最大化|放到|切到|调到|移到|点开)/.test(lower)
   ) {
     return true;
@@ -292,7 +292,7 @@ export const extractContextualForegroundIntent = (rawText) => {
 
   for (let pass = 0; pass < 3; pass += 1) {
     const next = s
-      .replace(/^(?:小傻犇|傻犇|领航伴侣|领航员|请帮我|麻烦帮我|麻烦你|请你|帮我|帮俺|给我|麻烦|请|去|现在|立刻|马上)[，,\s]*/i, '')
+      .replace(/^(?:小[傻美][犇奔苯笨瓜]|小米[犇奔]|[傻美][犇奔]|领航伴侣|领航员|请帮我|麻烦帮我|麻烦你|请你|帮我|帮俺|给我|麻烦|请|去|现在|立刻|马上)[，,\s]*/i, '')
       .trim();
     if (next === s) break;
     s = next;
@@ -648,16 +648,17 @@ export const isUnrequestedDestructiveAction = ({
     }
   }
 
-  const metaText = `${stepLabel || ''} ${thought || ''}`;
+  const rawMeta = [stepLabel, thought].filter(Boolean).join('。');
+  const affirmativeMeta = affirmativeGoal(rawMeta);
   // Allow clicking "清空×" specifically for clearing a search filter box ("清空搜索"), while blocking any note/editor wipe!
-  const isClearingSearchFilter = /搜索/.test(metaText) && !/(笔记正文|删除笔记|移到废纸篓)/.test(metaText);
+  const isClearingSearchFilter = /搜索/.test(rawMeta) && !/(笔记正文|删除笔记|移到废纸篓)/.test(affirmativeMeta);
   if (
     !isClearingSearchFilter
-    && /(全选|清空(?:当前|已有)?(?:笔记|文档|文章|正文|内容|编辑区)|删除(?:当前|已有|该|这篇)?(?:笔记|文档|文章)|移到废纸篓|移入回收站|抹掉|抹除|覆盖(?:原有|已有|旧)(?:笔记|内容))/i.test(metaText)
+    && /(全选|清空(?:当前|已有|原有)?(?:笔记|文档|文章|正文|内容|文字|编辑区)|删除(?:当前|已有|该|这篇)?(?:笔记|文档|文章)|移到废纸篓|移入回收站|抹掉|抹除|覆盖(?:原有|已有|旧)(?:笔记|内容|文字))/i.test(affirmativeMeta)
   ) {
     return {
       blocked: true,
-      reason: `已拦截高危涂抹动作「${stepLabel || metaText.slice(0, 24)}」，严禁修改或清空已有笔记内容。`,
+      reason: `已拦截高危涂抹动作「${stepLabel || rawMeta.slice(0, 24)}」，严禁修改或清空已有笔记内容。`,
     };
   }
 
@@ -943,7 +944,7 @@ export const extractPointingTargetProbe = (rawQuery = '') => {
   const s = String(rawQuery || '').trim();
   if (!s) return '';
   let probe = s
-    .replace(/^(?:小傻犇|傻犇|领航伴侣|请帮我|帮我|麻烦|请)[，,\s]*/i, '')
+    .replace(/^(?:小[傻美][犇奔苯笨瓜]|小米[犇奔]|[傻美][犇奔]|领航伴侣|请帮我|帮我|麻烦|请)[，,\s]*/i, '')
     .replace(/^(?:把|将)\s*/, '')
     .replace(/(?:这个|那个)?(?:按钮|图标|菜单|开关|选项|标签|入口|位置|控件)?(?:给?(?:我|俺))?(?:在哪儿?|在哪里|在哪个位置|怎么开|怎么找|指给我看|指一下|圈出来|圈出|圈点|圈一下|标出来|标出|标一下|高亮显示|高亮)[。！!？?~呀啊呢吧]*$/i, '')
     .replace(/^(?:找一下|看看|定位一下|指一下|圈一下|圈出|标出)\s*/, '')
@@ -2350,6 +2351,12 @@ export const createSuperPilotRuntime = ({
             }),
           });
           checkOwner();
+          if (upstream?.status === 402) {
+            lastUniHubBillingError = 'UniHub 视觉模型积分余额不足（HTTP 402），请前往犇马账户/模型中心补充额度后再试。';
+            lastUniHubPlannerError = null;
+          } else if (upstream && !upstream.ok && !binding.apiKey) {
+            lastUniHubPlannerError = `UniHub 规划模型暂不可用（HTTP ${upstream.status}），请检查网关或模型权限后重试。`;
+          }
           if (upstream?.ok && upstream.body) {
             const reader = upstream.body.getReader();
             const decoder = new TextDecoder();
@@ -2383,6 +2390,9 @@ export const createSuperPilotRuntime = ({
               lastUniHubBillingError = null;
               lastUniHubPlannerError = null;
               return assembled.trim();
+            }
+            if (!binding.apiKey) {
+              lastUniHubPlannerError = 'UniHub 规划模型返回为空，请稍后重试。';
             }
           }
         }
@@ -3648,9 +3658,10 @@ export const createSuperPilotRuntime = ({
           return false;
         };
 
-        const appendRequested = /追加|补充|附加|\bappend\b/i.test(affirmativeGoal(goal));
+        const appendRequested = isAppendOnlyGoal(goal);
+        const prependRequested = /开头|最?前面|行首|句首|\b(?:prepend|beginning|start\s+of)\b/i.test(affirmativeGoal(goal));
         const moveToAppendPosition = async (field) => {
-          if (!appendRequested || !field?.single_line) return true;
+          if (!appendRequested || prependRequested || !field?.single_line) return true;
           const end = await executeNormalized({ commands: ['hotkey command+right'], deterministic_only: true });
           return readyForInput(end, field);
         };
@@ -3818,9 +3829,9 @@ export const createSuperPilotRuntime = ({
           const hasTargetDesc = Boolean(act.target_desc?.trim && act.target_desc.trim().length >= 2);
           const isLargeContainerPoint = Boolean(resolvedPt.isLargeContainerPoint);
           const wordDelete = actType === 'delete_text' && String(act.mode).toLowerCase() === 'word';
-          // A single literal in the user's request outranks a missing or mistaken planner label.
+          // A single literal in the user's affirmative clause (even if quoted) outranks a missing or mistaken planner label.
           const explicitWord = wordDelete
-            ? [...affirmativeGoal(goal).matchAll(/(?:单词|\bword\b)\s+([a-z0-9_+#.-]+)(?=$|[\s，。！；,;!?])/gi)]
+            ? [...affirmativeClausesKeepQuotes(goal).matchAll(/(?:单词|\bword\b)\s*["“「『']?([a-z0-9_+#.-]+)["”」』']?(?=$|[\s，。！；,;!?"”」』'])/gi)]
             : [];
           const wordTarget = explicitWord.length === 1 ? explicitWord[0][1] : String(act.text || act.expected_text || '').trim();
           const refineQuery = wordDelete && wordTarget
@@ -4344,6 +4355,18 @@ export const createSuperPilotRuntime = ({
               const normKeys = Array.isArray(act.keys) ? act.keys.join('+') : String(act.keys).replace(/\s+/g, '');
               if (/^(?:cmd\+tab|cmd\+shift\+tab|cmd\+space)$/i.test(normKeys) && !/(spotlight|切换应用|cmd\+tab|cmd\+space)/i.test(goal)) {
                 dslCmd = null;
+              } else if (/^(?:backspace|delete|forwarddelete)$/i.test(normKeys)) {
+                const allowsMultiLineErase = /(清空|全部删|全删|全选|多行|所有行|整篇|全文|\b(?:clear\s+all|delete\s+all|select\s+all)\b)/i.test(
+                  affirmativeGoal(goal),
+                );
+                const focusedAxNow = axElements.find((el) => el?.focused && el.editable);
+                if (!allowsMultiLineErase && focusedAxNow && !matchesDeleteSelection(focusedAxNow, { mode: 'single_span' })) {
+                  stoppedLoopEarly = true;
+                  finalSummary = '退格前检测到选区跨行越界或异常，已拦截删除以保护原文。';
+                  pushFeedItem({ kind: 'action', role: 'assistant', lane: '输入焦点保护', ok: false, text: finalSummary });
+                  break;
+                }
+                dslCmd = `press ${normKeys}`;
               } else {
                 dslCmd = `press ${normKeys}`;
               }
@@ -4981,7 +5004,7 @@ export const createSuperPilotRuntime = ({
 
     // 0a-2b. Explicit Silent Background Open ("在后台打开有道云笔记", "静默启动计算器")
     const explicitBgOpenMatch = clean.match(
-      /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:在后台|静默|后台无感|悄悄)(?:打开|启动|运行|唤起)\s*[“"「]?([^”"」。！!？?]{1,24})[”"」]?[。！!？?~吧呀呢]*$/,
+      /^(?:请|帮我|给我|(?:小[傻美][犇奔]|小米[犇奔]|[傻美][犇奔])[，,\s]*)?(?:在后台|静默|后台无感|悄悄)(?:打开|启动|运行|唤起)\s*[“"「]?([^”"」。！!？?]{1,24})[”"」]?[。！!？?~吧呀呢]*$/,
     );
     if (explicitBgOpenMatch?.[1]) {
       const appQuery = explicitBgOpenMatch[1].trim();
@@ -5157,7 +5180,7 @@ export const createSuperPilotRuntime = ({
     if (!compoundOrReasoning) {
       // 0a-4. Arm Voice Dictation Mode ONLY when user explicitly says "开始听写 / 开启连续输入"
       const armDictationMatch = clean.match(
-        /^(?:请|帮我|给我|小傻犇[，,\s]*)?(?:开始|开启|进入)(?:连续)?(?:输入|打字|写字|听写)(?:模式)?[。！!？?~呀啊吧呢]*$/,
+        /^(?:请|帮我|给我|(?:小[傻美][犇奔]|小米[犇奔]|[傻美][犇奔])[，,\s]*)?(?:开始|开启|进入)(?:连续)?(?:输入|打字|写字|听写)(?:模式)?[。！!？?~呀啊吧呢]*$/,
       );
       if (armDictationMatch) {
         dictationArmedUntil = Date.now() + 45_000;
@@ -6258,8 +6281,9 @@ export const createSuperPilotRuntime = ({
       ttsEnabledPref = enable && !speechDisabled;
       await rpcCall('pilot.tts_control', { enable: ttsEnabledPref });
     }
-    if (text && String(text).trim()) {
-      await speakWithUniHubOrFallback(String(text).trim());
+    if (ttsEnabledPref && text && String(text).trim()) {
+      const myTtsEpoch = ++ttsSpeechEpoch;
+      await speakWithUniHubOrFallback(String(text).trim(), myTtsEpoch);
     }
     return getStatus();
   };
