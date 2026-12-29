@@ -80,9 +80,10 @@ const matchesDeleteSelection = (focusedEl, selection) => {
   const { selected_text: raw, selected_len: len } = focusedEl;
   if (len !== undefined && (!Number.isSafeInteger(len) || len <= 0)) return false;
   if (raw === undefined) return true; // Some AX implementations expose only the range or neither attribute.
-  if (typeof raw !== 'string' || (len !== undefined && len !== raw.length)) return false;
+  if (!text.safeParse(raw).success || (len !== undefined && len !== raw.length)) return false;
   const normalize = (s) => s.normalize('NFC').replace(/\r\n?|↵|\u2028|\u2029/g, '\n');
-  const actual = normalize(raw).replace(selection.mode === 'line' ? /\n$/ : /$/, '');
+  const normalized = normalize(raw);
+  const actual = selection.mode === 'line' ? normalized.replace(/\n$/, '') : normalized;
   if (!actual.trim() || actual.includes('\n')) return false;
   const expected = normalize(String(selection.expectedText || '')).trim();
   return !expected || actual.trim() === expected;

@@ -71,7 +71,7 @@ async function dispatchTranscription({ runtime, identity, model, callID, audio, 
   const admitted = await runtime.admitMediaTask(identity, { model: { providerID: 'unihub', id: model } });
   signal?.throwIfAborted();
   const result = await runtime.mediaDispatch({
-    ...(signal ? { validate: () => signal.throwIfAborted() } : {}),
+    validate: signal ? () => signal.throwIfAborted() : undefined,
     identity,
     sessionID: admitted.sessionID,
     callID,
