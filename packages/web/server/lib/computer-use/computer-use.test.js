@@ -980,11 +980,15 @@ describe('computer-use config ownership', () => {
         HOME: root,
         OPENCHAMBER_RUNTIME: 'desktop',
         SUPERPILOT_HUD_DISABLED: '1',
-        SUPERPILOT_TTS_DISABLED: '1',
+        SUPERPILOT_TTS_DISABLED: '0',
         OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: bundledSuperPilotDir,
       },
       ...mcp,
       superPilotOverrides: {
+        // Exercise mocked synthesis while the actual daemon stays silent.
+        spawnImpl: (cmd, args, options) => spawn(cmd, args, {
+          ...options, env: { ...options.env, SUPERPILOT_TTS_DISABLED: '1' },
+        }),
         isProductModelConfigured: () => true,
         resolvePlatformIdentity: () => fakeIdentity,
         getPlatformAccountRuntime: () => ({
@@ -1904,11 +1908,15 @@ describe('computer-use config ownership', () => {
         HOME: root,
         OPENCHAMBER_RUNTIME: 'desktop',
         SUPERPILOT_HUD_DISABLED: '1',
-        SUPERPILOT_TTS_DISABLED: '1',
+        SUPERPILOT_TTS_DISABLED: '0',
         OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: bundledSuperPilotDir,
       },
       ...mcp,
       superPilotOverrides: {
+        // Exercise mocked synthesis while the actual daemon stays silent.
+        spawnImpl: (cmd, args, options) => spawn(cmd, args, {
+          ...options, env: { ...options.env, SUPERPILOT_TTS_DISABLED: '1' },
+        }),
         fetchImpl: async (url) => {
           if (String(url).includes('/chat/completions')) {
             vlmStep += 1;

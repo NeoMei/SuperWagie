@@ -14,11 +14,12 @@ const frame = (id, targets = []) => ({
 const done = { done: true, actions: [{ type: 'none' }], reply: 'Verified success' };
 
 // Exercise the public chat path, with no listeners, desktop, daemon or model connections.
-const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecute, approve, lan = false }) => {
+const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecute, approve, lan = false, goal, statuses = [], catalog = [], probeTts = false }) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'sp-fixture-'));
   const bin = path.join(dir, 'superpilot');
   writeFileSync(bin, '');
   chmodSync(bin, 0o700);
+  const calls = [];
   const requests = [];
   const actions = [];
   const localCalls = [];
@@ -26,6 +27,7 @@ const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecu
   let turns = 0;
   let connected = true;
   const reply = ({ method, params }) => {
+    if (method === 'pilot.speak') calls.push('speech');
     if (method === 'pilot.shutdown') connected = false;
     if (method === 'pilot.request_tool') return { ticket_id: 'one' };
     if (method === 'pilot.consume_tool') return { approved: true };
@@ -53,20 +55,28 @@ const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecu
     spawnImpl: () => { throw new Error('No subprocesses in simulation'); },
     resolveUniHubBinding: async () => ({ baseUrl: 'https://unihub.invalid/v1', apiKey: 'fixture' }),
     fetchImpl: async (_, opts) => {
-      const { messages } = JSON.parse(opts.body);
+      if (opts.method === 'GET') return Response.json({ data: catalog.map(id => ({ id })) });
+      const { messages, model, max_tokens, reasoning_effort } = JSON.parse(opts.body);
+      calls.push([model, max_tokens, reasoning_effort]);
+      const status = statuses.shift();
+      if (status) return Response.json({}, { status });
       requests.push(messages);
       const result = messages[0].content.startsWith('SuperPilot assertion') ? verdict : plans[turns++];
       return Response.json({ choices: [{ message: { content: JSON.stringify(result || {}) } }] });
     },
   });
   try {
+    if (probeTts) {
+      await runtime.setTts({ enable: true, text: 'test' });
+      return { calls };
+    }
     const text = approve == null ? '先打开编辑器然后输入标题' : '先切换到 Editor 然后确认窗口';
-    const { feed } = await runtime.sendChat({ text, attachScreen: false });
+    const { feed } = await runtime.sendChat({ text: goal ?? text, attachScreen: false });
     if (approve != null && feed.at(-1)?.ticketId) {
       expect(localCalls).toHaveLength(0);
       await runtime.resolveApproval({ ticketId: feed.at(-1).ticketId, approve });
     }
-    return { feed, requests, actions, reads, localCalls };
+    return { feed, requests, actions, reads, localCalls, calls };
   } finally {
     await runtime.stopDaemon();
     rmSync(dir, { recursive: true, force: true });
@@ -229,7 +239,7 @@ it('uses icon hints only for visual grounding and never turns them into a click'
   expect(seen).toEqual([false, true, false, false]);
 });
 
-it('preempts an in-flight command without leaking an AbortError planner banner or stale reply', async () => {
+it.each([false, true])('isolates interrupted requests, including a rapid voice stop (stop=%s)', async (stop) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'sp-preempt-'));
   const bin = path.join(dir, 'superpilot');
   writeFileSync(bin, '');
@@ -254,6 +264,7 @@ it('preempts an in-flight command without leaking an AbortError planner banner o
         let result = { ok: true };
         if (method === 'pilot.shutdown') connected = false;
         if (method === 'pilot.status') result = { ok: true, mode: 'smart_hybrid', live_streams: { tts_speaking: true } };
+        if (method === 'pilot.stop') result = { stopped: true };
         if (method === 'pilot.tts_control') ttsStops.push(JSON.parse(line).params);
         if (method === 'pilot.inspect_screen') result = frame(1);
         if (method === 'pilot.execute') result = { outcomes: [] };
@@ -288,6 +299,14 @@ it('preempts an in-flight command without leaking an AbortError planner banner o
   try {
     const first = runtime.sendChat({ text: '帮我看看屏幕内容', attachScreen: true, async: false });
     await new Promise((r) => setTimeout(r, 30));
+    if (stop) {
+      const burst = ['不对，左边', '错了，右边', '停止！'].map(text => runtime.sendChat({ text, viaVoice: true }));
+      const replies = await Promise.all([first, ...burst]);
+      expect(firstAbortSawSignal).toBe(true);
+      expect(replies.at(-1).feed.at(-1).text).toContain('已立即停下');
+      expect(replies.at(-1).feed.map(f => f.text).join(' ')).not.toMatch(/AbortError|第二条指令已回复|请求失败/);
+      return;
+    }
     const second = await runtime.sendChat({ text: '帮我看看这封邮件说了什么', attachScreen: false, async: false });
     await first;
     expect(firstAbortSawSignal).toBe(true);
@@ -657,6 +676,27 @@ it('does not accept a quoted trigger as evidence of a fabricated result', async 
     expect(await assertGoal({ goal: '展开评论', page,
       verify: async () => ({ satisfied: true, source: 'dom', evidence }) })).toBe(false);
   }
+});
+
+it('suppresses synthesis, billing and playback even on explicit TTS when disabled', async () => {
+  expect((await simulate({ probeTts: true })).calls).toEqual([]);
+});
+
+const turbo = 'doubao-seed-2-2-turbo-261215';
+const lite = 'doubao-seed-2-1-lite-260915';
+it('renegotiates denied models on cold start without selecting a non-chat model', async () => {
+  const { calls } = await simulate({ catalog: ['text-embedding-v4', turbo, 'qwen4-max', lite],
+    plans: [done], statuses: [403, 404], frames: [frame(1), frame(2)], verdict: { satisfied: false } });
+  expect(calls.slice(0, 3).map(([model]) => model)).toEqual([turbo, 'qwen4-max', lite]);
+  expect(calls.at(-1)[0]).toBe(lite);
+});
+
+it('steps down reasoning and token budget on a cold 402 sequence', async () => {
+  const { calls } = await simulate({ catalog: [turbo, lite], statuses: [402, 402, 402],
+    plans: [done], frames: [frame(1), frame(2)], verdict: { satisfied: false } });
+  expect(calls.slice(0, 4)).toEqual([
+    [turbo, 960, 'low'], [turbo, 360, 'low'], [turbo, 180, 'low'], [lite, 320, 'none'],
+  ]);
 });
 
 it('requires each separately cited AX row to match its own id', async () => {

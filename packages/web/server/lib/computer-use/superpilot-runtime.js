@@ -1117,7 +1117,8 @@ export const createSuperPilotRuntime = ({
   let voiceDrainTimer = null;
   let mascotSyncBusy = false;
   let autoHideOnStart = false;
-  let ttsEnabledPref = true;
+  const speechDisabled = env.SUPERPILOT_TTS_DISABLED === '1';
+  let ttsEnabledPref = !speechDisabled;
   const prefsFilePath = openchamberDataDir
     ? path.join(openchamberDataDir, 'computer-use', 'superpilot-prefs.json')
     : null;
@@ -2112,6 +2113,7 @@ export const createSuperPilotRuntime = ({
   };
 
   const speakWithUniHubOrFallback = async (cleanText, epochGuard = ttsSpeechEpoch, { cacheKey = '' } = {}) => {
+    if (speechDisabled) return;
     const t0 = Date.now();
     const ttsAbort = new AbortController();
     inFlightAborts.add(ttsAbort);
@@ -6178,8 +6180,8 @@ export const createSuperPilotRuntime = ({
   const setTts = async ({ enable = undefined, text = '' } = {}) => {
     await startDaemon();
     if (typeof enable === 'boolean') {
-      ttsEnabledPref = enable;
-      await rpcCall('pilot.tts_control', { enable });
+      ttsEnabledPref = enable && !speechDisabled;
+      await rpcCall('pilot.tts_control', { enable: ttsEnabledPref });
     }
     if (text && String(text).trim()) {
       await speakWithUniHubOrFallback(String(text).trim());
