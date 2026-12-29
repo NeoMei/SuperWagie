@@ -3194,9 +3194,10 @@ export const createSuperPilotRuntime = ({
           + '1. 【三级零误差定位优先级（原生菜单 click_menu > Set-of-Mark #target_id > 专职 Grounder target_desc+point）】：\n'
           + '   - **优先级 1（原生顶栏菜单 `click_menu`）**：若目标动作（如新建笔记/新建窗口/新建标签页、保存、撤销、重做、查找、移到废纸篓等）直接出现在下方【当前应用可用原生顶栏菜单】中，优先执行 `{"type": "click_menu", "menu": "文件 > 新建..."}`！系统通过 macOS `AXMenuBar` IPC 直接触发，100% 零像素误差、零鼠标移动、不受弹窗或侧边栏过滤遮挡！\n'
           + '   - **优先级 2（Set-of-Mark `#target_id`）**：点击界面按钮或向指定输入框写字时，查看【控件编号表】和截图，填入 `"target_id": 编号`。\n'
-          + '   - **优先级 3（解耦视觉定位 `target_desc` + `point`）**：仅当目标是没有 `[编号]` 的自绘图标、空白画布或大编辑框内的特定某一行文字时，设 `"target_id": 0`，在 `"target_desc"` 写清目标控件/目标行的精确视觉特征（如 `"正文第二行‘待办二’文字"` 或 `"右上角漏斗筛选图标"`）并填 `"point": [x, y]`（系统会自动调用专职 GUI Grounder 二次校准亚像素中心！）。\n'
+          + '   - **优先级 3（解耦视觉定位 `target_desc` + `point` + 原生高清局部放大）**：当目标是没有 `[编号]` 的自绘图标、空白画布、下划线空格或大编辑框内的特定某一行文字时，设 `"target_id": 0`，在 `"target_desc"` 写清**前后紧邻文字锚点**（如 `"‘年’字左侧四条下划线正中"` 或 `"日期文字最右侧紧邻处"`）并填粗略 `"point": [x, y]`（系统会自动截取该位置周围原生高清局部放大图，再交给专职 GUI Grounder 精确定位！）。\n'
           + '2. 【在正确输入框做正确输入（type_into）】：\n'
           + '   - 向任意输入框/搜索框/标题栏/正文编辑区写字，统一使用 `"type": "type_into", "target_id": 编号(或"point":[x,y]), "text": "内容"`（注意控件表中的 `val` 字段用 `↵` 表示已存在的换行符；若 `val` 中已包含你刚输入的两行内容 `第一行↵第二行`，说明输入已完全成功，切勿再次点击同一 `RichEditor` 重复输入！）。\n'
+          + '   - **往行内空白/占位符位置填入或替换内容**：严禁直接点到整行末尾打字！先用 `"target_desc"` + 粗略 `"point"` 精定位到空白/占位符内部（必要时先用 `drag` 或 `shift+方向键` 高亮选中要替换的字符/下划线），下一帧看清光标或高亮选区位置正确后，再输入替换或按 1 次 `backspace`。\n'
           + '   - 切勿把正文输进侧边栏搜索框 `SearchInput`！打开新网址优先用 `"type": "open_url", "url": "https://..."`（自动保护现有标签页并在新标签页打开）；在网页内部搜索时，认准网页中央或顶部的网页搜索输入框 `#编号` 并设 `"press_enter": true`。\n'
           + '   - 若要**替换**单行输入框内原有的默认占位标题（如“无标题…”、“Untitled”）或旧文本，设 `"replace": true`（系统会自动三击单行替换；在用户未要求删除/清空时严禁擅自发 `cmd+a` 或 `backspace` 清空已有文档，若用户明确要求删除某行、删除文字或删除文件则按第 6 条执行！）。\n'
           + '3. 【单步界面切换 vs 同屏连贯动作】：\n'
@@ -3210,7 +3211,7 @@ export const createSuperPilotRuntime = ({
           + '5. 【跨窗口记忆与完成视觉校验】：跨软件搬运信息时，看到源信息立即写入 `"memory_note"`；只有当用户要求的**所有子步骤都已执行，且在最新截图中亲眼确认结果已生效**时，才设 `"done": true, "actions": [{"type": "none"}]` 并给出准确 `"reply"`！\n'
           + '6. 【删除一行、删除文字与删除文件的通用操作规范】：当用户明确要求删除时：\n'
           + '   - **删除某一行文字**：执行 `{"type": "delete_line", "target_id": 该行独立编号或0, "point": [该行文字视觉中心x, y]}`（系统自动在该行三击整行选中并单次退格删除整行；注意若目标行位于一个多行大编辑框内部，务必在 `"point"` 填入该行文字自身的视觉坐标而不要落到大编辑框空白处！）；\n'
-          + '   - **删除某个词或若干字**：删词用 `{"type": "delete_text", "mode": "word", "target_id": 0, "point": [该词视觉中心x, y]}`（双击选中该词并退格）；按字数退格用 `{"type": "delete_text", "mode": "chars", "count": 要删的字数, "target_id": 0, "point": [要删文字末尾紧右侧x, y]}`；清空整个输入框内容可在点击聚焦后发送 `cmd+a` 与 `backspace`；\n'
+          + '   - **删除某个词或若干字（先选中核对，严禁盲删多格）**：删词用 `{"type": "delete_text", "mode": "word", "target_id": 0, "point": [该词视觉中心x, y]}`（双击选中该词并退格）；删除任意一段/多个字时，优先用 `drag` 或 `shift+方向键` 高亮选中目标范围，下一帧亲眼确认选区准确后再按 1 次 `backspace`（在大画布内调用多字 `delete_text(mode:"chars", count:N)` 时系统也会先用 `shift+left` 可逆高亮选中而不直接删除，待下一帧核对高亮后再删）；若上一帧发现误删/多删，立刻按 `cmd+z` 撤销并重新定位；清空整个输入框内容可在点击聚焦后发送 `cmd+a` 与 `backspace`；\n'
           + '   - **删除文件 / 文件夹 / 列表文档**：先定位该文件或列表项 `#target_id`，单步执行 `{"type": "right_click", "target_id": 编号}` 打开右键菜单（`done: false`），下一轮点击弹出菜单中的「移到废纸篓 / 删除 / Move to Trash」（或在访达 Finder 单击选中该文件后执行 `{"type": "press", "keys": "cmd+backspace"}`）。\n'
           + '7. 若 `viaVoice=true` 且明显是与旁人闲聊（非对助手说话），返回 `"intent": "ignore_ambient", "done": true, "actions": [{"type": "none"}]`。严禁未点名向 Antigravity / 犇马 自身窗口输入或删除文字！';
 
@@ -3499,26 +3500,47 @@ export const createSuperPilotRuntime = ({
           const activeGrounderModel = cachedAuthorizedPlanner?.grounderModel || cachedAuthorizedPlanner?.model || lastResolvedUniHubMeta?.fastModel || 'gui-plus';
           const hasMissingCoords = !resolvedPt.found || (!viaSom && nx <= 8 && ny <= 8);
           const hasTargetDesc = Boolean(act.target_desc?.trim && act.target_desc.trim().length >= 2);
+          const shouldUseRoiZoom =
+            !viaSom
+            && !usingBgTarget
+            && hasTargetDesc
+            && !hasMissingCoords
+            && (!hasTargetCrop || ['type_into', 'delete_text', 'delete_line'].includes(actType))
+            && ['click', 'double_click', 'triple_click', 'right_click', 'type_into', 'append_line', 'delete_line', 'delete_text'].includes(actType);
           const shouldRefineWithGrounder =
             !viaSom
             && ['click', 'double_click', 'triple_click', 'right_click', 'type_into', 'append_line', 'delete_line', 'delete_text'].includes(actType)
             && Boolean(snap?.jpeg_b64)
             && (
-              (hasTargetDesc && (useSystem2Thinking || hasMissingCoords || hasTargetCrop))
-              || (hasMissingCoords && stepLabel.length >= 2)
-            )
-            && (hasMissingCoords || plannerModelThisTurn !== activeGrounderModel);
+              shouldUseRoiZoom
+              || (
+                ((hasTargetDesc && (useSystem2Thinking || hasMissingCoords || hasTargetCrop))
+                  || (hasMissingCoords && stepLabel.length >= 2))
+                && (hasMissingCoords || plannerModelThisTurn !== activeGrounderModel)
+              )
+            );
 
           if (shouldRefineWithGrounder) {
+            const zoomCrop = shouldUseRoiZoom
+              ? await rpcCall('pilot.zoom_crop', {
+                cx: px,
+                cy: py,
+                width: 560,
+                height: 220,
+                quality: 88,
+              }, 2_000).catch(() => null)
+              : null;
+            if (myRunToken !== activeLoopToken) break;
+            const useZoom = Boolean(zoomCrop?.ok && zoomCrop?.jpeg_b64 && zoomCrop?.bounds?.width > 0 && zoomCrop?.bounds?.height > 0);
             const refined = await groundUnnumberedTargetWithGuiGrounder({
               targetDesc: String(act.target_desc || stepLabel).trim(),
-              cleanJpegB64: hasTargetCrop ? snap.target_crop_jpeg_b64 : snap.jpeg_b64,
-              iconHints: hasTargetCrop ? [] : (snap.icon_hints ?? []),
-              capW: hasTargetCrop ? Number(snap.target_crop_bounds.width) : capW,
-              capH: hasTargetCrop ? Number(snap.target_crop_bounds.height) : capH,
-              capX: hasTargetCrop ? Number(snap.target_crop_bounds.x) : capX,
-              capY: hasTargetCrop ? Number(snap.target_crop_bounds.y) : capY,
-              imageSize: hasTargetCrop ? (snap.target_crop_image_size || null) : imageSize,
+              cleanJpegB64: useZoom ? zoomCrop.jpeg_b64 : (hasTargetCrop ? snap.target_crop_jpeg_b64 : snap.jpeg_b64),
+              iconHints: (useZoom || hasTargetCrop) ? [] : (snap.icon_hints ?? []),
+              capW: useZoom ? Number(zoomCrop.bounds.width) : (hasTargetCrop ? Number(snap.target_crop_bounds.width) : capW),
+              capH: useZoom ? Number(zoomCrop.bounds.height) : (hasTargetCrop ? Number(snap.target_crop_bounds.height) : capH),
+              capX: useZoom ? Number(zoomCrop.bounds.x) : (hasTargetCrop ? Number(snap.target_crop_bounds.x) : capX),
+              capY: useZoom ? Number(zoomCrop.bounds.y) : (hasTargetCrop ? Number(snap.target_crop_bounds.y) : capY),
+              imageSize: useZoom ? (zoomCrop.image_size || null) : (hasTargetCrop ? (snap.target_crop_image_size || null) : imageSize),
             });
             if (myRunToken !== activeLoopToken) break;
             if (refined) {
@@ -3526,7 +3548,9 @@ export const createSuperPilotRuntime = ({
               ny = refined.ny;
               px = refined.cx;
               py = refined.cy;
-              grounderRefinedBadge = ` + Grounder:${refined.grounderModel}`;
+              grounderRefinedBadge = useZoom
+                ? ` + ZoomGrounder:${refined.grounderModel}`
+                : ` + Grounder:${refined.grounderModel}`;
             }
           }
           const targetRefTag = viaSom && somTarget
@@ -3843,6 +3867,25 @@ export const createSuperPilotRuntime = ({
               }
               const inferredLen = typeof act.text === 'string' && act.text.length > 0 ? [...act.text].length : 1;
               const delCount = Math.max(1, Math.min(60, Number(act.count || inferredLen) || 1));
+              const isCanvasEdit = !viaSom || (!somTarget?.single_line && Number(somTarget?.h || 0) >= 90);
+              // On unnumbered canvases, never fire blind multi-char backspaces (which overshoot!).
+              // Select leftward reversibly first so the next visual frame can confirm the highlight before deleting.
+              if (hasExplicitFocusTarget && delCount >= 2 && isCanvasEdit) {
+                const selCmds = Array.from({ length: delCount }, () => 'hotkey shift+left');
+                delRep = await executeNormalized({ commands: selCmds, deterministic_only: true });
+                const out = delRep?.outcomes?.[0];
+                executedHistory.push(`${step}.${stepLabel}${targetRefTag}(已用shift+left高亮选中${delCount}字，尚未删除！请观察下一帧高亮范围：若准确则按1次backspace删除，若偏了请用shift+left/right微调或escape取消)`);
+                pushFeedItem({
+                  kind: 'action',
+                  role: 'assistant',
+                  lane: `Skydive 闭环执行 · 第 ${step} 步`,
+                  tierBadge: `🔍 选区核对防误删 · ${lastResolvedUniHubMeta?.fastModel || 'deepseek-flash'}`,
+                  ok: Boolean(out?.ok ?? true),
+                  text: `${stepLabel}（已在 ${targetRefTag || `(${px}, ${py})`} 高亮选中 ${delCount} 个字符，确认范围后执行删除）`,
+                });
+                reobserve = true;
+                break;
+              }
               const cmds = Array.from({ length: delCount }, () => 'press backspace');
               delRep = await executeNormalized({ commands: cmds, deterministic_only: true });
             }
