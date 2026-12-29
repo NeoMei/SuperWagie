@@ -91,7 +91,30 @@ const BACKCHANNEL_FILLER_RE = /^(?:(?:嗯+|哦+|噢+|啊+|呃+|额+)(?:对呀|�
 
 const INSTANT_STOP_RE = /^(?:停|停止|停下|停一下|先停|先停下|等一下|等等|别动|别点了|别操作了|不要动|暂停|打断|算了|取消|打住|行了行了|够了|闭嘴|安静|stop|cancel|pause|wait)[。！!,.~？?\s]*$/i;
 
-const EXIT_VOICE_RE = /^(?:(?:小傻[犇奔苯笨瓜]|傻[犇奔]|领航伴侣|助手|你)[，,、\s]*)?(?:(?:你自己也?|你也|请|帮我|麻烦|先)?(?:退出(?:语音|伴侣|语音伴侣|领航伴侣|通话|聆听|监听|小傻[犇奔苯笨瓜]儿?|傻[犇奔])?|关闭(?:语音|伴侣|语音伴侣|领航伴侣|麦克风|监听)|结束(?:语音|伴侣|语音伴侣|领航伴侣|通话|监听)|退下(?:吧|了)?|下线(?:吧|了)?|你可以退出了|休息吧))[。！!,.~？?\s]*$/i;
+const EXIT_VOICE_RE = /^(?:(?:小[傻美][犇奔苯笨瓜]|[傻美][犇奔]|领航伴侣|助手|你)[，,、\s]*)?(?:(?:你自己也?|你也|请|帮我|麻烦|先)?(?:退出(?:语音|伴侣|语音伴侣|领航伴侣|通话|聆听|监听|小[傻美][犇奔苯笨瓜]儿?|[傻美][犇奔])?|关闭(?:语音|伴侣|语音伴侣|领航伴侣|麦克风|监听)|结束(?:语音|伴侣|语音伴侣|领航伴侣|通话|监听)|退下(?:吧|了)?|下线(?:吧|了)?|你可以退出了|休息吧))[。！!,.~？?\s]*$/i;
+
+const PERSONA_PROFILES = {
+  male: {
+    id: 'male',
+    name: '小傻犇',
+    qwenVoice: 'Ethan',
+    minimaxVoice: 'male-qn-qingse',
+    openaiVoice: 'onyx',
+    kokoroSpeakerZh: 58,
+    kokoroSpeakerEn: 11,
+    macSayVoice: 'Reed (中文（中国大陆）)',
+  },
+  female: {
+    id: 'female',
+    name: '小美犇',
+    qwenVoice: 'Cherry',
+    minimaxVoice: 'female-shaonv',
+    openaiVoice: 'nova',
+    kokoroSpeakerZh: 3,
+    kokoroSpeakerEn: 0,
+    macSayVoice: 'Tingting',
+  },
+};
 
 export const isNoiseOrBackchannelUtterance = (rawText) => {
   const clean = String(rawText || '').trim();
@@ -1088,6 +1111,39 @@ export const createSuperPilotRuntime = ({
   let mascotSyncBusy = false;
   let autoHideOnStart = false;
   let ttsEnabledPref = true;
+  const prefsFilePath = openchamberDataDir
+    ? path.join(openchamberDataDir, 'computer-use', 'superpilot-prefs.json')
+    : null;
+  const readStoredPrefs = () => {
+    if (!prefsFilePath) return {};
+    try {
+      const raw = JSON.parse(fs.readFileSync(prefsFilePath, 'utf8'));
+      return raw && !Array.isArray(raw) ? raw : {};
+    } catch {
+      return {};
+    }
+  };
+  const writeStoredPrefs = (patch) => {
+    if (!prefsFilePath) return;
+    try {
+      fs.mkdirSync(path.dirname(prefsFilePath), { recursive: true });
+      const merged = { ...readStoredPrefs(), ...patch };
+      fs.writeFileSync(prefsFilePath, JSON.stringify(merged, null, 2));
+    } catch {
+      // Ignore read-only/ephemeral test directory write errors
+    }
+  };
+  let mascotPersona = readStoredPrefs().mascotPersona === 'female' ? 'female' : 'male';
+  const getPersonaProfile = () => PERSONA_PROFILES[mascotPersona] || PERSONA_PROFILES.male;
+  let lastStickyUserLine = '';
+  let lastStickyReplyLine = '';
+  let lastStickyBubblePush = '';
+  const buildStickyBubbleText = () => {
+    const lines = [];
+    if (lastStickyUserLine) lines.push(`🎙 ${lastStickyUserLine}`);
+    if (lastStickyReplyLine) lines.push(lastStickyReplyLine);
+    return lines.join('\n').slice(0, 260);
+  };
   let lastKnownHostUrl = '';
   let lastGroundedTarget = null;
   let lastTargetAppName = '';
@@ -1228,6 +1284,16 @@ export const createSuperPilotRuntime = ({
     feedItems.push(entry);
     while (feedItems.length > MAX_FEED_ITEMS) {
       feedItems.shift();
+    }
+    if (
+      item?.role === 'assistant'
+      && (item?.kind === 'action' || item?.kind === 'workspace')
+      && item?.text
+      && String(item.text).trim()
+      && !item.lane?.includes('本机剪贴板')
+    ) {
+      const compact = String(item.text).trim().replace(/\s+/g, ' ').slice(0, 120);
+      lastStickyReplyLine = `💬 ${compact}`;
     }
     return entry;
   };
@@ -1548,7 +1614,10 @@ export const createSuperPilotRuntime = ({
       await rpcCall('pilot.set_mode', { mode: preserveState.mode }, 1_500).catch(() => null);
     }
     if (typeof ttsEnabledPref === 'boolean') {
-      await rpcCall('pilot.tts_control', { enable: ttsEnabledPref }, 1_500).catch(() => null);
+      await rpcCall('pilot.tts_control', {
+        enable: ttsEnabledPref,
+        voice: getPersonaProfile().macSayVoice,
+      }, 1_500).catch(() => null);
     }
     if (preserveState?.watchActive) {
       await rpcCall('pilot.watch_control', { enable: true }, 1_500).catch(() => null);
@@ -1759,6 +1828,12 @@ export const createSuperPilotRuntime = ({
     if (!binding) return null;
     const ttsBinding = binding.ttsBinding || null;
     const ttsModel = binding.ttsModel || ttsBinding?.model || 'qwen3-tts-flash';
+    const profile = getPersonaProfile();
+    const rawBoundVoice = String(ttsBinding?.parameters?.voice || '').trim();
+    const isGenericVoice = !rawBoundVoice || /^(?:cherry|ethan|alloy|onyx|nova|male-qn-qingse|female-shaonv)$/i.test(rawBoundVoice);
+    const activeQwenVoice = isGenericVoice ? profile.qwenVoice : rawBoundVoice;
+    const activeMinimaxVoice = isGenericVoice ? profile.minimaxVoice : rawBoundVoice;
+    const activeOpenaiVoice = isGenericVoice ? profile.openaiVoice : rawBoundVoice;
 
     // 1. Official UniHub Product Credits Wallet (`managed-media` via `platformModelRuntime`)
     const platformRuntime = getPlatformModelRuntime?.();
@@ -1779,7 +1854,7 @@ export const createSuperPilotRuntime = ({
           callID: managedAudioCallID(undefined, 'sp_tts'),
           model: ttsModel,
           operation: 'speech',
-          inputs: { text: clean, voice: ttsBinding?.parameters?.voice || 'Cherry' },
+          inputs: { text: clean, voice: activeQwenVoice },
         });
         if (result?.buffer?.length) {
           return {
@@ -1796,7 +1871,14 @@ export const createSuperPilotRuntime = ({
     // 2. UniHub Account Key / LLMRouter configured TTS binding (`qwen3-tts-flash` Bailian or MiniMax)
     if (ttsBinding && (ttsBinding.protocol === 'minimax' || isBailianSpeechBinding(ttsBinding))) {
       try {
-        const result = await generateConfiguredSpeech(ttsBinding, { text: clean }, { fetchImpl: fetchImpl || fetch });
+        const personaTtsBinding = {
+          ...ttsBinding,
+          parameters: {
+            ...(ttsBinding.parameters || {}),
+            voice: ttsBinding.protocol === 'minimax' ? activeMinimaxVoice : activeQwenVoice,
+          },
+        };
+        const result = await generateConfiguredSpeech(personaTtsBinding, { text: clean }, { fetchImpl: fetchImpl || fetch });
         if (result?.buffer?.length) {
           return {
             audioB64: Buffer.from(result.buffer).toString('base64'),
@@ -1825,7 +1907,7 @@ export const createSuperPilotRuntime = ({
               signal: AbortSignal.timeout(8_000),
               body: JSON.stringify({
                 model: ttsBinding.model || ttsModel,
-                voice: ttsBinding?.parameters?.voice || 'alloy',
+                voice: activeOpenaiVoice,
                 input: clean,
               }),
             });
@@ -1847,7 +1929,7 @@ export const createSuperPilotRuntime = ({
               baseUrl: activeBase,
               apiKey: activeKey,
               model: 'qwen3-tts-flash',
-              parameters: { speechOperation: 'bailian.audio.speech.create', voice: 'Cherry' },
+              parameters: { speechOperation: 'bailian.audio.speech.create', voice: profile.qwenVoice },
             };
             const result = await generateConfiguredSpeech(bailianBinding, { text: clean }, { fetchImpl });
             if (result?.buffer?.length) {
@@ -1969,11 +2051,12 @@ export const createSuperPilotRuntime = ({
         localTtsWorker = new DictationWorkerClient();
       }
       const isMostlyEnglish = /^[\x00-\x7F\s.,!?'"-]+$/.test(clean);
+      const profile = getPersonaProfile();
       const res = await localTtsWorker.synthesizeSpeech({
         modelsDir: speechModelsDir,
         modelId: KOKORO_TTS_MODEL_ID,
         text: clean,
-        speakerId: isMostlyEnglish ? 0 : 3,
+        speakerId: isMostlyEnglish ? profile.kokoroSpeakerEn : profile.kokoroSpeakerZh,
         speed: 1.05,
       });
       if (res?.audio?.length > 44) {
@@ -2021,7 +2104,11 @@ export const createSuperPilotRuntime = ({
     // 3. Offline OS fallback
     if (epochGuard !== ttsSpeechEpoch) return;
     rememberSpokenTts(cleanText);
-    await rpcCall('pilot.speak', { text: cleanText, caption: true }).catch(() => null);
+    await rpcCall('pilot.speak', {
+      text: cleanText,
+      voice: getPersonaProfile().macSayVoice,
+      caption: true,
+    }).catch(() => null);
     rememberSpokenTts(cleanText);
   };
 
@@ -4551,7 +4638,9 @@ export const createSuperPilotRuntime = ({
     recordConversationTurn('user', clean);
 
     if (viaVoice && !stopping) {
-      void syncMascotHudState({ bubble: `🎙 “${clean.slice(0, 34)}”` }).catch(() => null);
+      lastStickyUserLine = clean.slice(0, 110);
+      lastStickyReplyLine = '⏳ 正在理解并处理…';
+      void syncMascotHudState({ bubble: buildStickyBubbleText(), sticky: true }).catch(() => null);
     }
 
     const lower = clean.toLowerCase();
@@ -4574,9 +4663,9 @@ export const createSuperPilotRuntime = ({
       return getStatus({ afterStop: true });
     }
 
-    // 0a-0. Natural self-exit command ("退出小傻犇", "小傻奔儿，你自己也退出", "退出语音", "退下吧")
+    // 0a-0. Natural self-exit command ("退出小傻犇", "小傻奔儿，你自己也退出", "退出小美犇", "退出语音", "退下吧")
     if (EXIT_VOICE_RE.test(clean)) {
-      const byeReply = '好的，小傻犇先退下啦，有需要再叫我。';
+      const byeReply = `好的，${getPersonaProfile().name}先退下啦，有需要再叫我。`;
       recordConversationTurn('assistant', byeReply);
       pushFeedItem({
         kind: 'action',
@@ -4591,8 +4680,8 @@ export const createSuperPilotRuntime = ({
       return getStatus();
     }
 
-    // 0a-1. Bare wake-word or incomplete polite opener ("小傻犇", "帮我", "请帮我") -> acknowledge immediately without running a 4-step VLM click loop!
-    if (/^(?:小傻犇|傻犇|领航伴侣|领航员|帮我|帮俺|请帮我|麻烦帮我|喂|在吗|在不在)[。！!？?~，,\s呀啊呢]*$/i.test(clean)) {
+    // 0a-1. Bare wake-word or incomplete polite opener ("小傻犇", "小美犇", "帮我", "请帮我") -> acknowledge immediately without running a 4-step VLM click loop!
+    if (/^(?:小[傻美][犇奔]|[傻美][犇奔]|领航伴侣|领航员|帮我|帮俺|请帮我|麻烦帮我|喂|在吗|在不在)[。！!？?~，,\s呀啊呢]*$/i.test(clean)) {
       const wakeMsg = '我在听呢，请直接告诉我你要打开什么应用或做什么操作~';
       recordConversationTurn('assistant', wakeMsg);
       pushFeedItem({
@@ -5581,7 +5670,7 @@ export const createSuperPilotRuntime = ({
     return `${mm}:${ss}`;
   };
 
-  const syncMascotHudState = async ({ liveStatus = null, visibleOverride = undefined, bubble = undefined } = {}) => {
+  const syncMascotHudState = async ({ liveStatus = null, visibleOverride = undefined, bubble = undefined, sticky = false, clearBubble = false } = {}) => {
     const st = liveStatus || await rpcCall('pilot.status').catch(() => null);
     if (!st) return;
     const vis = visibleOverride !== undefined
@@ -5589,6 +5678,7 @@ export const createSuperPilotRuntime = ({
       : Boolean(st?.live_streams?.mascot_visible);
     if (!vis && visibleOverride === undefined) return;
 
+    const profile = getPersonaProfile();
     const micOn = Boolean(st?.live_streams?.microphone_active);
     const watchOn = Boolean(st?.live_streams?.screen_watch_active);
     const vt = st?.voice_telemetry || {};
@@ -5598,13 +5688,16 @@ export const createSuperPilotRuntime = ({
     const speaking = micOn && (Boolean(vt.speech_active) || Boolean(partialTxt) || voiceTranscribingCount > 0);
 
     let state = 'idle';
-    let pill = '小傻犇待命';
+    let pill = `${profile.name}待命`;
     if (partialTxt) {
       state = 'speaking';
-      pill = `🎙 “${partialTxt.slice(-16)}”`;
+      pill = `🎙 “${partialTxt.slice(-14)}”`;
+      lastStickyUserLine = partialTxt.slice(0, 110);
+      lastStickyReplyLine = '';
     } else if (activeLoopStepText) {
       state = 'watching';
       pill = activeLoopStepText;
+      if (lastStickyUserLine) lastStickyReplyLine = `⚙️ ${activeLoopStepText}`;
     } else if (voiceTranscribingCount > 0) {
       state = 'speaking';
       pill = '正在转写执行…';
@@ -5621,25 +5714,53 @@ export const createSuperPilotRuntime = ({
 
     const payload = {
       visible: vis,
+      persona: mascotPersona,
       voice_active: micOn,
       state,
       pill,
       mode_label: MODE_SHORT_LABELS[st?.mode] || '智能混合',
     };
-    if (bubble) {
+    const stickyBubbleNow = buildStickyBubbleText();
+    if (clearBubble) {
+      lastStickyUserLine = '';
+      lastStickyReplyLine = '';
+      lastStickyBubblePush = '';
+      payload.clear_bubble = true;
+    } else if (bubble) {
       payload.bubble = bubble;
-      payload.bubble_ms = 3200;
+      payload.bubble_sticky = Boolean(sticky);
+      payload.bubble_ms = sticky ? 0 : 3200;
+      if (sticky) lastStickyBubblePush = bubble;
+    } else if (stickyBubbleNow && stickyBubbleNow !== lastStickyBubblePush) {
+      payload.bubble = stickyBubbleNow;
+      payload.bubble_sticky = true;
+      payload.bubble_ms = 0;
+      lastStickyBubblePush = stickyBubbleNow;
     }
     await rpcCall('pilot.mascot_control', payload).catch(() => null);
   };
 
-  const setMascotVisibility = async ({ visible, autoHide = undefined, hostUrl = '', bubble = '' } = {}) => {
+  const setMascotVisibility = async ({ visible, autoHide = undefined, hostUrl = '', bubble = '', persona = undefined } = {}) => {
     await startDaemon();
     if (hostUrl) lastKnownHostUrl = String(hostUrl);
     if (typeof autoHide === 'boolean') autoHideOnStart = autoHide;
+    let personaChanged = false;
+    if (persona === 'male' || persona === 'female') {
+      personaChanged = mascotPersona !== persona;
+      mascotPersona = persona;
+      writeStoredPrefs({ mascotPersona });
+      await rpcCall('pilot.tts_control', {
+        enable: ttsEnabledPref,
+        voice: getPersonaProfile().macSayVoice,
+      }).catch(() => null);
+    }
+    const showGreeting = personaChanged
+      ? (mascotPersona === 'female' ? '嗨~ 我是小美犇，以后由我陪你操作电脑啦！' : '咴~ 我是小傻犇，回来继续陪你干活啦！')
+      : (bubble || (visible && !buildStickyBubbleText() ? (mascotPersona === 'female' ? '嗨~ 我在屏幕右下角陪你干活啦！' : '咴~ 俺在屏幕右下角陪你干活啦！点击展开快捷操作') : undefined));
     await syncMascotHudState({
-      visibleOverride: Boolean(visible),
-      bubble: bubble || (visible ? '咴~ 俺在屏幕右下角陪你干活啦！点击展开快捷操作' : undefined),
+      visibleOverride: visible !== undefined ? Boolean(visible) : undefined,
+      bubble: showGreeting,
+      sticky: Boolean(personaChanged),
     });
     return getStatus();
   };
@@ -5657,6 +5778,9 @@ export const createSuperPilotRuntime = ({
               const st = await rpcCall('pilot.status').catch(() => null);
               const currentlyOn = Boolean(st?.live_streams?.microphone_active);
               await setVoiceSession({ active: !currentlyOn, triggeredFromMascot: true });
+            } else if (act === 'toggle_persona') {
+              const nextPersona = mascotPersona === 'female' ? 'male' : 'female';
+              await setMascotVisibility({ persona: nextPersona });
             } else if (act === 'recognize') {
               void recognizeScreen({ recordInFeed: true }).then(() => {
                 const front = latestPerception?.frontmostWindow;
@@ -5746,17 +5870,19 @@ export const createSuperPilotRuntime = ({
       if (!latestPerception) {
         await recognizeScreen({ recordInFeed: true }).catch(() => null);
       }
+      const pName = getPersonaProfile().name;
       await syncMascotHudState({
         visibleOverride: true,
         bubble: triggeredFromMascot
           ? '开始听音盯屏啦！直接开口说话~'
-          : '俺在右下角盯屏听音啦！双击俺可唤回犇马',
+          : `${pName}在右下角盯屏听音啦！双击可唤回犇马`,
+        sticky: true,
       });
       pushFeedItem({
         kind: 'voice_event',
         role: 'assistant',
         lane: '语音伴侣会话已开启',
-        text: '小傻犇已在桌面右下角悬浮待命，正在实时聆听麦克风并同步感知屏幕；直接开口说话即可提问或操控。',
+        text: `${pName}已在桌面右下角悬浮待命，正在实时聆听麦克风并同步感知屏幕；直接开口说话即可提问或操控。`,
       });
       if (autoHideOnStart && !triggeredFromMascot) {
         await hideHostMainWindow();
@@ -5894,6 +6020,7 @@ export const createSuperPilotRuntime = ({
       frames: liveStatus?.frames || null,
       liveStreams: liveStatus?.live_streams || null,
       mascotVisible: Boolean(liveStatus?.live_streams?.mascot_visible),
+      mascotPersona,
       ttsEnabled: liveStatus?.live_streams?.tts_enabled !== undefined
         ? Boolean(liveStatus.live_streams.tts_enabled)
         : ttsEnabledPref,
