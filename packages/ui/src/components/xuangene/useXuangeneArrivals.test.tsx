@@ -4,6 +4,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 import type { InstalledGuest } from '@/lib/guests/types';
+import type { XuangeneGroupInvite } from '@/lib/guests/xuangene/groupInviteFeed';
 import { XUANGENE_GUEST_ID } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
 import type { XgSidebarTask } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
 
@@ -46,6 +47,17 @@ const task = (taskId: string, overrides: Partial<XgSidebarTask> = {}): XgSidebar
   ...overrides,
 });
 
+const invite = (memberId: string, overrides: Partial<XuangeneGroupInvite> = {}): XuangeneGroupInvite => ({
+  memberId,
+  memberName: '小李',
+  duty: '开发',
+  groupId: 'grp-1',
+  groupName: '项目组一',
+  workspaceId: 'ws-1',
+  workspaceName: '工作区一',
+  ...overrides,
+});
+
 let feedListener: (() => void) | null = null;
 let subscribeCount = 0;
 let queue: XgSidebarTask[] = [];
@@ -53,6 +65,29 @@ let notices: { taskId: string; attempt: number; kind: 'resumed' | 'restarted' }[
 let pendingNow: string[] = [];
 // A failed read: a message section while the feed keeps its last good pending.
 let readFailed = false;
+let inviteFeedListener: (() => void) | null = null;
+let inviteSubscribeCount = 0;
+let inviteQueue: XuangeneGroupInvite[] = [];
+let invitesNow: XuangeneGroupInvite[] = [];
+
+mock.module('@/lib/guests/xuangene/groupInviteFeed', () => ({
+  subscribeXuangeneGroupInvites: (listener: () => void) => {
+    inviteSubscribeCount += 1;
+    inviteFeedListener = listener;
+    return () => {
+      if (inviteFeedListener === listener) inviteFeedListener = null;
+    };
+  },
+  takeXuangeneGroupInviteArrivals: () => {
+    const taken = inviteQueue;
+    inviteQueue = [];
+    return taken;
+  },
+  getXuangeneGroupInvites: () => ({
+    invites: invitesNow,
+    revision: invitesNow.length,
+  }),
+}));
 
 mock.module('@/lib/guests/xuangene/taskFeed', () => ({
   subscribeXuangeneTasks: (listener: () => void) => {
@@ -196,6 +231,15 @@ describe('useXuangeneArrivals', () => {
     await act(async () => { feedListener?.(); });
   };
 
+  const emitInvites = async (
+    arrivals: XuangeneGroupInvite[],
+    snapshot: XuangeneGroupInvite[] = [...invitesNow, ...arrivals],
+  ): Promise<void> => {
+    invitesNow = snapshot;
+    inviteQueue.push(...arrivals);
+    await act(async () => { inviteFeedListener?.(); });
+  };
+
   const renderCard = async (toast: CapturedToast): Promise<void> => {
     if (!cardRoot) {
       cardHost = document.createElement('div');
@@ -214,6 +258,10 @@ describe('useXuangeneArrivals', () => {
     pendingNow = [];
     notices = [];
     readFailed = false;
+    inviteFeedListener = null;
+    inviteSubscribeCount = 0;
+    inviteQueue = [];
+    invitesNow = [];
     useGuestBadgeStore.getState().clearBadge(XUANGENE_GUEST_ID);
     toasts.length = 0;
     messages.length = 0;
@@ -481,6 +529,7 @@ describe('useXuangeneArrivals', () => {
     await mount();
     await emit([task('a')]);
     expect(subscribeCount).toBe(0);
+    expect(inviteSubscribeCount).toBe(0);
     expect(toasts.length).toBe(0);
   });
 
@@ -585,5 +634,114 @@ describe('useXuangeneArrivals', () => {
       jest.advanceTimersByTime(5 * 60_000);
     });
     expect(toasts.length).toBe(1);
+  });
+
+  test('a project group invite shows its own card, one at a time', async () => {
+    await mount();
+    await emitInvites([
+      invite('m1', { memberName: '小王', groupName: '前端组', workspaceName: '工作区甲', duty: '开发' }),
+      invite('m2', { memberName: '小张', groupName: '后端组', workspaceName: '', duty: '' }),
+    ]);
+    expect(toasts.length).toBe(1);
+    expect(toasts[0]!.options.duration).toBe(8000);
+    await renderCard(toasts[0]!);
+    expect(cardText()).toContain('Xuangene · Project group invite');
+    expect(cardText()).toContain('小王 · 前端组');
+    expect(cardText()).toContain('工作区甲 · 开发');
+    expect(cardHost!.querySelector('[data-xuangene-group-invite] [title="小王 · 前端组"]')).not.toBe(null);
+
+    await act(async () => {
+      toasts[0]!.options.onAutoClose?.();
+    });
+    expect(toasts.length).toBe(2);
+    await renderCard(toasts[1]!);
+    expect(cardText()).toContain('小张 · 后端组');
+  });
+
+  test('invite View opens the workbench without a directory, Later only dismisses', async () => {
+    await mount();
+    await emitInvites([invite('m1')]);
+    await renderCard(toasts[0]!);
+    const later = [...cardHost!.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('Later'))!;
+    await act(async () => later.click());
+    expect(dismissed).toEqual([toasts[0]!.id]);
+    expect(panelCalls).toEqual([]);
+
+    await act(async () => {
+      toasts[0]!.options.onDismiss?.();
+    });
+    await emitInvites([invite('m2')]);
+    await renderCard(toasts[1]!);
+    const view = [...cardHost!.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('View'))!;
+    await act(async () => view.click());
+    expect(panelCalls).toEqual([null]);
+    expect(dismissed).toEqual([toasts[0]!.id, toasts[1]!.id]);
+  });
+
+  test('an invite arrival sends a desktop notification that opens the workbench', async () => {
+    useUIStore.setState({ nativeNotificationsEnabled: true, notifyOnTaskArrival: true, notificationMode: 'always' });
+    await mount();
+    await emitInvites([invite('m1', { memberName: '小王', groupName: '前端组' })]);
+
+    expect(notifications).toHaveLength(1);
+    const payload = notifications[0]!;
+    expect(payload.title).toBe('Xuangene project group invite');
+    expect(payload.body).toBe('小王 · 前端组');
+    expect(payload.tag).toBe('xuangene-group-invite');
+    expect(payload.kind).toBe('xuangene-group-invite');
+    expect(payload.panelId).toBe(XUANGENE_GUEST_ID);
+    expect(payload.sessionId).toBeUndefined();
+    expect(payload.directory).toBeUndefined();
+    expect(payload.requireHidden).toBe(false);
+    expect(toasts.length).toBe(1);
+  });
+
+  test('the arrival switch keeps the invite notification quiet', async () => {
+    useUIStore.setState({ nativeNotificationsEnabled: true, notifyOnTaskArrival: false });
+    await mount();
+    await emitInvites([invite('m1')]);
+    expect(notifications).toEqual([]);
+    expect(toasts.length).toBe(1);
+  });
+
+  test('the rail badge adds waiting tasks and project group invites, including after clear', async () => {
+    const badge = (): number | undefined => useGuestBadgeStore.getState().countByGuest[XUANGENE_GUEST_ID];
+    pendingNow = ['a'];
+    invitesNow = [invite('m1')];
+    await mount();
+    expect(badge()).toBe(2);
+
+    await act(async () => { useGuestBadgeStore.getState().clearBadge(XUANGENE_GUEST_ID); });
+    expect(badge()).toBe(2);
+
+    pendingNow = [];
+    invitesNow = [invite('m1'), invite('m2')];
+    await act(async () => { feedListener?.(); });
+    expect(badge()).toBe(2);
+
+    pendingNow = ['a', 'b'];
+    await act(async () => { feedListener?.(); });
+    expect(badge()).toBe(4);
+
+    pendingNow = [];
+    invitesNow = [];
+    await act(async () => { inviteFeedListener?.(); });
+    expect(badge()).toBeUndefined();
+  });
+
+  test('the invite card shows the notification hint once', async () => {
+    await mount();
+    await emitInvites([invite('m1')]);
+    await renderCard(toasts[0]!);
+    expect(cardText()).toContain('Turn on desktop notifications');
+    const hint = [...cardHost!.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('Turn on desktop notifications'))!;
+    await act(async () => hint.click());
+    const ui = useUIStore.getState();
+    expect(ui.settingsPage).toBe('notifications');
+    expect(ui.isSettingsDialogOpen).toBe(true);
+    expect(dismissed).toEqual([toasts[0]!.id]);
   });
 });
