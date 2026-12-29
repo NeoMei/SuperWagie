@@ -1138,6 +1138,12 @@ export const createSuperPilotRuntime = ({
   let lastStickyUserLine = '';
   let lastStickyReplyLine = '';
   let lastStickyBubblePush = '';
+  let mascotEmotion = '';
+  let mascotEmotionUntil = 0;
+  const flashMascotEmotion = (emotion, ms = 2400) => {
+    mascotEmotion = emotion;
+    mascotEmotionUntil = Date.now() + ms;
+  };
   const buildStickyBubbleText = () => {
     const lines = [];
     if (lastStickyUserLine) lines.push(`🎙 ${lastStickyUserLine}`);
@@ -1294,6 +1300,9 @@ export const createSuperPilotRuntime = ({
     ) {
       const compact = String(item.text).trim().replace(/\s+/g, ' ').slice(0, 120);
       lastStickyReplyLine = `💬 ${compact}`;
+      if (item.ok === true && !item.lane?.includes('打断')) {
+        flashMascotEmotion('happy', 2600);
+      }
     }
     return entry;
   };
@@ -5689,7 +5698,10 @@ export const createSuperPilotRuntime = ({
 
     let state = 'idle';
     let pill = `${profile.name}待命`;
-    if (partialTxt) {
+    if (mascotEmotion && Date.now() < mascotEmotionUntil) {
+      state = mascotEmotion;
+      pill = mascotEmotion === 'shock' ? '⚡ 已打断急停' : (activeLoopStepText || `✨ 搞定啦 · ${profile.name}`);
+    } else if (partialTxt) {
       state = 'speaking';
       pill = `🎙 “${partialTxt.slice(-14)}”`;
       lastStickyUserLine = partialTxt.slice(0, 110);
@@ -5699,8 +5711,8 @@ export const createSuperPilotRuntime = ({
       pill = activeLoopStepText;
       if (lastStickyUserLine) lastStickyReplyLine = `⚙️ ${activeLoopStepText}`;
     } else if (voiceTranscribingCount > 0) {
-      state = 'speaking';
-      pill = '正在转写执行…';
+      state = 'thinking';
+      pill = '正在思考执行…';
     } else if (speaking) {
       state = 'speaking';
       pill = `正在听辨 ${formatTimerSec(voiceSessionStartedAt)}`.trim();
@@ -5796,6 +5808,7 @@ export const createSuperPilotRuntime = ({
               voiceSessionEpoch += 1;
               voiceSessionStartedAt = null;
               abortAllInFlightActivity();
+              flashMascotEmotion('shock', 2000);
               await rpcCall('pilot.stop').catch(() => null);
               await rpcCall('pilot.mic_control', { enable: false }).catch(() => null);
               await rpcCall('pilot.watch_control', { enable: false }).catch(() => null);

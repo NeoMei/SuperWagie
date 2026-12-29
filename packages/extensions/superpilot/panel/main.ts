@@ -33,7 +33,7 @@ const SVG = {
   pinCorner: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><rect x="12.5" y="11.5" width="5.5" height="5.5" rx="1.2" fill="currentColor"/></svg>`,
 };
 
-type MascotPose = 'derp' | 'slurp' | 'tilt' | 'doze' | 'goggles' | 'happy' | 'shock' | 'listen' | 'talk';
+type MascotPose = 'derp' | 'slurp' | 'tilt' | 'doze' | 'goggles' | 'happy' | 'shock' | 'listen' | 'talk' | 'thinking';
 
 const buildMascotCharacterSvg = (prefix: string): string => {
   const id = (n: string) => `${prefix}-${n}`;
@@ -377,7 +377,7 @@ const buildMascotCharacterSvg = (prefix: string): string => {
 };
 
 const buildFemaleMascotCharacterSvg = (_prefix: string): string =>
-  `<img class="sp-mascot-svg sp-mascot-female" data-pose="derp" src="${XIAOMEIBEN_DATA_URL}" alt="小美犇领航员" draggable="false" />`;
+  `<div class="sp-f-stage" data-pose="derp"><img class="sp-mascot-svg sp-mascot-female" data-pose="derp" src="${XIAOMEIBEN_DATA_URL}" alt="小美犇领航员" draggable="false" /><div class="sp-f-fx"><span class="fx-i fx-sa">✦</span><div class="fx-i fx-eq"><i></i><i></i><i></i></div><span class="fx-i fx-na">♪</span><div class="fx-i fx-sc"></div><div class="fx-i fx-th"><i></i><i></i><i></i></div><span class="fx-i fx-ht">♥</span><span class="fx-i fx-sh">!</span><span class="fx-i fx-z">Z</span></div></div>`;
 
 const css = `
 *{box-sizing:border-box}
@@ -507,7 +507,55 @@ button,select,input{font:inherit;color:inherit}
 .sp-mascot-svg[data-pose="goggles"] .sp-eye-open{display:none}
 .sp-mascot-svg[data-pose="goggles"] .sp-goggles{transform:translateY(19.5px) rotate(0deg)}
 .mascot-avatar.female{width:64px;height:102px;background:radial-gradient(circle at 50% 35%,color-mix(in srgb,var(--oc-primary) 14%,transparent),transparent 76%)}
-.sp-mascot-svg.sp-mascot-female{width:100%;height:100%;object-fit:contain;pointer-events:none;filter:drop-shadow(0 4px 10px rgb(0 0 0/.22))}
+.sp-f-stage{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:visible}
+.sp-mascot-svg.sp-mascot-female{width:100%;height:100%;object-fit:contain;pointer-events:none;filter:drop-shadow(0 4px 10px rgb(0 0 0/.22));transform-origin:center bottom;animation:spFBob 2.8s ease-in-out infinite}
+.sp-mascot-svg.sp-mascot-female[data-pose="tilt"]{animation:spFTilt 2.6s ease-in-out infinite}
+.sp-mascot-svg.sp-mascot-female[data-pose="listen"]{filter:drop-shadow(0 0 8px rgb(34 197 94/.55));animation:spFListen 1.3s ease-in-out infinite}
+.sp-mascot-svg.sp-mascot-female[data-pose="talk"]{filter:drop-shadow(0 0 10px rgb(34 197 94/.78));animation:spFTalk .6s ease-in-out infinite}
+.sp-mascot-svg.sp-mascot-female[data-pose="thinking"]{filter:drop-shadow(0 0 9px rgb(251 191 36/.68));animation:spFThink 2s ease-in-out infinite}
+.sp-mascot-svg.sp-mascot-female[data-pose="goggles"]{filter:drop-shadow(0 0 10px rgb(56 189 248/.72))}
+.sp-mascot-svg.sp-mascot-female[data-pose="happy"]{filter:drop-shadow(0 0 10px rgb(251 113 133/.78));animation:spFHappy .82s ease-in-out infinite}
+.sp-mascot-svg.sp-mascot-female[data-pose="shock"]{filter:drop-shadow(0 0 11px rgb(251 146 60/.88));animation:spFShock .52s ease-out both}
+.sp-mascot-svg.sp-mascot-female[data-pose="doze"]{animation:spFDoze 3.6s ease-in-out infinite}
+@keyframes spFBob{0%,100%{transform:translateY(0) rotate(-.5deg)}50%{transform:translateY(-3px) rotate(.7deg)}}
+@keyframes spFTilt{0%,100%{transform:rotate(0)}40%,65%{transform:translateY(-2px) rotate(4.5deg)}}
+@keyframes spFListen{0%,100%{transform:scale(1)}50%{transform:translateY(-3px) scale(1.03)}}
+@keyframes spFTalk{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px) scale(1.02)}}
+@keyframes spFThink{0%,100%{transform:rotate(-2.5deg)}50%{transform:rotate(2.5deg)}}
+@keyframes spFHappy{0%,100%{transform:translateY(0)}45%{transform:translateY(-7px) scale(1.05)}}
+@keyframes spFShock{0%{transform:scale(1)}30%{transform:translateY(-8px) scale(1.1,.92)}100%{transform:translateY(0) scale(1)}}
+@keyframes spFDoze{0%,100%{transform:rotate(-3deg)}50%{transform:translateY(2px) rotate(-1.5deg)}}
+.sp-f-fx{position:absolute;inset:0;pointer-events:none;z-index:3}
+.sp-f-fx .fx-i{position:absolute;opacity:0}
+.sp-f-fx .fx-sa{top:6px;left:0;font-size:10px;color:#F59E0B}
+.sp-f-stage[data-pose="derp"] .fx-sa,.sp-f-stage[data-pose="tilt"] .fx-sa{animation:spFxTw 2.5s ease-in-out infinite}
+.sp-f-fx .fx-eq{top:2px;right:-2px;display:flex;align-items:flex-end;gap:1.5px;height:12px}
+.sp-f-fx .fx-eq i{display:block;width:2.5px;border-radius:2px;background:#22C55E;height:4px}
+.sp-f-stage[data-pose="listen"] .fx-eq,.sp-f-stage[data-pose="talk"] .fx-eq{opacity:1}
+.sp-f-stage[data-pose="listen"] .fx-eq i:nth-child(1),.sp-f-stage[data-pose="talk"] .fx-eq i:nth-child(1){animation:spFxB .55s ease-in-out infinite}
+.sp-f-stage[data-pose="listen"] .fx-eq i:nth-child(2),.sp-f-stage[data-pose="talk"] .fx-eq i:nth-child(2){animation:spFxB .42s ease-in-out .12s infinite}
+.sp-f-stage[data-pose="listen"] .fx-eq i:nth-child(3),.sp-f-stage[data-pose="talk"] .fx-eq i:nth-child(3){animation:spFxB .6s ease-in-out .22s infinite}
+.sp-f-fx .fx-na{top:10px;left:-2px;font-size:12px;color:#22C55E;font-weight:700}
+.sp-f-stage[data-pose="talk"] .fx-na{animation:spFxUp 1.2s ease-out infinite}
+.sp-f-fx .fx-sc{left:2px;right:2px;top:10px;height:2px;background:#38BDF8;box-shadow:0 0 8px #38BDF8}
+.sp-f-stage[data-pose="goggles"] .fx-sc{animation:spFxSc 1.5s ease-in-out infinite}
+.sp-f-fx .fx-th{top:0;right:-2px;display:flex;gap:2px;padding:2px 4px;border-radius:999px;background:rgba(28,25,23,.85);border:1px solid #FBBF24}
+.sp-f-fx .fx-th i{width:3.5px;height:3.5px;border-radius:50%;background:#FCD34D}
+.sp-f-stage[data-pose="thinking"] .fx-th{opacity:1}
+.sp-f-stage[data-pose="thinking"] .fx-th i:nth-child(1){animation:spFxD .9s ease-in-out infinite}
+.sp-f-stage[data-pose="thinking"] .fx-th i:nth-child(2){animation:spFxD .9s ease-in-out .16s infinite}
+.sp-f-stage[data-pose="thinking"] .fx-th i:nth-child(3){animation:spFxD .9s ease-in-out .32s infinite}
+.sp-f-fx .fx-ht{top:6px;left:0;font-size:12px;color:#FB7185}
+.sp-f-stage[data-pose="happy"] .fx-ht{animation:spFxUp 1.1s ease-out infinite}
+.sp-f-fx .fx-sh{top:-2px;right:2px;font-size:14px;font-weight:800;color:#F97316}
+.sp-f-stage[data-pose="shock"] .fx-sh{animation:spFxTw .5s ease-out infinite}
+.sp-f-fx .fx-z{top:4px;right:0;font-size:11px;font-weight:800;color:#38BDF8}
+.sp-f-stage[data-pose="doze"] .fx-z{animation:spFxUp 2.1s ease-in-out infinite}
+@keyframes spFxTw{0%,100%{opacity:0;transform:scale(.5)}50%{opacity:1;transform:scale(1.15)}}
+@keyframes spFxB{0%,100%{height:4px}50%{height:12px}}
+@keyframes spFxUp{0%{opacity:0;transform:translateY(4px)}30%{opacity:1}100%{opacity:0;transform:translateY(-14px)}}
+@keyframes spFxSc{0%{opacity:0;top:10px}20%,80%{opacity:.95}100%{opacity:0;top:90px}}
+@keyframes spFxD{0%,100%{opacity:.4;transform:translateY(0)}50%{opacity:1;transform:translateY(-2.5px)}}
 .sp-mascot-svg.sp-mascot-female .sp-head-rig{transform-origin:62.6px 39px}
 .sp-mascot-svg.sp-mascot-female .sp-goggles{transform-origin:62.6px 15px;transform:rotate(0deg)}
 .sp-mascot-svg.sp-mascot-female .sp-ear-l{transform-origin:49px 17px}
@@ -723,7 +771,12 @@ const POKE_REACTIONS: Array<{ pose: MascotPose; quip: string }> = [
   { pose: 'doze', quip: '困死啦…让俺再吹个鼻涕泡~' },
 ];
 
-const computeActiveMascotState = (view: PilotStatusView | null): { pose: MascotPose; mood: string } => {
+interface MascotMoodState {
+  pose: MascotPose;
+  mood: string;
+}
+
+const computeActiveMascotState = (view: PilotStatusView | null): MascotMoodState => {
   if (pokePose && pokeQuip) {
     return { pose: pokePose, mood: pokeQuip };
   }
@@ -739,11 +792,11 @@ const computeActiveMascotState = (view: PilotStatusView | null): { pose: MascotP
   if (Date.now() < celebrateUntil) {
     return { pose: 'happy', mood: '搞定啦！得意晃晃小牛角~' };
   }
+  if (transcribing) {
+    return { pose: 'thinking', mood: t('voiceTranscribingStatus') };
+  }
   if (speaking) {
-    return {
-      pose: 'talk',
-      mood: transcribing ? t('voiceTranscribingStatus') : t('mascotMoodSpeaking'),
-    };
+    return { pose: 'talk', mood: t('mascotMoodSpeaking') };
   }
   if (voiceLive) {
     return { pose: 'listen', mood: t('mascotMoodListening') };
@@ -757,7 +810,7 @@ const computeActiveMascotState = (view: PilotStatusView | null): { pose: MascotP
 
 const syncAllMascotPoses = (): void => {
   const { pose, mood } = computeActiveMascotState(statusView);
-  document.querySelectorAll<Element>('.sp-mascot-svg').forEach((svg) => {
+  document.querySelectorAll<Element>('.sp-mascot-svg, .sp-f-stage').forEach((svg) => {
     if (svg.getAttribute('data-pose') !== pose) {
       svg.setAttribute('data-pose', pose);
     }
