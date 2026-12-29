@@ -10,6 +10,7 @@ const signedInSchema = z.object({
   deviceAccount: z.literal(true).optional(),
   accessTier: z.enum(['free', 'paid']).optional(),
   usageMode: z.enum(['included', 'paid']).optional(),
+  platformKeyProvisioned: z.boolean().optional(),
   productCreditWallet: z.literal(true).optional(),
   membership: z.array(z.object({ id: z.string(), product_id: z.string(), status: z.string(), paid_through: z.string(), offer: z.object({ name: z.string(), id: z.string().optional(), rank: z.number().int().nonnegative().optional(), period: z.string().optional(), price: z.string().regex(/^(0|[1-9]\d*)$/).optional(), monthly_credit: z.string().regex(/^(0|[1-9]\d*)$/).optional() }) })),
   credits: z.object({ available: z.string().regex(/^\d+$/), reserved: z.string().regex(/^\d+$/), activeMembership: z.boolean().optional(), membershipPaidThrough: z.string().optional(), batches: z.array(z.object({ id: z.string(), kind: z.enum(['subscription', 'addon', 'other']), sourceScope: z.enum(['product', 'shared']), productId: z.literal('superwagie').optional(), available: z.string().regex(/^\d+$/), reserved: z.string().regex(/^\d+$/), startsAt: z.string(), expiresAt: z.string(), frozen: z.boolean() })).optional() }),
@@ -20,7 +21,7 @@ const signedInSchema = z.object({
 const stateSchema = z.discriminatedUnion('status', [signedInSchema, z.object({ status: z.enum(['unsupported', 'unconfigured', 'signed-out', 'expired']), deviceAccount: z.literal(true).optional() })]);
 export type PlatformAccountState = z.infer<typeof stateSchema>;
 const signedInIdentitySchema = signedInSchema.pick({
-  status: true, user: true, expiresAt: true, deviceAccount: true, accessTier: true, usageMode: true,
+  status: true, user: true, expiresAt: true, deviceAccount: true, accessTier: true, usageMode: true, platformKeyProvisioned: true,
 });
 const identitySessionSchema = z.discriminatedUnion('status', [
   signedInIdentitySchema,
@@ -32,8 +33,11 @@ type PlatformAccountStateListener = (state: PlatformIdentitySession, runtimeKey:
 let disabledPlatformRuntime: (() => boolean) | undefined;
 let deviceAccountRuntime: (() => boolean) | undefined;
 let includedModelsRuntime: (() => boolean) | undefined;
+let unprovisionedPlatformKeyRuntime: (() => boolean) | undefined;
 const isIncludedDeviceSession = (state: PlatformIdentitySession): boolean => state.status === 'signed-in'
   && state.deviceAccount === true && (state.accessTier === 'free' || state.usageMode === 'included');
+const isUnprovisionedDeviceSession = (state: PlatformIdentitySession): boolean => state.status === 'signed-in'
+  && state.deviceAccount === true && state.platformKeyProvisioned === false;
 const stateListeners = new Set<PlatformAccountStateListener>();
 export const subscribePlatformAccountState = (listener: PlatformAccountStateListener): (() => void) => {
   stateListeners.add(listener);
@@ -50,6 +54,7 @@ export const notifyPlatformAccountState = (state: PlatformIdentitySession, runti
       deviceAccountRuntime = current;
     }
     includedModelsRuntime = isIncludedDeviceSession(state) ? current : undefined;
+    unprovisionedPlatformKeyRuntime = isUnprovisionedDeviceSession(state) ? current : undefined;
   }
   for (const listener of stateListeners) listener(state, runtimeKey);
 };
@@ -114,6 +119,7 @@ export const readPlatformIdentitySession = async (signal?: AbortSignal) => {
     disabledPlatformRuntime = state.status === 'disabled' ? isCurrent : undefined;
     deviceAccountRuntime = state.status !== 'disabled' && state.deviceAccount ? isCurrent : undefined;
     includedModelsRuntime = isIncludedDeviceSession(state) ? isCurrent : undefined;
+    unprovisionedPlatformKeyRuntime = isUnprovisionedDeviceSession(state) ? isCurrent : undefined;
   }
   return state;
 };
@@ -127,7 +133,8 @@ export const isRetiredPlatformProvider = (id?: string | null): boolean => {
   }
   if (deviceAccountRuntime?.() === true) {
     if (id === 'unihub') return true;
-    if (usesIncludedModelAllowance() && (id === 'superwagie' || id === 'llmrouter' || id.startsWith('superwagie-account-'))) return true;
+    if ((usesIncludedModelAllowance() || unprovisionedPlatformKeyRuntime?.() === true)
+      && (id === 'superwagie' || id === 'llmrouter' || id.startsWith('superwagie-account-'))) return true;
   }
   return false;
 };

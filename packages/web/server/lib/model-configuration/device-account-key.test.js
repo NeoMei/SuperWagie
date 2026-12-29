@@ -912,4 +912,39 @@ describe('createDeviceAccountKeyActivation', () => {
     expect(f.provider.probe).toHaveBeenCalledTimes(1);
     expect(f.provider.probe.mock.calls[0][0].modelId).toBe('deepseek-flash');
   });
+
+  it('distinguishes configured and restored reasons in onConfigured callback', async () => {
+    const f = await createFixture();
+    const events = [];
+    const activation = createDeviceAccountKeyActivation({
+      dataDir: f.dataDir,
+      store: f.store,
+      modelRuntime: f.modelRuntime,
+      deviceAccount: f.deviceAccount,
+      provider: f.provider,
+      fetchImpl: vi.fn(async (url) => {
+        if (String(url).endsWith('/models')) {
+          return new Response(JSON.stringify({
+            object: 'list',
+            data: [{ id: 'deepseek-v4-flash', object: 'model', operations: ['chat'] }],
+          }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        return new Response('{}', { status: 404 });
+      }),
+      env: { OPENCHAMBER_LLMROUTER_API_URL: 'https://llmrouter.quukk.com/v1' },
+      onConfigured: async (event) => { events.push(event?.reason); },
+    });
+    const input = { accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' };
+    await activation.ensureConfigured(input, { paidConfirmed: true });
+    await activation.restoreExisting(input);
+    expect(events).toEqual(['configured', 'restored']);
+  });
+
+  it('reports hasProvisionedKey accurately before and after key provisioning', async () => {
+    const f = await createFixture({ hasActiveMembership: false, availableUnits: '0', fulfilledOrder: false });
+    const input = { accountId: f.accountId, identity: f.identity, owner: f.identity, fundingMode: 'credits' };
+    expect(await f.activation.hasProvisionedKey(input)).toBe(false);
+    await f.activation.ensureConfigured(input, { paidConfirmed: true });
+    expect(await f.activation.hasProvisionedKey(input)).toBe(true);
+  });
 });

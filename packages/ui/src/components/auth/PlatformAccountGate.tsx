@@ -6,10 +6,12 @@ import { Icon } from '@/components/icon/Icon';
 import { SuperWagieWordmark } from '@/components/ui/SuperWagieWordmark';
 import { DesktopHostSwitcherInline } from '@/components/desktop/DesktopHostSwitcher';
 import { useI18n, type I18nKey } from '@/lib/i18n';
-import { getRuntimeKey, isSameRuntimeEndpoint, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { getRuntimeKey, isSameRuntimeEndpoint, subscribeRuntimeEndpointChanged, captureRuntimeInstance } from '@/lib/runtime-switch';
 import { syncDesktopSettings, initializeAppearancePreferences } from '@/lib/persistence';
 import { applyPersistedDirectoryPreferences } from '@/lib/directoryPersistence';
 import { ensureHomeDirectoryResolved } from '@/stores/useDirectoryStore';
+import { useConfigStore } from '@/stores/useConfigStore';
+import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { getDesktopQuitAction, isDesktopShell } from '@/lib/desktop';
 import { ensureDesktopClientIdentity } from '@/lib/desktopClientIdentity';
 import { PlatformAccountAuth } from '@/components/sections/platform-account/PlatformAccountAuth';
@@ -57,6 +59,25 @@ const retainDeviceMode = (next: PlatformIdentitySession | null, previous: Platfo
     return { ...next, deviceAccount: true };
   }
   return next;
+};
+
+const DeviceAccountModelSync: React.FC<{ enabled: boolean }> = ({ enabled }) => {
+  React.useEffect(() => {
+    if (!enabled) return;
+    return subscribeOpenchamberEvents((event) => {
+      if (event.type !== 'account-key-configured') return;
+      const runtimeCurrent = captureRuntimeInstance();
+      void readPlatformIdentitySession()
+        .catch(() => {})
+        .then(() => {
+          if (!runtimeCurrent()) return;
+          return useConfigStore.getState().loadSessionDefaults({ fresh: true }).then(() => {
+            if (runtimeCurrent()) return useConfigStore.getState().loadProviders({ source: 'platform-account:key-setup', fresh: true });
+          });
+        });
+    });
+  }, [enabled]);
+  return null;
 };
 
 const AuthenticatedRuntimeBootstrap: React.FC<React.PropsWithChildren<{ bootstrap: boolean; onBootstrap: () => void }>> = ({ children, bootstrap, onBootstrap }) => {
@@ -237,6 +258,7 @@ export const PlatformAccountGate: React.FC<React.PropsWithChildren<{ bootstrapRu
     const workspace = (
       <DeviceAccountContext.Provider value={deviceAccount}>
         <PlatformServicesContext.Provider value={managed}>
+          <DeviceAccountModelSync enabled={deviceAccount} />
           <UsageMonitor user={state.status === 'signed-in' && deviceAccount ? state.user.id : null}>{children}</UsageMonitor>
         </PlatformServicesContext.Provider>
       </DeviceAccountContext.Provider>

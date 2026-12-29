@@ -301,7 +301,8 @@ type OpenChamberEvent =
   | SessionFoldersChangedEvent
   | SessionDraftsChangedEvent
   | AgentMemoryChangedEvent
-  | { type: 'knowledge-library-changed' };
+  | { type: 'knowledge-library-changed' }
+  | { type: 'account-key-configured' };
 type Listener = (event: OpenChamberEvent) => void;
 
 const worktreeChangedPropertiesSchema = z.object({
@@ -629,6 +630,11 @@ const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) =
 
   if (envelope.type === 'openchamber:knowledge-library-changed') {
     for (const listener of listeners) listener({ type: 'knowledge-library-changed' });
+    return;
+  }
+
+  if (envelope.type === 'openchamber:account-key-configured') {
+    for (const listener of listeners) listener({ type: 'account-key-configured' });
     return;
   }
 

@@ -263,6 +263,24 @@ function AccountContents({ data, refresh, stale }: { data: DeviceStore; refresh:
   const unavailable = (section: I18nKey) => <p role="alert" className="typography-meta text-[var(--status-error-text)]">{t('platformAccount.deviceLoadError', { section: t(section) })}</p>;
 
   const active = data.memberships?.find(m => m.current);
+  const hasPaidAccess = Boolean(
+    active
+    || (data.credits?.availableUnits && /^\d+$/.test(data.credits.availableUnits) && BigInt(data.credits.availableUnits) > 0n)
+    || data.orders?.some(o => o.grantStatus === 'fulfilled'),
+  );
+  const fulfilledOrderKey = (data.orders ?? [])
+    .filter(o => o.grantStatus === 'fulfilled')
+    .map(o => o.id)
+    .sort()
+    .join(',');
+  const previousPaidStateRef = React.useRef({ hasPaidAccess, fulfilledOrderKey });
+  React.useEffect(() => {
+    const previous = previousPaidStateRef.current;
+    previousPaidStateRef.current = { hasPaidAccess, fulfilledOrderKey };
+    if ((!previous.hasPaidAccess && hasPaidAccess) || (fulfilledOrderKey && fulfilledOrderKey !== previous.fulfilledOrderKey)) {
+      refreshModelConfiguration();
+    }
+  }, [hasPaidAccess, fulfilledOrderKey, refreshModelConfiguration]);
   const pendingPlan = Boolean(data.orders?.some(o => o.orderType === 'subscribe' && o.grantStatus !== 'fulfilled'));
   const arrears = data.wallet ? BigInt(data.wallet.arrearsMinor) : 0n;
   const canAct = !working && !stale && !storageFailed && !original;

@@ -2906,9 +2906,13 @@ export const useConfigStore = create<ConfigStore>()(
                     const projectDefaults = getProjectDefaultsForConfigDirectory(fromDirectoryKey(state.activeDirectoryKey));
                     // An effort picked while the settings document was still loading
                     // is a choice too; re-applying the defaults would clear it.
+                    const hasConfiguredModel = Boolean(projectDefaults.projectDefaultModel || state.settingsDefaultModel);
+                    const needsFallbackModel = (!state.currentProviderId || !state.currentModelId)
+                        && state.providers.length > 0
+                        && (state.agents.length > 0 || !state.currentAgentName);
                     if (!useSessionUIStore.getState().currentSessionId && state.selectionSource === 'auto' && state.agentSelectionSource === 'auto'
                         && state.currentVariantSelection.override === undefined
-                        && (projectDefaults.projectDefaultModel || state.settingsDefaultModel)) {
+                        && (hasConfiguredModel || needsFallbackModel)) {
                         state.applyDefaultModelAgentSelection(projectDefaults);
                     }
                     markStartupTrace('config.defaults:published');

@@ -2463,6 +2463,17 @@ describe('useConfigStore provider persistence', () => {
     expect(useConfigStore.getState().currentModelId).toBe('chosen');
   });
 
+  test('selects the bundled OpenCode free model when settings finish loading without a defaultModel', async () => {
+    useConfigStore.setState({ settingsDefaultsLoaded: false, currentProviderId: '', currentModelId: '', currentAgentName: undefined });
+    persistedOpenChamberSettings = {};
+    getProvidersForConfigImpl = async () => (providerResponse('opencode', 'big-pickle'));
+    await useConfigStore.getState().loadProviders({ directory: DIRECTORY });
+    expect(useConfigStore.getState()).toMatchObject({ currentProviderId: '', currentModelId: '' });
+
+    await useConfigStore.getState().loadSessionDefaults({ fresh: true });
+    expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'opencode', currentModelId: 'big-pickle' });
+  });
+
   test('a new install waits for the bundled free catalog and a subscribed default then takes priority', async () => {
     liveAgents = [testAgent('build')];
     getProvidersForConfigImpl = async () => ({ providers: [], models: [] });
@@ -3728,6 +3739,54 @@ test('included device access selects an enabled zero-cost built-in model over a 
     useConfigStore.setState({ currentProviderId: 'deepseek', currentModelId: 'paid-chat', selectionSource: 'manual' });
     await useConfigStore.getState().loadProviders({ directory: DIRECTORY, fresh: true });
     expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'opencode', currentModelId: 'flint-free' });
+  } finally {
+    platformIdentityOverride = undefined;
+    notifyPlatformAccountState({ status: 'unconfigured' }, getRuntimeKey());
+    getProvidersForConfigImpl = null;
+    useUIStore.setState({ hiddenModels: [], lastSelectedModel: undefined });
+    useConfigStore.setState(previousState);
+  }
+});
+
+test('unprovisioned personal device account falls back from stale superwagie default to built-in OpenCode free model while keeping BYOK intact', async () => {
+  const { notifyPlatformAccountState, readPlatformIdentitySession } = await import('@/lib/platformAccount');
+  const previousState = useConfigStore.getState();
+  try {
+    platformIdentityOverride = {
+      status: 'signed-in', deviceAccount: true, accessTier: 'paid', usageMode: 'paid',
+      platformKeyProvisioned: false,
+      user: { id: 'unpaid-user', name: 'Unpaid', email: '' }, expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+    await readPlatformIdentitySession();
+    useUIStore.setState({ hiddenModels: [], lastSelectedModel: undefined });
+    useConfigStore.setState({
+      activeDirectoryKey: DIRECTORY, directoryScoped: {}, settingsDefaultsLoaded: true,
+      settingsDefaultModel: 'superwagie/deepseek-flash', settingsDefaultVariant: undefined, opencodeDefaultModel: undefined,
+      providers: [provider('superwagie', 'deepseek-flash'), provider('opencode', 'big-pickle'), provider('openai', 'gpt-5')],
+      agents: [testAgent('build')],
+    });
+    useConfigStore.getState().applyDefaultModelAgentSelection();
+    expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'opencode', currentModelId: 'big-pickle' });
+
+    getProvidersForConfigImpl = async () => ({
+      providers: [providerInfo('superwagie'), providerInfo('opencode'), providerInfo('openai')],
+      models: [model('superwagie', 'deepseek-flash'), model('opencode', 'big-pickle'), model('openai', 'gpt-5')],
+      default: { providerID: 'superwagie', id: 'deepseek-flash' },
+    });
+    await useConfigStore.getState().loadProviders({ directory: DIRECTORY, fresh: true });
+    expect(useConfigStore.getState().providers.map((entry) => entry.id)).toEqual(['opencode', 'openai']);
+    expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'opencode', currentModelId: 'big-pickle' });
+
+    // Once the user recharges and their key is provisioned, superwagie becomes available and active again.
+    platformIdentityOverride = {
+      ...platformIdentityOverride,
+      platformKeyProvisioned: true,
+    };
+    await readPlatformIdentitySession();
+    await useConfigStore.getState().loadProviders({ directory: DIRECTORY, fresh: true });
+    expect(useConfigStore.getState().providers.map((entry) => entry.id)).toEqual(['superwagie', 'opencode', 'openai']);
+    useConfigStore.getState().applyDefaultModelAgentSelection();
+    expect(useConfigStore.getState()).toMatchObject({ currentProviderId: 'superwagie', currentModelId: 'deepseek-flash' });
   } finally {
     platformIdentityOverride = undefined;
     notifyPlatformAccountState({ status: 'unconfigured' }, getRuntimeKey());

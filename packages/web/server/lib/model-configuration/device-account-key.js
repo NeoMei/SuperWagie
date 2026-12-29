@@ -535,7 +535,7 @@ export const createDeviceAccountKeyActivation = ({
     });
     rememberConsumerOwner(ctx, record);
     catalogCheckedAt.set(ctx.receiptId, now());
-    await onConfigured?.().catch(() => {});
+    await onConfigured?.({ reason: 'configured' }).catch(() => {});
     return { record, apiKey, plan, configuration: latestConfig, nativeState: postNative, catalog };
   };
 
@@ -616,7 +616,7 @@ export const createDeviceAccountKeyActivation = ({
       const { pendingSelectionRepair: _cleared, ...repairedRecord } = record;
       const saved = await persist(ctx, repairedRecord);
       rememberConsumerOwner(ctx, saved);
-      await onConfigured?.().catch(() => {});
+      await onConfigured?.({ reason: 'repaired' }).catch(() => {});
       return saved;
     }
 
@@ -656,7 +656,7 @@ export const createDeviceAccountKeyActivation = ({
     if (!repaired) cleanRecord.pendingSelectionRepair = true;
     const saved = await persist(ctx, cleanRecord);
     rememberConsumerOwner(ctx, saved);
-    await onConfigured?.().catch(() => {});
+    await onConfigured?.({ reason: 'catalog-updated' }).catch(() => {});
     return saved;
   };
 
@@ -971,7 +971,7 @@ export const createDeviceAccountKeyActivation = ({
         await checkpoint();
       }
     }
-    if (appliedDuringProbes) await onConfigured?.().catch(() => {});
+    if (appliedDuringProbes) await onConfigured?.({ reason: 'probed' }).catch(() => {});
 
     const measured = current.tests;
     const testable = measured.filter((row) => row.status !== 'skipped' || row.errorCode === 'account_key_checks_stopped');
@@ -1071,7 +1071,7 @@ export const createDeviceAccountKeyActivation = ({
     if (!record?.key) return null;
     rememberConsumerOwner(ctx, record);
     await reconcileSavedBindingsLocally(ctx, record).catch(() => {});
-    await onConfigured?.().catch(() => {});
+    await onConfigured?.({ reason: 'restored' }).catch(() => {});
     return record;
   };
 
@@ -1359,5 +1359,16 @@ export const createDeviceAccountKeyActivation = ({
     return task;
   };
 
-  return { read, activate, ensureConfigured, restoreExisting, refreshCatalog, captureConsumerOwner };
+  const hasProvisionedKey = async (input) => {
+    try {
+      const ctx = context(input);
+      const record = unsavedTests.get(ctx.receiptId) ?? await journal.read(ctx.storageId);
+      assertOwner(ctx, record);
+      return Boolean(record?.key && record.stage !== 'issue');
+    } catch {
+      return false;
+    }
+  };
+
+  return { read, activate, ensureConfigured, restoreExisting, hasProvisionedKey, refreshCatalog, captureConsumerOwner };
 };
