@@ -34,7 +34,7 @@ export const readBrowserPage = async (window, agentTab, run) => {
       if (seen.has(row[1])) return null;
       seen.add(row[1]);
       if (/\[(?:disabled|hidden)\]|password|密码|•••/i.test(line)) continue;
-      if (refs.size < 100) refs.set(row[1], { role: row[2], label: row[3], text: line.trim() });
+      if (refs.size < 180) refs.set(row[1], { role: row[2], label: row[3], text: line.trim() });
     }
     const rows = Array.from(refs.values(), (r) => r.text.slice(0, 180));
     const table = [address.origin + address.pathname, ...rows].join('\n');

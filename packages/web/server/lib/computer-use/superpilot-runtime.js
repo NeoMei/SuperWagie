@@ -2502,7 +2502,7 @@ export const createSuperPilotRuntime = ({
         cachedAuthorizedPlanner && cachedAuthorizedPlanner.keySig === keySig && (Date.now() - cachedAuthorizedPlanner.at < 300_000)
           ? cachedAuthorizedPlanner
           : null;
-      if (!rawCached && (resolvedSlot === 'intent' || resolvedSlot === 'grounder')) {
+      if (!rawCached && (resolvedSlot === 'intent' || resolvedSlot === 'grounder' || model !== 'gui-plus')) {
         rawCached = await discoverAuthorizedChatPlanner(deniedModels);
       }
       const cachedCandidate = pickSlotModel(rawCached);
@@ -3180,6 +3180,8 @@ export const createSuperPilotRuntime = ({
     let prevTargetSigs = new Set();
     let prevFocusedSig = '';
     let consecutiveClickSteps = 0;
+    let consecutiveNoopSteps = 0;
+    let browserRefVetoCount = 0;
     let openUrlFailCount = 0;
     const recentClickSpots = [];
     let keepHudAnnotationVisible = false;
@@ -3386,6 +3388,9 @@ export const createSuperPilotRuntime = ({
           if (consecutiveClickSteps >= 2) {
             diffNotes.push(`⚠️ 已连续执行 ${consecutiveClickSteps} 次点击但任务仍未完成（动态视频/网页动画可能导致像素误判变化）。请仔细重新核对最新截图与目标控件位置，切勿盲目重复点击同一处；必要时改用 target_desc+point 精定位、滚动或换用原生菜单/快捷键！`);
           }
+          if (consecutiveNoopSteps >= 1) {
+            diffNotes.push('⚠️ 上一步设了 done:false 却未给出任何有效动作（actions 为 none）！本轮必须立即输出具体执行动作（click / web_click / type_into / open_url 等），若任务已全部完成才设 done:true！');
+          }
         }
         await recovery.observe(prevClickStalled, targetWin);
         if (myRunToken !== activeLoopToken) break;
@@ -3470,6 +3475,7 @@ export const createSuperPilotRuntime = ({
         const useSystem2Thinking = Boolean(
           prevClickStalled
           || consecutiveClickSteps >= 2
+          || consecutiveNoopSteps >= 1
           || step >= 3
           || keepOcrNextStep
           || isFineEditGoal
@@ -3631,7 +3637,16 @@ export const createSuperPilotRuntime = ({
               : (plan.step_label || plan.thought || actType),
           ).slice(0, 44);
 
-          if (actType === 'none') continue;
+          if (actType === 'none') {
+            if (plan.done !== true) {
+              consecutiveNoopSteps += 1;
+              console.info(`[superpilot-act] step=${step} type=none noop_count=${consecutiveNoopSteps}`);
+              executedHistory.push(`${step}.未输出动作(actions=none)，请立即执行具体动作`);
+              reobserve = true;
+            }
+            continue;
+          }
+          consecutiveNoopSteps = 0;
 
           if (actType === 'menu' || actType === 'cua_menu') actType = 'click_menu';
           const destructiveCheck = isUnrequestedDestructiveAction({
@@ -3710,9 +3725,21 @@ export const createSuperPilotRuntime = ({
             break;
           }
           if (page && requiresBrowserRef(actType)) {
-            reobserve = true;
-            executedHistory.push(`${step}.网页须从当前引用表选择 @eN`);
-            break;
+            const isForegroundSameBrowserWindow =
+              agentTab == null
+              && !usingBgTarget
+              && Boolean(targetWin?.window_id)
+              && targetWin?.window_id === snap?.frontmost_window?.window_id;
+            browserRefVetoCount += 1;
+            if (isForegroundSameBrowserWindow && browserRefVetoCount >= 2) {
+              console.info(`[superpilot-act] step=${step} type=${actType} fallback=foreground_visual_after_ref_veto`);
+              visualFallback = true;
+            } else {
+              console.info(`[superpilot-act] step=${step} type=${actType} veto=requires_browser_ref count=${browserRefVetoCount}`);
+              reobserve = true;
+              executedHistory.push(`${step}.网页须从当前引用表选择 @eN`);
+              break;
+            }
           }
           const resolvedPt = resolveSomTargetOrPoint(act, somTargets, axElements, capW, capH, capX, capY, imageSize);
           if (!resolvedPt) {
@@ -3910,6 +3937,7 @@ export const createSuperPilotRuntime = ({
             const rep = await recovery.execute(executeWithPoliteMouseYield,
               { commands: [native], deterministic_only: true }, { click: prevStepWasClick, visible: !usingBgTarget });
             const out = rep?.outcomes?.[0];
+            console.info(`[superpilot-act] step=${step} type=${actType} via=native_ax ok=${Boolean(out?.ok)} id=${somTarget?.id ?? '-'} detail=${String(out?.detail || '').slice(0, 80)}`);
             reobserve = true;
             if (out?.ok) {
               mutatedUiThisTurn = true;
@@ -3938,6 +3966,7 @@ export const createSuperPilotRuntime = ({
                 detail: e?.message || String(e),
               }));
               const menuOk = Boolean(menuRep?.ok);
+              console.info(`[superpilot-act] step=${step} type=click_menu ok=${menuOk} menu="${menuPath.slice(0, 48)}" detail=${String(menuRep?.detail || '').slice(0, 60)}`);
               executedHistory.push(`${step}.click_menu(${menuPath}:${menuOk ? 'ok' : 'err'})`);
               pushFeedItem({
                 kind: 'action',
@@ -4297,7 +4326,7 @@ export const createSuperPilotRuntime = ({
                   const requested = actType === 'focus_window'
                     ? wins.find((w) => w.window_id === act.window_id)
                     : null;
-                  if (actType === 'focus_window' && out?.detail === 'cua_unavailable' && requested?.owner_name) {
+                  if (actType === 'focus_window' && ['cua_unavailable', 'cua_action_failed'].includes(out?.detail) && requested?.owner_name) {
                     const fallbackRep = await executeWithPoliteMouseYield({
                       commands: [`activate_app ${requested.owner_name}`],
                       deterministic_only: true,

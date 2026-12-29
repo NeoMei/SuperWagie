@@ -3026,7 +3026,7 @@ async function main(options = {}) {
         const grounderModel = (!rawGuiModel || /ocr/i.test(rawGuiModel))
           ? 'gui-plus'
           : rawGuiModel;
-        const cuaPlannerModel = managedModels?.computer_use_planner?.[0] || 'qwen3.8-max';
+        const cuaPlannerModel = managedModels?.computer_use_planner?.[0] || 'doubao-seed-2-2-turbo-261215';
         const asrModel = managedModels?.transcription?.[0] || sttBinding?.model || 'qwen3-asr-flash';
         const ttsModel = managedModels?.speech?.[0] || ttsBinding?.model || 'qwen3-tts-flash';
 

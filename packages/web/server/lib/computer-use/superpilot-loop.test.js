@@ -421,3 +421,17 @@ it('accepts short live steering corrections during execution while keeping ambie
   expect(hasComputerDirectedSignal('第二个', { interrupting: true })).toBe(true);
   expect(hasComputerDirectedSignal('比以前亮', { interrupting: true })).toBe(false);
 });
+
+it('recovers from a done:false noop turn and completes the concrete action on the next step', async () => {
+  const { actions, feed } = await simulate({
+    plans: [
+      { intent: 'execute', done: false, thought: '先分析按钮位置', actions: [{ type: 'none' }] },
+      { intent: 'execute', done: false, thought: '按 Tab 聚焦', actions: [{ type: 'press', keys: 'tab' }] },
+      done,
+    ],
+    frames: [frame(1), frame(2), frame(3), frame(4, [{ id: 3, label: 'Saved' }])],
+    verdict: { satisfied: true, source: 'ax', evidence: 'Saved' },
+  });
+  expect(actions).toEqual(['press tab']);
+  expect(feed.at(-1).ok).toBe(true);
+});
