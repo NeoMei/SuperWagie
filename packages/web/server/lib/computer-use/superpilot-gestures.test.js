@@ -70,6 +70,13 @@ it('checks the requested window and focused field after settling without taking 
   expect(await confirmInputTarget(rpc({ ax_elements: [] }), win, false)).toBe(true);
   const background = { using_background_target: true, target_window: win, frontmost_window: { pid: 1 } };
   expect(await confirmInputTarget(rpc(background), win, true, field)).toBe(true);
+  // Focusing a background window via physical click promotes that same (pid, window_id) to frontmost.
+  expect(await confirmInputTarget(rpc({ using_background_target: false, frontmost_window: win }), win, true, field)).toBe(true);
+  // Focusing an inner paragraph inside a multiline document container or auto-growing height on newline remains valid.
+  const docContainer = { editable: true, x: 140, y: 120, w: 640, h: 480 };
+  const innerLine = { editable: true, focused: true, x: 160, y: 210, w: 580, h: 26 };
+  expect(await confirmInputTarget(rpc({ ax_elements: [innerLine] }), win, false, docContainer)).toBe(true);
+  expect(await confirmInputTarget(rpc({ ax_elements: [{ ...focused, h: field.h + 24 }] }), win, false, field)).toBe(true);
   for (const change of [background, { target_pid: 1 }, { frontmost_window: { ...win, window_id: 7 } },
     { frontmost_window: { ...win, masked: true } }, { ax_elements: [] }, { ax_elements: [focused, focused] },
     { ax_elements: [{ ...focused, y: 250 }] }, { ax_elements: [{ ...focused, focused: false }] }]) {

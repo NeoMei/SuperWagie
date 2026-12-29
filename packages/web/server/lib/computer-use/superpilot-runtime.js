@@ -2506,7 +2506,7 @@ export const createSuperPilotRuntime = ({
         rawCached = await discoverAuthorizedChatPlanner(deniedModels);
       }
       const cachedCandidate = pickSlotModel(rawCached);
-      const activeCached = rawCached && cachedCandidate && !deniedModels.has(String(cachedCandidate).toLowerCase())
+      let activeCached = rawCached && cachedCandidate && !deniedModels.has(String(cachedCandidate).toLowerCase())
         ? rawCached
         : null;
 
@@ -2518,8 +2518,6 @@ export const createSuperPilotRuntime = ({
         : !textOnly;
       const applyModelToRequest = (targetModel, supportsImage) => {
         const disableThinking = !isThinkingSlot && modelSupportsDisabledThinking(targetModel);
-        const needsReasoning = !disableThinking && !textOnly
-          && /qwen3\.[5-9]|^qwen4|thinking|gui-plus-2026|^deepseek-flash|^kimi-k3|^k3(?:\.\d|-|$)|^kimi-for-coding|^glm-5|^minimax-m2/i.test(targetModel);
         reqBody.model = targetModel;
         if (modelRequiresDefaultTemperature(targetModel)) {
           delete reqBody.temperature;
@@ -2532,13 +2530,17 @@ export const createSuperPilotRuntime = ({
         } else {
           delete reqBody.thinking;
           if (/^(?:doubao-seed-2|coze-2)/i.test(targetModel)) {
-            reqBody.reasoning_effort = (!isThinkingSlot || /(?:turbo|lite)/i.test(targetModel)) ? 'none' : 'low';
+            reqBody.reasoning_effort = (!isThinkingSlot || /lite/i.test(targetModel)) ? 'none' : 'low';
           } else if (/^(?:qwen3\.[6-9]|qwen4)/i.test(targetModel)) {
             reqBody.reasoning_effort = 'low';
           } else {
             delete reqBody.reasoning_effort;
           }
         }
+        const needsReasoning = !disableThinking && !textOnly && (
+          reqBody.reasoning_effort === 'low'
+          || /qwen3\.[5-9]|^qwen4|thinking|gui-plus-2026|^deepseek-flash|^kimi-k3|^k3(?:\.\d|-|$)|^kimi-for-coding|^glm-5|^minimax-m2/i.test(targetModel)
+        );
         reqBody.max_tokens = textOnly
           ? maxTokens
           : !supportsImage
@@ -2583,6 +2585,7 @@ export const createSuperPilotRuntime = ({
         if (!discovered || !discovered.model) break;
         const nextModel = pickSlotModel(discovered);
         if (!nextModel || triedModels.has(String(nextModel).toLowerCase())) break;
+        activeCached = discovered;
         activeModel = nextModel;
         activeSupportsImage = pickSlotSupportsImage(discovered);
         triedModels.add(String(activeModel).toLowerCase());
@@ -2591,12 +2594,28 @@ export const createSuperPilotRuntime = ({
       }
 
       if (res.status === 402) {
-        for (const reducedTokens of [480, 360, 220, 140]) {
+        for (const reducedTokens of [360, 180]) {
           if (controller.signal.aborted || owner !== activeLoopToken || ownerGen !== chatGeneration) return null;
           if (reqBody.max_tokens <= reducedTokens) continue;
           reqBody.max_tokens = reducedTokens;
           res = await postChat();
           if (res.status !== 402) break;
+        }
+        // If the primary planner/thinking model still exceeds low remaining wallet headroom, try one final
+        // step-down to the lighter authorized multimodal grounder model (total attempts remain <= 5).
+        const budgetFallback = activeCached?.grounderModel || activeCached?.model || '';
+        if (
+          res.status === 402
+          && budgetFallback
+          && !triedModels.has(String(budgetFallback).toLowerCase())
+          && !deniedModels.has(String(budgetFallback).toLowerCase())
+        ) {
+          activeModel = budgetFallback;
+          activeSupportsImage = Boolean(activeCached?.grounderSupportsImage ?? activeCached?.supportsImage ?? activeSupportsImage);
+          triedModels.add(String(activeModel).toLowerCase());
+          applyModelToRequest(activeModel, activeSupportsImage);
+          reqBody.max_tokens = Math.min(reqBody.max_tokens, 320);
+          res = await postChat();
         }
       }
       if (res.status === 400 && (reqBody.temperature !== undefined || reqBody.thinking !== undefined)) {
@@ -3169,7 +3188,9 @@ export const createSuperPilotRuntime = ({
         env: { BSK_HOME: resolveBskHome(env), BSK_SCOPE: 'superpilot', BSK_SESSION: '', BSK_AUTO_START: '0' },
         timeout: 4000, maxBuffer: 256 * 1024, windowsHide: true, shell: false,
       });
-      return JSON.parse(stdout);
+      const rawOut = String(stdout || '').trim();
+      const jsonStart = rawOut.search(/[{[]/);
+      return JSON.parse(jsonStart >= 0 ? rawOut.slice(jsonStart) : rawOut);
     });
     let prevStepWasClick = false;
     let prevClickStalled = false;
@@ -3952,7 +3973,7 @@ export const createSuperPilotRuntime = ({
             pushFeedItem({ kind: 'action', role: 'assistant', lane: LANE_LABELS[out?.lane] || 'AX', ok: Boolean(out?.ok), text: stepLabel });
             break;
           }
-          if (['set_value', 'select'].includes(actType) || (!protectedAddress && somTarget?.element_token && actType === 'type_into')) {
+          if (['set_value', 'select'].includes(actType) || (!protectedAddress && somTarget?.element_token && somTarget?.editable && actType === 'type_into')) {
             executedHistory.push(`${step}.控件或值不可用，禁止覆盖原内容，请重新观察`);
             reobserve = true;
             break;
@@ -4079,10 +4100,10 @@ export const createSuperPilotRuntime = ({
             }
             if (!(await readyForInput(focusRep, somTarget))) break;
             const eolRep = await executeNormalized({ commands: ['hotkey command+right'], deterministic_only: true });
-            if (!(await readyForInput(eolRep, somTarget))) break;
+            if (!eolRep?.outcomes?.[0]?.ok) break;
             const nlRep = await executeNormalized({ commands: ['press return'], deterministic_only: true });
-            if (!(await readyForInput(nlRep, somTarget))) break;
-            const typeRep = await typeTextPreservingNewlines(payloadToAppend, { trailingEnter: Boolean(act.press_enter), field: somTarget });
+            if (!(await readyForInput(nlRep, null))) break;
+            const typeRep = await typeTextPreservingNewlines(payloadToAppend, { trailingEnter: Boolean(act.press_enter), field: null });
             if (!typeRep) break;
             const out = typeRep?.outcomes?.[0];
             executedHistory.push(`${step}.${stepLabel}${targetRefTag}(append_line:${out?.ok ? 'ok' : 'err'})`);
@@ -4459,6 +4480,13 @@ export const createSuperPilotRuntime = ({
           const verified = scoped && await verifyObservedGoal(goal, fresh, freshPage, requiredTab);
           if (myRunToken !== activeLoopToken) break;
           if (!verified) {
+            // If this turn ALSO executed a UI mutation (e.g. model bundled click + done:true in one step),
+            // give the loop one fresh planning observation on the post-action screen before declaring failure.
+            if (mutatedUiThisTurn && step < effectiveMaxSteps) {
+              console.info(`[superpilot-loop] step=${step} post_mutation_done_unverified -> reobserving next step`);
+              executedHistory.push(`${step}.动作已执行，继续根据新画面确认最终目标是否完成`);
+              continue;
+            }
             finalSummary = '当前画面无法确认全部目标已达成，已暂停，避免重复操作。';
             pushFeedItem({ kind: 'action', role: 'assistant', ok: false, text: finalSummary });
             break;
@@ -4488,7 +4516,9 @@ export const createSuperPilotRuntime = ({
       } else if (executedHistory.length > 0) {
         const fallbackDone = reachedDone
           ? `已完成 ${executedHistory.length} 步桌面操控。`
-          : `已尝试执行 ${executedHistory.length} 步（${executedHistory[executedHistory.length - 1]}），尚未确认最终完成态，请查看当前窗口或继续口述下一步。`;
+          : lastUniHubBillingError
+            ? `已执行 ${executedHistory.length} 步（${executedHistory[executedHistory.length - 1]}），后续校验因 ${lastUniHubBillingError}`
+            : `已尝试执行 ${executedHistory.length} 步（${executedHistory[executedHistory.length - 1]}），尚未确认最终完成态，请查看当前窗口或继续口述下一步。`;
         pushFeedItem({ kind: 'action', role: 'assistant', ok: reachedDone, text: fallbackDone });
         recordConversationTurn('assistant', fallbackDone);
         void maybeSpeakReply(
@@ -5149,8 +5179,13 @@ export const createSuperPilotRuntime = ({
     const isDslLine = isEarlyDslLine;
     const hasActionVerb = /(打开|启动|运行|唤起|关闭|退出|点击|点一下|双击|右击|滚动|往下|往上|向下|向上|输入|填写|搜索|新建|创建|发送|切换|放大|缩小|拖拽|画|圈|标)/.test(lower);
 
-    // 3. Coding / repository delegation intent
-    if (!isDslLine && /(写代码|改代码|仓库|分支|单测|重构|编译|提交|git\b|pr\b|修复.*文件)/i.test(lower)) {
+    // 3. Coding / repository delegation intent (never hijack GUI form submission / button clicks / search inputs!)
+    const hasExplicitGuiTarget = /(点击|点一下|点开|双击|右击|右键|输入框|搜索框|下拉框|填空|横线|按钮|菜单|弹窗|按回车|回车提交|提交按钮|提交表单|提交审核|提交订单|提交评论|提交申请)/.test(lower);
+    const isCodingDelegationIntent =
+      !isDslLine
+      && !hasExplicitGuiTarget
+      && /(写代码|改代码|代码仓库|git\s*仓库|当前仓库|git\s*分支|合并分支|切换分支|跑单测|运行单测|单测|重构|编译|提交代码|提交改动|git\b|提\s*pr\b|创建\s*pr\b|合并\s*pr\b|修复.*文件)/i.test(lower);
+    if (isCodingDelegationIntent) {
       await executeNormalized({ instruction: clean, delegate_workspace: true, deterministic_only: true });
       const msg = '已识别为工程研发任务，领航伴侣可将该任务直接填入犇马主会话由代码智能体执行：';
       recordConversationTurn('assistant', msg);
@@ -5212,7 +5247,11 @@ export const createSuperPilotRuntime = ({
       }
 
       const outcomes = Array.isArray(report?.outcomes) ? report.outcomes : [];
-      if (outcomes.length > 0) {
+      const allDeterministicOk = outcomes.length > 0 && outcomes.every((o) => Boolean(o?.ok));
+      const isExplicitDeterministicRefusal = outcomes.some((o) =>
+        String(o?.detail || '').startsWith('guide_mode_refusal'),
+      );
+      if (outcomes.length > 0 && (isDslLine || isExplicitDeterministicRefusal || allDeterministicOk)) {
         const firstOutcome = outcomes[0];
         const laneKey = report?.instant_matched ? 'instant' : (firstOutcome?.lane || 'cua_background');
         const laneLabel = LANE_LABELS[laneKey] || laneKey;

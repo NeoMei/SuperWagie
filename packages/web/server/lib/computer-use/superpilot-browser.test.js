@@ -66,4 +66,15 @@ describe('scoped BrowserSkill page', () => {
       expect(requiresBrowserRef(type)).toBe(false);
     }
   });
+
+  it('preserves StaticText and headings in page.table for verification without adding non-ref entries to refs', async () => {
+    const richSnap = {
+      tab_id: 21,
+      text: '@vom 1\nL1 page\n  RootWebArea "创作中心"\n  heading "播放量趋势"\n  StaticText "446"\n  @e1 button "内容管理"',
+    };
+    const page = await readBrowserPage(window, 21, async (args) => args[0] === 'tab' ? { tabs: [agent] } : richSnap);
+    expect(page.refs.size).toBe(1);
+    expect(page.table).toContain('StaticText "446"');
+    expect(page.table).toContain('heading "播放量趋势"');
+  });
 });

@@ -28,16 +28,31 @@ export const readBrowserPage = async (window, agentTab, run) => {
     if (after?.tab_id !== tab || after.url !== before.url || (snap.url != null && snap.url !== before.url)) return null;
     const refs = new Map();
     const seen = new Set();
+    const orderedRows = [];
+    let textRowCount = 0;
     for (const line of snap.text.split('\n')) {
-      const row = line.trim().match(/^(@e\d{1,10})\s+([\w-]+)(?:\s+"([^"]*)")?/);
-      if (!row) continue;
-      if (seen.has(row[1])) return null;
-      seen.add(row[1]);
-      if (/\[(?:disabled|hidden)\]|password|密码|•••/i.test(line)) continue;
-      if (refs.size < 180) refs.set(row[1], { role: row[2], label: row[3], text: line.trim() });
+      const trimmed = line.trim();
+      const row = trimmed.match(/^(@e\d{1,10})\s+([\w-]+)(?:\s+"([^"]*)")?/);
+      if (row) {
+        if (seen.has(row[1])) return null;
+        seen.add(row[1]);
+        if (/\[(?:disabled|hidden)\]|password|密码|•••/i.test(line)) continue;
+        if (refs.size < 180) {
+          refs.set(row[1], { role: row[2], label: row[3], text: trimmed });
+          orderedRows.push(trimmed.slice(0, 180));
+        }
+        continue;
+      }
+      if (
+        textRowCount < 60
+        && /^(?:RootWebArea|heading|StaticText)\s+"[^"]+"/.test(trimmed)
+        && !/password|密码|•••/i.test(trimmed)
+      ) {
+        textRowCount += 1;
+        orderedRows.push(trimmed.slice(0, 180));
+      }
     }
-    const rows = Array.from(refs.values(), (r) => r.text.slice(0, 180));
-    const table = [address.origin + address.pathname, ...rows].join('\n');
+    const table = [address.origin + address.pathname, ...orderedRows].join('\n');
     return refs.size ? { tab, url: before.url, refs, table } : null;
   } catch {
     return null;

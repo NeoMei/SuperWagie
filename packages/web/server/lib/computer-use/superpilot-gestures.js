@@ -81,13 +81,24 @@ export const confirmInputTarget = async (rpc, win, background, field) => {
   const checkField = field?.editable === true;
   const state = await rpc('pilot.inspect_screen', {
     include_jpeg_b64: false, include_ax: checkField, prefer_target_window: background,
-  }, 850).catch(() => null);
-  const actual = windowRef(background ? state?.target_window : state?.frontmost_window);
+  }, checkField ? 2200 : 1200).catch(() => null);
+  // Physical focus clicks on a background target window often promote that exact window to frontmost.
+  const promotedToFront = Boolean(background && state?.using_background_target === false);
+  const actual = windowRef((background && !promotedToFront) ? state?.target_window : state?.frontmost_window);
   if (!actual || actual.pid !== expected.pid || actual.window_id !== expected.window_id
-      || state.target_pid !== expected.pid || state.using_background_target !== background) return false;
+      || state.target_pid !== expected.pid
+      || (!background && state.using_background_target !== false)) return false;
   if (!checkField) return true;
   if (!Array.isArray(state.ax_elements)) return false;
   const focused = state.ax_elements.filter((el) => el?.focused && el.editable);
-  return focused.length === 1 && ['x', 'y', 'w', 'h'].every((k) =>
-    Number.isFinite(field[k]) && Number.isFinite(focused[0][k]) && Math.abs(field[k] - focused[0][k]) <= 2);
+  if (focused.length !== 1) return false;
+  const f = focused[0];
+  if (!['x', 'y', 'w', 'h'].every((k) => Number.isFinite(field[k]) && Number.isFinite(f[k]))) return false;
+  const sameOriginAndWidth = Math.abs(field.x - f.x) <= 6 && Math.abs(field.y - f.y) <= 6 && Math.abs(field.w - f.w) <= 8;
+  const exactOrAutoGrownBox = sameOriginAndWidth && f.h >= field.h - 6 && f.h <= field.h + 240;
+  const childInsideContainer = field.w >= 120 && field.h >= 60
+    && f.x >= field.x - 6 && f.y >= field.y - 6
+    && (f.x + f.w) <= (field.x + field.w + 6)
+    && (f.y + f.h) <= (field.y + field.h + 6);
+  return exactOrAutoGrownBox || childInsideContainer;
 };

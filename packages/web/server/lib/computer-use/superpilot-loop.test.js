@@ -435,3 +435,218 @@ it('recovers from a done:false noop turn and completes the concrete action on th
   expect(actions).toEqual(['press tab']);
   expect(feed.at(-1).ok).toBe(true);
 });
+
+it('re-observes instead of failing on step 1 when a model bundles a mutating action with done:true', async () => {
+  const { actions, feed, reads } = await simulate({
+    plans: [
+      { intent: 'execute', done: true, thought: '点击保存并结束', actions: [{ type: 'press', keys: 'tab' }], reply: '提前声称完成' },
+      done,
+    ],
+    // Frame 2 is after the press (say dialog window_id changed from 3 to 9 so freshGoalFrame is false on step 1),
+    // then step 2 observes window 9 cleanly as snap and frame 4 verifies window 9!
+    frames: [
+      frame(1),
+      { ...frame(2), target_window: { ...win, window_id: 9 }, active_windows: [{ ...win, window_id: 9 }] },
+      { ...frame(3, [{ id: 3, label: 'Saved' }]), target_window: { ...win, window_id: 9 }, active_windows: [{ ...win, window_id: 9 }] },
+      { ...frame(4, [{ id: 3, label: 'Saved' }]), target_window: { ...win, window_id: 9 }, active_windows: [{ ...win, window_id: 9 }] },
+    ],
+    verdict: { satisfied: true, source: 'ax', evidence: 'Saved' },
+  });
+  expect(actions).toEqual(['press tab']);
+  expect(reads).toBe(4);
+  expect(feed.at(-1).ok).toBe(true);
+  expect(feed.at(-1).text).toBe(done.reply);
+});
+
+it('falls through to the visual closed loop when a deterministic app-open guess fails (e.g. 打开内容管理)', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'sp-fallthrough-'));
+  const bin = path.join(dir, 'superpilot');
+  writeFileSync(bin, '');
+  chmodSync(bin, 0o700);
+  const executedCommands = [];
+  let reads = 0;
+  let turns = 0;
+  let connected = true;
+  const frames = [
+    frame(1, [{ id: 7, label: '内容管理', role: 'AXButton', cx: 170, cy: 238, nx: 170, ny: 238 }]),
+    frame(2, [{ id: 8, label: '稿件管理', role: 'AXStaticText', cx: 340, cy: 175, nx: 340, ny: 175 }]),
+    frame(3, [{ id: 8, label: '稿件管理', role: 'AXStaticText', cx: 340, cy: 175, nx: 340, ny: 175 }]),
+  ];
+  const plans = [
+    { intent: 'execute', done: false, thought: '点击左侧内容管理菜单', actions: [{ type: 'click', target_id: 7 }] },
+    { intent: 'execute', done: true, actions: [{ type: 'none' }], reply: '已打开内容管理' },
+  ];
+  const runtime = createSuperPilotRuntime({
+    platform: 'darwin',
+    openchamberDataDir: dir,
+    env: {
+      OPENCHAMBER_RUNTIME: 'desktop',
+      OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir,
+      SUPERPILOT_HUD_DISABLED: '1',
+      SUPERPILOT_TTS_DISABLED: '1',
+    },
+    connect: () => {
+      const stream = new EventEmitter();
+      stream.setTimeout = stream.end = stream.destroy = () => {};
+      stream.write = (line) => {
+        const { method, params } = JSON.parse(line);
+        let result = { ok: true };
+        if (method === 'pilot.shutdown') connected = false;
+        if (method === 'pilot.status') result = { ok: true, mode: 'smart_hybrid' };
+        if (method === 'pilot.inspect_screen') result = frames[reads++] ?? frames.at(-1);
+        if (method === 'pilot.wait_for_ui_idle') result = { idle: true };
+        if (method === 'pilot.execute') {
+          if (params.utterance) {
+            result = {
+              instant_matched: true,
+              outcomes: [{ ok: false, lane: 'instant', detail: '未找到名为「内容管理」的应用' }],
+            };
+          } else if (Array.isArray(params.commands)) {
+            executedCommands.push(...params.commands);
+            result = { outcomes: [{ ok: true, lane: 'cua_foreground' }] };
+          }
+        }
+        stream.emit('data', JSON.stringify({ result }) + '\n');
+      };
+      queueMicrotask(() => stream.emit(connected ? 'connect' : 'error'));
+      return stream;
+    },
+    spawnImpl: () => { throw new Error('No subprocesses in simulation'); },
+    resolveUniHubBinding: async () => ({ baseUrl: 'https://unihub.invalid/v1', apiKey: 'fixture' }),
+    fetchImpl: async (_, opts) => {
+      const { messages } = JSON.parse(opts.body);
+      const payload = messages[0].content.startsWith('SuperPilot assertion')
+        ? { satisfied: true, source: 'ax', evidence: '稿件管理' }
+        : plans[turns++];
+      return Response.json({ choices: [{ message: { content: JSON.stringify(payload || {}) } }] });
+    },
+  });
+  try {
+    const { feed } = await runtime.sendChat({ text: '打开内容管理', attachScreen: false });
+    expect(executedCommands.some((cmd) => cmd.startsWith('click '))).toBe(true);
+    expect(feed.at(-1).ok).toBe(true);
+    expect(feed.at(-1).text).toBe('已打开内容管理');
+  } finally {
+    await runtime.stopDaemon();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('falls back to click-and-type when type_into targets a non-editable custom AX element_token', async () => {
+  const liveMeta = { frontmost_window: win, target_pid: win.pid, using_background_target: false };
+  const { actions, feed } = await simulate({
+    plans: [
+      {
+        intent: 'execute',
+        done: false,
+        thought: '点击自定义搜索框并输入测试标题',
+        actions: [{ type: 'type_into', target_id: 5, text: 'Hello', press_enter: true }],
+      },
+      done,
+    ],
+    frames: [
+      {
+        ...frame(1, [{
+          id: 5,
+          label: '搜索稿件',
+          role: 'AXGroup',
+          element_token: 'tok-custom-box',
+          editable: false,
+          cx: 520,
+          cy: 138,
+          nx: 520,
+          ny: 138,
+        }]),
+        ...liveMeta,
+      },
+      // Metadata checks consumed by confirmInputTarget (after click, and before trailing press_enter):
+      { ok: true, metadata_only: true, ...liveMeta },
+      { ok: true, metadata_only: true, ...liveMeta },
+      { ...frame(2, [{ id: 3, label: 'Saved' }]), ...liveMeta },
+      { ...frame(3, [{ id: 3, label: 'Saved' }]), ...liveMeta },
+    ],
+    verdict: { satisfied: true, source: 'ax', evidence: 'Saved' },
+  });
+  expect(actions.some((cmd) => cmd.startsWith('set_value '))).toBe(false);
+  expect(actions.some((cmd) => cmd.startsWith('click '))).toBe(true);
+  expect(actions.some((cmd) => cmd.startsWith('type '))).toBe(true);
+  expect(actions.includes('press return')).toBe(true);
+  expect(feed.at(-1).ok).toBe(true);
+});
+
+it('does not hijack GUI form/search submission phrases containing 提交 into coding workspace delegation', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'sp-submit-'));
+  const bin = path.join(dir, 'superpilot');
+  writeFileSync(bin, '');
+  chmodSync(bin, 0o700);
+  const delegated = [];
+  const executed = [];
+  let reads = 0;
+  let turns = 0;
+  let connected = true;
+  const frames = [
+    frame(1, [{ id: 4, label: '提交审核', role: 'AXButton', cx: 240, cy: 180, nx: 240, ny: 180 }]),
+    frame(2, [{ id: 9, label: '审核已受理', role: 'AXStaticText', cx: 240, cy: 180, nx: 240, ny: 180 }]),
+    frame(3, [{ id: 9, label: '审核已受理', role: 'AXStaticText', cx: 240, cy: 180, nx: 240, ny: 180 }]),
+  ];
+  const plans = [
+    { intent: 'execute', done: false, thought: '点击提交审核按钮', actions: [{ type: 'click', target_id: 4 }] },
+    { intent: 'execute', done: true, actions: [{ type: 'none' }], reply: '已完成提交' },
+  ];
+  const runtime = createSuperPilotRuntime({
+    platform: 'darwin',
+    openchamberDataDir: dir,
+    env: {
+      OPENCHAMBER_RUNTIME: 'desktop',
+      OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir,
+      SUPERPILOT_HUD_DISABLED: '1',
+      SUPERPILOT_TTS_DISABLED: '1',
+    },
+    connect: () => {
+      const stream = new EventEmitter();
+      stream.setTimeout = stream.end = stream.destroy = () => {};
+      stream.write = (line) => {
+        const { method, params } = JSON.parse(line);
+        let result = { ok: true };
+        if (method === 'pilot.shutdown') connected = false;
+        if (method === 'pilot.status') result = { ok: true, mode: 'smart_hybrid' };
+        if (method === 'pilot.inspect_screen') result = frames[reads++] ?? frames.at(-1);
+        if (method === 'pilot.wait_for_ui_idle') result = { idle: true };
+        if (method === 'pilot.execute') {
+          if (params.delegate_workspace) delegated.push(params.instruction);
+          if (Array.isArray(params.commands)) {
+            if (params.commands[0]?.startsWith('delegate_workspace')) delegated.push(params.commands[0]);
+            else executed.push(...params.commands);
+          }
+          result = { outcomes: params.commands ? [{ ok: true, lane: 'cua_foreground' }] : [] };
+        }
+        stream.emit('data', JSON.stringify({ result }) + '\n');
+      };
+      queueMicrotask(() => stream.emit(connected ? 'connect' : 'error'));
+      return stream;
+    },
+    spawnImpl: () => { throw new Error('No subprocesses in simulation'); },
+    resolveUniHubBinding: async () => ({ baseUrl: 'https://unihub.invalid/v1', apiKey: 'fixture' }),
+    fetchImpl: async (_, opts) => {
+      const { messages } = JSON.parse(opts.body);
+      const payload = messages[0].content.startsWith('SuperPilot assertion')
+        ? { satisfied: true, source: 'ax', evidence: '审核已受理' }
+        : plans[turns++];
+      return Response.json({ choices: [{ message: { content: JSON.stringify(payload || {}) } }] });
+    },
+  });
+  try {
+    const guiRes = await runtime.sendChat({ text: '点击页面上的提交审核按钮并按回车提交', attachScreen: false });
+    expect(delegated).toHaveLength(0);
+    expect(executed.some((c) => c.startsWith('click '))).toBe(true);
+    expect(guiRes.feed.at(-1).kind).not.toBe('workspace');
+    expect(guiRes.feed.at(-1).ok).toBe(true);
+
+    const codeRes = await runtime.sendChat({ text: '帮我写代码修复 login.ts 文件并跑单测', attachScreen: false });
+    expect(codeRes.feed.at(-1).kind).toBe('workspace');
+    expect(delegated.length).toBeGreaterThan(0);
+  } finally {
+    await runtime.stopDaemon();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
