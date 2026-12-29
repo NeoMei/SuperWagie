@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.8.10 · 24 December 2026</p>
+    <p class="lead">Current stable release 2.8.26 · 29 December 2026</p>
+    <h2>2.8.26 · Free model fallback, automatic post-checkout model setup, and realtime refresh</h2>
+    <ul>
+      <li>Free and unprovisioned accounts automatically fall back to built-in free models on startup, including when no default model is saved or a stale <code>superwagie/*</code> configuration remains from another account, while preserving BYOK providers.</li>
+      <li>Personal accounts automatically provision their API key and configure models immediately upon checkout without opening the API Keys page; enterprise orders still wait for seat fulfillment before provisioning.</li>
+      <li>The server broadcasts a real-time refresh event when model configuration finishes or updates, so open windows and the account dialog update available models and defaults automatically.</li>
+      <li>The Apple silicon macOS package is signed with a Developer ID certificate (<code>QUUKK LLC.</code>, <code>UJ9QW86MZ3</code>) and notarized by Apple. The Windows x64 installer and app executable are formally signed via Certum SimplySign with an RFC 3161 timestamp.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.26">View the full 2.8.26 release information</a> (releases 2.8.11–2.8.25 are listed on <a href="https://github.com/NeoMei/SuperWagie/releases">GitHub Releases</a>)</p>
     <h2>2.8.10 · Multi-machine selection, cross-machine session move, remote dispatch, and realtime Xuangene delivery</h2>
     <ul>
       <li>Added a machine picker to the new-session draft composer with Least busy machine, This computer, and online remote computers. Switching machines keeps the draft text intact and immediately updates the project and branch selectors for the target machine.</li>

@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>更新说明</h1>
-    <p class="lead">当前正式版本 2.8.10 · 2026年12月24日</p>
+    <p class="lead">当前正式版本 2.8.26 · 2026年12月29日</p>
+    <h2>2.8.26 · 免费版自动选用内嵌免费模型、个人账户充值后自动配置与实时刷新</h2>
+    <ul>
+      <li>免费或未充值账户启动时自动选中内嵌免费模型，解决默认模型为空或本机残留其他账号 <code>superwagie/*</code> 配置时无模型可用的问题，并保留用户自带模型配置。</li>
+      <li>个人账户完成购买或充值后立即自动签发密钥并配置模型与默认设置，无需再手动点击 API Keys 页面；企业账户新订单仍等待席位发放完成后自动配置。</li>
+      <li>服务端在模型配置完成或目录更新时推送实时事件，账户弹窗与主界面自动刷新可用模型列表与默认选择。</li>
+      <li>Apple 芯片版 macOS 安装包已使用 Developer ID 证书（<code>QUUKK LLC.</code>，<code>UJ9QW86MZ3</code>）签名并通过 Apple 公证。Windows x64 安装包与主程序已通过 Certum SimplySign 正式签名并附带 RFC 3161 时间戳。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.26">查看 2.8.26 的完整发布信息</a>（历史版本 2.8.11–2.8.25 见 <a href="https://github.com/NeoMei/SuperWagie/releases">GitHub Releases</a>）</p>
     <h2>2.8.10 · 多机器会话选择、跨机迁移、远程调度与玄机任务状态实时投递</h2>
     <ul>
       <li>新建会话草稿栏新增机器选择器，支持在「最空闲的机器」、「这台电脑」与在线远程电脑之间直接切换；切换机器时保留已输入的草稿正文，并立即切换为目标机器的项目与分支列表。</li>
