@@ -1,6 +1,6 @@
 import { createTrajectory } from './superpilot-trajectory.js';
 import { confirmInputTarget, desktopActions, desktopCommand, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
-import { createHybridRecovery, nativeCommand, resolveTargetRef } from './superpilot-native.js';
+import { affirmativeGoal, createHybridRecovery, nativeCommand, resolveTargetRef } from './superpilot-native.js';
 import { canRetryBrowserVisually, checkedBrowserCommand, readBrowserPage, requiresBrowserRef } from './superpilot-browser.js';
 import { requestedTool, runApprovedTool } from './superpilot-tools.js';
 import { speculate } from './superpilot-batch.js';
@@ -610,15 +610,7 @@ export const isUnrequestedDestructiveAction = ({
   stepLabel = '',
   thought = '',
 } = {}) => {
-  const goalStr = String(goal || '');
-  // Negations and quoted text are not permission to erase the user's work.
-  // Strip negated clauses per-clause so compound instructions like
-  // "把第二行删掉，不要删除第一行" still authorize the requested deletion!
-  const unquoted = goalStr.replace(/“[^”]*”|「[^」]*」|"[^"]*"|‘[^’]*’|'[^']*'/g, '');
-  const affirmativeRequest = unquoted.replace(
-    /(?:不要|不许|不能|别|禁止|不准|切勿|请勿|不得|无需|不用|不想|不可以|不需要|不应|不必|不再|勿)[^，。！？；,!?;]{0,20}(?:删(?:除|掉)?|清空|清除|去掉|移除|退格|剪切|抹掉|擦掉|覆盖|替换|全选|改成)|\b(?:do not|don't|never)\b[^,.!?;]{0,28}\b(?:delete|remove|erase|clear|backspace|replace)\b/gi,
-    ' ',
-  );
+  const affirmativeRequest = affirmativeGoal(goal);
   const userExplicitlyAskedDestructive =
     /(删|删除|删掉|去掉|抹掉|擦掉|移除|移到废纸篓|移入回收站|清空|清除|全选|剪切|退格|回退|按删除键|改成|替换|\bdelete\b|\bremove\b|\bbackspace\b|\bcmd\+a\b|\bctrl\+a\b|\bcmd\+x\b)/i.test(affirmativeRequest);
   if (userExplicitlyAskedDestructive) {
@@ -4058,12 +4050,13 @@ export const createSuperPilotRuntime = ({
                 || somTarget?.role === 'SearchInput'
                 || /^(?:无标题|未命名|Untitled)/i.test(curVal)
                 || /(?:改成|改为|换成|替换|覆盖|重写|清空|删除|删掉|修改|\b(?:replace|overwrite|clear|change)\b)/i.test(
-                  String(goal || '').replace(/“[^”]*”|「[^」]*」|"[^"]*"|‘[^’]*’|'[^']*'/g, ''),
+                  affirmativeGoal(goal),
                 );
-              const shouldReplaceSingleLine =
+              const appendOnly = /追加|补充|附加|\bappend\b/i.test(affirmativeGoal(goal)) && Boolean(curVal);
+              const shouldReplaceSingleLine = !appendOnly && (
                 (Boolean(act.replace || act.replace_line) && goalAllowsOverwrite)
                 || isBrowserAddrBar
-                || (isSingleLineTarget && /^(?:无标题|未命名|Untitled)/i.test(curVal));
+                || (isSingleLineTarget && /^(?:无标题|未命名|Untitled)/i.test(curVal)));
 
               lastGroundedTarget = {
                 x: px,
@@ -4095,6 +4088,10 @@ export const createSuperPilotRuntime = ({
               }
               const focusField = somTarget || { editable: false, cx: px, cy: py };
               if (!(await readyForInput(focusRep, focusField))) break;
+              if (appendOnly && isSingleLineTarget) {
+                const end = await executeNormalized({ commands: ['hotkey command+right'], deterministic_only: true });
+                if (!(await readyForInput(end, focusField))) break;
+              }
               const payloadToType = isBrowserAddrBar ? (resolveSpokenUrlTarget(act.text) || act.text) : act.text;
               const typeRep = await typeTextPreservingNewlines(payloadToType, {
                 field: focusField,

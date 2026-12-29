@@ -18,6 +18,13 @@ export const resolveTargetRef = (act, targets) => {
   return { visual: false, target };
 };
 
+// Keep negation scoped to its clause, including repeated verbs and long objects.
+export const affirmativeGoal = (goal) => String(goal || '')
+  .replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|‘[^’]*’|(?<!\w)'[^']*'|\x60[^\x60]*\x60/g, ' ')
+  .split(/[，。！？；,!?;\n]|但是|不过|而是|但|\bbut\b/i)
+  .map((part) => part.split(/不要|不许|不能|别(?!字)|禁止|不准|切勿|请勿|不得|无需|不用|不想|不可以|不需要|不应|不必|不再|勿|避免|不(?=删|清空|覆盖|替换|移除|退格|剪切|改成|清除)|\b(?:do\s+not|don['’]t|never|without|avoid)\b/i)[0])
+  .join(' ');
+
 export const nativeCommand = (act, target, win, goal) => {
   if (!clicks.has(act.type) && !writes.has(act.type)) return null;
   if (!target?.element_token || target.enabled === false || target.masked) return null;
@@ -33,8 +40,10 @@ export const nativeCommand = (act, target, win, goal) => {
     if (select && !/^(AXPopUpButton|AXComboBox|AXMenuButton)$/.test(identity.role)) return null;
     if (!select && !target.editable) return null;
     const existing = String(target.value || '').trim();
-    const mayReplace = !existing || target.role === 'SearchInput'
-      || /(?:改成|替换|覆盖|重写|replace|overwrite)/i.test(goal);
+    const request = affirmativeGoal(goal);
+    const appendOnly = /追加|补充|附加|\bappend\b/i.test(request);
+    const mayReplace = !existing || (!appendOnly && (target.role === 'SearchInput'
+      || /(?:改成|替换|覆盖|重写|replace|overwrite)/i.test(request)));
     if (!select && act.type === 'set_value' && !mayReplace) return null;
     const replace = mayReplace && (act.type === 'set_value' || act.replace || target.single_line);
     steps.push({ ...identity, op: select ? 'select' : (replace ? 'set_value' : 'insert'), value: value.data });

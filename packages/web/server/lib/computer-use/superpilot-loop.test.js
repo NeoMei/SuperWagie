@@ -868,7 +868,7 @@ it('aborts typing on a non-editable visual target when a distant native AX input
 it('aborts backspace when double-click selects an unexpected word or zero characters', async () => {
   const liveMeta = { frontmost_window: win, target_pid: win.pid, using_background_target: false };
   const area = { id: 7, role: 'TextArea', editable: true, single_line: false, x: 160, y: 140, w: 420, h: 160, cx: 280, cy: 190, nx: 280, ny: 190 };
-  for (const badSelection of [{ selected_len: 0, selected_text: '' }, { selected_len: 5, selected_text: 'ALPHA' }]) {
+  for (const badSelection of [{ selected_len: 0, selected_text: '' }, { selected_len: 5, selected_text: 'ALPHA' }, { selected_text: 'BRAVO\nCHARLIE' }]) {
     const { actions, feed } = await simulate({
       goal: '只删除单词 BRAVO，不要删除 ALPHA',
       plans: [{
@@ -888,11 +888,11 @@ it('aborts backspace when double-click selects an unexpected word or zero charac
   }
 });
 
-it('refuses triple-click overwrite on a non-empty single-line field when the goal only asks to append', async () => {
+it.each(['在项目名称后面补充“二期”', '追加“二期”，不要覆盖原文'])('protects existing input for %s', async (goal) => {
   const liveMeta = { frontmost_window: win, target_pid: win.pid, using_background_target: false };
   const input = { id: 4, role: 'Input', editable: true, single_line: true, value: '项目A', x: 160, y: 140, w: 260, h: 32, cx: 290, cy: 156, nx: 290, ny: 156 };
   const { actions } = await simulate({
-    goal: '在项目名称后面补充“二期”',
+    goal,
     plans: [{
       intent: 'execute',
       done: false,
@@ -901,11 +901,12 @@ it('refuses triple-click overwrite on a non-empty single-line field when the goa
     frames: [
       { ...frame(1, [input]), ...liveMeta },
       { ok: true, metadata_only: true, ...liveMeta, ax_elements: [{ ...input, focused: true }] },
+      { ok: true, metadata_only: true, ...liveMeta, ax_elements: [{ ...input, focused: true }] },
       { ...frame(2, [{ ...input, value: '项目A二期' }, { id: 9, label: '项目A二期', cx: 290, cy: 200 }]), ...liveMeta },
       { ...frame(3, [{ ...input, value: '项目A二期' }, { id: 9, label: '项目A二期', cx: 290, cy: 200 }]), ...liveMeta },
     ],
     verdict: { satisfied: true, source: 'ax', evidence: '项目A二期' },
   });
-  expect(actions[0]).toBe('click 290 156 left');
+  expect(actions.slice(0, 2)).toEqual(['click 290 156 left', 'hotkey command+right']);
   expect(actions.some((c) => c.startsWith('triple_click'))).toBe(false);
 });

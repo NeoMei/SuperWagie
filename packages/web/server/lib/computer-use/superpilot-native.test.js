@@ -112,3 +112,11 @@ it('blocks a disabled or masked reference even when the action supplies fallback
     expect(nativeCommand(action, field, window, 'click')).toBeNull();
   }
 });
+
+it.each(['追加二期，不要覆盖', '补充“替换”', '不替换正文', 'append without overwrite'])(
+  'does not authorize AX overwrite for %s', (goal) => {
+    const field = { ...target, value: 'old' };
+    expect(nativeCommand({ type: 'set_value', value: 'new' }, field, window, goal)).toBeNull();
+    expect(nativeCommand({ type: 'type_into', text: 'new', replace: true }, field, window, goal)).toContain('"op":"insert"');
+  },
+);
