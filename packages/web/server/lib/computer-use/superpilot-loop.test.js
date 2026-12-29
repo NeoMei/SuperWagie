@@ -913,3 +913,17 @@ it.each(['在项目名称后面补充“二期”', '追加“二期”，不要
   expect(actions.slice(0, 2)).toEqual(['click 290 156 left', 'hotkey command+right']);
   expect(actions.some((c) => c.startsWith('triple_click'))).toBe(false);
 });
+
+it.each(['type', 'type_into'])('moves to the end before a %s append and rechecks focus', async (type) => {
+  const meta = { frontmost_window: win, target_pid: win.pid, using_background_target: false };
+  const input = { id: 4, role: 'Input', editable: true, focused: true, single_line: true, value: 'long input',
+    x: 160, y: 140, w: 260, h: 32, cx: 290, cy: 156, nx: 290, ny: 156 };
+  const focused = { ok: true, metadata_only: true, ...meta, ax_elements: [input] };
+  const { actions } = await simulate({
+    goal: '在原有名称后面追加二期，不要清空原文',
+    plans: [{ done: false, actions: [{ type, text: '二期', point: type === 'type_into' ? [290, 156] : undefined }] }],
+    frames: [{ ...frame(1, [input]), ...meta }, focused, { ...focused, ax_elements: [{ ...input, y: 500 }] }],
+  });
+  expect(actions.at(-1)).toBe('hotkey command+right');
+  expect(actions.some(cmd => cmd.startsWith('type '))).toBe(false);
+});

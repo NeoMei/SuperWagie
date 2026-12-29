@@ -3648,6 +3648,13 @@ export const createSuperPilotRuntime = ({
           return false;
         };
 
+        const appendRequested = /追加|补充|附加|\bappend\b/i.test(affirmativeGoal(goal));
+        const moveToAppendPosition = async (field) => {
+          if (!appendRequested || !field?.single_line) return true;
+          const end = await executeNormalized({ commands: ['hotkey command+right'], deterministic_only: true });
+          return readyForInput(end, field);
+        };
+
         const typeTextPreservingNewlines = async (rawText, { trailingEnter = false, field } = {}) => {
           const commands = [];
           for (const [index, line] of String(rawText).split(/\r?\n|↵/).entries()) {
@@ -4070,8 +4077,7 @@ export const createSuperPilotRuntime = ({
                 || /(?:改成|改为|换成|替换|覆盖|重写|清空|删除|删掉|修改|\b(?:replace|overwrite|clear|change)\b)/i.test(
                   affirmativeGoal(goal),
                 );
-              const appendOnly = /追加|补充|附加|\bappend\b/i.test(affirmativeGoal(goal)) && Boolean(curVal);
-              const shouldReplaceSingleLine = !appendOnly && (
+              const shouldReplaceSingleLine = !appendRequested && (
                 (Boolean(act.replace || act.replace_line) && goalAllowsOverwrite)
                 || isBrowserAddrBar
                 || (isSingleLineTarget && /^(?:无标题|未命名|Untitled)/i.test(curVal)));
@@ -4104,12 +4110,13 @@ export const createSuperPilotRuntime = ({
                 stoppedLoopEarly = true;
                 break;
               }
-              const focusField = somTarget || { editable: false, cx: px, cy: py };
+              const atPoint = appendRequested && !somTarget?.editable
+                ? somTargets.filter((el) => el.editable && el.single_line && px >= el.x && px <= el.x + el.w
+                  && py >= el.y && py <= el.y + el.h)
+                : [];
+              const focusField = atPoint.length === 1 ? atPoint[0] : somTarget || { editable: false, cx: px, cy: py };
               if (!(await readyForInput(focusRep, focusField))) break;
-              if (appendOnly && isSingleLineTarget) {
-                const end = await executeNormalized({ commands: ['hotkey command+right'], deterministic_only: true });
-                if (!(await readyForInput(end, focusField))) break;
-              }
+              if (!(await moveToAppendPosition(focusField))) break;
               const payloadToType = isBrowserAddrBar ? (resolveSpokenUrlTarget(act.text) || act.text) : act.text;
               const typeRep = await typeTextPreservingNewlines(payloadToType, {
                 field: focusField,
@@ -4316,6 +4323,7 @@ export const createSuperPilotRuntime = ({
                 break;
               }
               mutatedUiThisTurn = true;
+              if (!(await moveToAppendPosition(focusedNow))) break;
               const typeRep = await typeTextPreservingNewlines(act.text, {
                 field: focusedNow,
                 trailingEnter: Boolean(act.press_enter),
