@@ -678,6 +678,33 @@ it('does not accept a quoted trigger as evidence of a fabricated result', async 
   }
 });
 
+const area = { id: 7, role: 'Input', editable: true, single_line: false, label: 'Body',
+  x: 20, y: 20, w: 360, h: 120, cx: 200, cy: 80, focused: true };
+const editFrame = (id, field = area) => ({
+  ...frame(id, [field]), frontmost_window: win, using_background_target: false,
+  target_pid: win.pid, ax_elements: [field],
+});
+
+it.each([2, 3])('stops appending on sibling focus switch at inspection %i', async (lost) => {
+  const { actions } = await simulate({
+    plans: [{ done: false, actions: [{ type: 'append_line', target_id: 7, text: 'Private' }] }],
+    frames: [1, 2, 3, 4, 5].map(i => editFrame(i, i > lost ? { ...area, y: 400 } : area)),
+  });
+  expect(actions).toContain('hotkey command+right');
+  expect(actions.includes('press return')).toBe(lost === 3);
+  expect(actions.some(a => a.startsWith('type '))).toBe(false);
+});
+
+it('selects rather than blindly erasing multiple characters in a short multiline field', async () => {
+  const { actions } = await simulate({
+    goal: '删除当前输入框的三个字',
+    plans: [{ done: false, actions: [{ type: 'delete_text', mode: 'chars', target_id: 7, count: 3 }] }],
+    frames: [1, 2, 3].map(i => editFrame(i, { ...area, h: 80 })),
+  });
+  expect(actions[0]).toMatch(/^click /);
+  expect(actions.slice(1)).toEqual(Array(3).fill('hotkey shift+left'));
+});
+
 it('suppresses synthesis, billing and playback even on explicit TTS when disabled', async () => {
   expect((await simulate({ probeTts: true })).calls).toEqual([]);
 });

@@ -540,6 +540,10 @@ export const readNormalizedPoint = (obj, imageSize = null) => {
   return null;
 };
 
+// Normalized 1000 is inclusive, but screen and ROI bounds are half-open.
+const capturePixel = (origin, span, normalized) =>
+  Math.min(Math.ceil(origin + span) - 1, Math.round(origin + (normalized / 1000) * span));
+
 export const resolvePointWithAxSnap = (
   obj,
   axElements,
@@ -553,8 +557,8 @@ export const resolvePointWithAxSnap = (
   const normPt = readNormalizedPoint(obj, imageSize);
   const visPt = normPt
     ? {
-        cx: Math.round(captureOriginX + (normPt.nx / 1000) * captureW),
-        cy: Math.round(captureOriginY + (normPt.ny / 1000) * captureH),
+        cx: capturePixel(captureOriginX, captureW, normPt.nx),
+        cy: capturePixel(captureOriginY, captureH, normPt.ny),
         nx: normPt.nx,
         ny: normPt.ny,
       }
@@ -607,8 +611,11 @@ export const isUnrequestedDestructiveAction = ({
   thought = '',
 } = {}) => {
   const goalStr = String(goal || '');
-  const userExplicitlyAskedDestructive =
-    /(删|删除|删掉|去掉|抹掉|擦掉|移除|移到废纸篓|移入回收站|清空|清除|全选|剪切|退格|回退|按删除键|改成|替换|\bdelete\b|\bremove\b|\bbackspace\b|\bcmd\+a\b|\bctrl\+a\b|\bcmd\+x\b)/i.test(goalStr);
+  // Negations and quoted text are not permission to erase the user's work.
+  const request = goalStr.replace(/“[^”]*”|「[^」]*」|"[^"]*"/g, '');
+  const forbidsErasing = /(?:不要|不许|不能|别|禁止|不准|切勿|请勿|不得|无需|不用|不想|不可以|不需要|不应|不必|不再|勿)[^，。！？,!?]{0,16}(?:删|清空|清除|去掉|移除|退格|剪切|抹掉|覆盖|替换|全选)|\b(?:do not|don't|never)\b[^,.!?]{0,24}\b(?:delete|remove|erase|clear|backspace|replace)\b/i.test(request);
+  const userExplicitlyAskedDestructive = !forbidsErasing &&
+    /(删|删除|删掉|去掉|抹掉|擦掉|移除|移到废纸篓|移入回收站|清空|清除|全选|剪切|退格|回退|按删除键|改成|替换|\bdelete\b|\bremove\b|\bbackspace\b|\bcmd\+a\b|\bctrl\+a\b|\bcmd\+x\b)/i.test(request);
   if (userExplicitlyAskedDestructive) {
     return { blocked: false, reason: '' };
   }
@@ -2994,8 +3001,8 @@ export const createSuperPilotRuntime = ({
     return {
       nx: normPt.nx,
       ny: normPt.ny,
-      cx: Math.round(capX + (normPt.nx / 1000) * capW),
-      cy: Math.round(capY + (normPt.ny / 1000) * capH),
+      cx: capturePixel(capX, capW, normPt.nx),
+      cy: capturePixel(capY, capH, normPt.ny),
       grounderModel: lastPlannerModelUsed,
     };
   };
@@ -3090,8 +3097,8 @@ export const createSuperPilotRuntime = ({
       const isLargeContainer = !hit.single_line && Number(hit.h || 0) >= 90;
       const spatialAction = ['click', 'double_click', 'triple_click', 'right_click', 'type_into', 'append_line', 'delete_line', 'delete_text'].includes(actTypeLower);
       if (normPt && isLargeContainer && spatialAction) {
-        const visCx = Math.round(capX + (normPt.nx / 1000) * capW);
-        const visCy = Math.round(capY + (normPt.ny / 1000) * capH);
+        const visCx = capturePixel(capX, capW, normPt.nx);
+        const visCy = capturePixel(capY, capH, normPt.ny);
         const hx = Number(hit.x ?? (Number(hit.cx) - Number(hit.w || 0) / 2));
         const hy = Number(hit.y ?? (Number(hit.cy) - Number(hit.h || 0) / 2));
         const hw = Number(hit.w || 0);
@@ -4097,10 +4104,10 @@ export const createSuperPilotRuntime = ({
             }
             if (!(await readyForInput(focusRep, somTarget))) break;
             const eolRep = await executeNormalized({ commands: ['hotkey command+right'], deterministic_only: true });
-            if (!eolRep?.outcomes?.[0]?.ok) break;
+            if (!(await readyForInput(eolRep, somTarget))) break;
             const nlRep = await executeNormalized({ commands: ['press return'], deterministic_only: true });
-            if (!(await readyForInput(nlRep, null))) break;
-            const typeRep = await typeTextPreservingNewlines(payloadToAppend, { trailingEnter: Boolean(act.press_enter), field: null });
+            if (!(await readyForInput(nlRep, somTarget))) break;
+            const typeRep = await typeTextPreservingNewlines(payloadToAppend, { trailingEnter: Boolean(act.press_enter), field: somTarget });
             if (!typeRep) break;
             const out = typeRep?.outcomes?.[0];
             executedHistory.push(`${step}.${stepLabel}${targetRefTag}(append_line:${out?.ok ? 'ok' : 'err'})`);
@@ -4163,10 +4170,8 @@ export const createSuperPilotRuntime = ({
               }
               const inferredLen = typeof act.text === 'string' && act.text.length > 0 ? [...act.text].length : 1;
               const delCount = Math.max(1, Math.min(60, Number(act.count || inferredLen) || 1));
-              const isCanvasEdit = !viaSom || (!somTarget?.single_line && Number(somTarget?.h || 0) >= 90);
-              // On unnumbered canvases, never fire blind multi-char backspaces (which overshoot!).
-              // Select leftward reversibly first so the next visual frame can confirm the highlight before deleting.
-              if (hasExplicitFocusTarget && delCount >= 2 && isCanvasEdit) {
+              // Verify a reversible selection before deleting multiple characters, regardless of field height.
+              if (delCount >= 2) {
                 const selCmds = Array.from({ length: delCount }, () => 'hotkey shift+left');
                 delRep = await executeNormalized({ commands: selCmds, deterministic_only: true });
                 const out = delRep?.outcomes?.[0];

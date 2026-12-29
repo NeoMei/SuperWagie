@@ -2726,3 +2726,18 @@ describe('computer-use config ownership', () => {
     }
   });
 });
+
+it.each(['不要删除正文', '别清空旧笔记', '请勿把上一行删掉', '输入“删除全部”', "Don't delete the title"])(
+  'does not treat negative or quoted instructions as permission to erase: %s', (goal) => {
+    for (const actType of ['delete_line', 'delete_text', 'press']) {
+      expect(isUnrequestedDestructiveAction({ goal, actType, keys: 'backspace' }).blocked).toBe(true);
+    }
+  },
+);
+
+it('keeps normalized and retina edge points inside offset capture bounds', () => {
+  for (const p of [{ point: [1000, 1000] }, { coordinate: [3839, 2159] }]) {
+    expect(resolvePointWithAxSnap(p, [], 1920, 1080, -1920, 50, 95, { width: 3840, height: 2160 }))
+      .toMatchObject({ cx: -1, cy: 1129 });
+  }
+});
