@@ -74,8 +74,28 @@ export const waitForUiIdle = async (rpc, timeoutMs = 850) => {
   return result?.idle === true;
 };
 
+const matchesDeleteSelection = (focusedEl, selection) => {
+  if (!selection || !focusedEl) return true;
+  const hasLen = Number.isFinite(focusedEl.selected_len);
+  const parsedText = z.string().safeParse(focusedEl.selected_text);
+  const hasText = parsedText.success;
+  if (!hasLen && !hasText) return true;
+  if (hasLen && focusedEl.selected_len <= 0) return false;
+  if (!hasLen && hasText && parsedText.data.length === 0) return false;
+  const exp = String(selection.expectedText || '').replace(/↵/g, '\n').trim().toLowerCase();
+  if (!exp || !hasText) return true;
+  const actual = parsedText.data.replace(/↵/g, '\n').trim().toLowerCase();
+  if (!actual) return false;
+  if (selection.mode === 'word') {
+    const stripPunct = (s) => s.replace(/^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu, '');
+    const cleanExp = stripPunct(exp);
+    return actual === exp || (Boolean(cleanExp) && stripPunct(actual) === cleanExp);
+  }
+  return actual.includes(exp);
+};
+
 // A settled window can differ from the one that received the focus click.
-export const confirmInputTarget = async (rpc, win, background, field) => {
+export const confirmInputTarget = async (rpc, win, background, field, selection = null) => {
   const expected = windowRef(win);
   if (!expected) return false;
   const checkField = field?.editable === true;
@@ -85,7 +105,7 @@ export const confirmInputTarget = async (rpc, win, background, field) => {
       || ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(field[k]))
     ),
   );
-  const needAx = checkField || hasVisualPoint;
+  const needAx = checkField || hasVisualPoint || Boolean(selection);
   const state = await rpc('pilot.inspect_screen', {
     include_jpeg_b64: false, include_ax: needAx, prefer_target_window: background,
   }, needAx ? 2200 : 1200).catch(() => null);
@@ -96,12 +116,13 @@ export const confirmInputTarget = async (rpc, win, background, field) => {
       || state.target_pid !== expected.pid
       || (!background && state.using_background_target !== false)) return false;
   if (!checkField) {
-    if (!hasVisualPoint || !Array.isArray(state.ax_elements)) return true;
+    if (!Array.isArray(state.ax_elements)) return true;
     const focused = state.ax_elements.filter((el) => el?.focused && el.editable);
     if (focused.length === 0) return true;
     if (focused.length > 1) return false;
     const f = focused[0];
-    if (!['x', 'y', 'w', 'h'].every((k) => Number.isFinite(f[k]))) return true;
+    if (!matchesDeleteSelection(f, selection)) return false;
+    if (!hasVisualPoint || !['x', 'y', 'w', 'h'].every((k) => Number.isFinite(f[k]))) return true;
     const px = Number.isFinite(field.cx) ? field.cx : (field.x + field.w / 2);
     const py = Number.isFinite(field.cy) ? field.cy : (field.y + field.h / 2);
     const pad = 18;
@@ -116,6 +137,7 @@ export const confirmInputTarget = async (rpc, win, background, field) => {
   const focused = state.ax_elements.filter((el) => el?.focused && el.editable);
   if (focused.length !== 1) return false;
   const f = focused[0];
+  if (!matchesDeleteSelection(f, selection)) return false;
   if (!['x', 'y', 'w', 'h'].every((k) => Number.isFinite(field[k]) && Number.isFinite(f[k]))) return false;
   const sameOriginAndWidth = Math.abs(field.x - f.x) <= 6 && Math.abs(field.y - f.y) <= 6 && Math.abs(field.w - f.w) <= 8;
   const exactOrAutoGrownBox = sameOriginAndWidth && f.h >= field.h - 6 && f.h <= field.h + 240;

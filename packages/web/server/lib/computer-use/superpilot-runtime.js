@@ -612,10 +612,15 @@ export const isUnrequestedDestructiveAction = ({
 } = {}) => {
   const goalStr = String(goal || '');
   // Negations and quoted text are not permission to erase the user's work.
-  const request = goalStr.replace(/“[^”]*”|「[^」]*」|"[^"]*"/g, '');
-  const forbidsErasing = /(?:不要|不许|不能|别|禁止|不准|切勿|请勿|不得|无需|不用|不想|不可以|不需要|不应|不必|不再|勿)[^，。！？,!?]{0,16}(?:删|清空|清除|去掉|移除|退格|剪切|抹掉|覆盖|替换|全选)|\b(?:do not|don't|never)\b[^,.!?]{0,24}\b(?:delete|remove|erase|clear|backspace|replace)\b/i.test(request);
-  const userExplicitlyAskedDestructive = !forbidsErasing &&
-    /(删|删除|删掉|去掉|抹掉|擦掉|移除|移到废纸篓|移入回收站|清空|清除|全选|剪切|退格|回退|按删除键|改成|替换|\bdelete\b|\bremove\b|\bbackspace\b|\bcmd\+a\b|\bctrl\+a\b|\bcmd\+x\b)/i.test(request);
+  // Strip negated clauses per-clause so compound instructions like
+  // "把第二行删掉，不要删除第一行" still authorize the requested deletion!
+  const unquoted = goalStr.replace(/“[^”]*”|「[^」]*」|"[^"]*"|‘[^’]*’|'[^']*'/g, '');
+  const affirmativeRequest = unquoted.replace(
+    /(?:不要|不许|不能|别|禁止|不准|切勿|请勿|不得|无需|不用|不想|不可以|不需要|不应|不必|不再|勿)[^，。！？；,!?;]{0,20}(?:删(?:除|掉)?|清空|清除|去掉|移除|退格|剪切|抹掉|擦掉|覆盖|替换|全选|改成)|\b(?:do not|don't|never)\b[^,.!?;]{0,28}\b(?:delete|remove|erase|clear|backspace|replace)\b/gi,
+    ' ',
+  );
+  const userExplicitlyAskedDestructive =
+    /(删|删除|删掉|去掉|抹掉|擦掉|移除|移到废纸篓|移入回收站|清空|清除|全选|剪切|退格|回退|按删除键|改成|替换|\bdelete\b|\bremove\b|\bbackspace\b|\bcmd\+a\b|\bctrl\+a\b|\bcmd\+x\b)/i.test(affirmativeRequest);
   if (userExplicitlyAskedDestructive) {
     return { blocked: false, reason: '' };
   }
@@ -2747,7 +2752,7 @@ export const createSuperPilotRuntime = ({
   const isObviousScreenActionGoal = (text) => {
     const s = String(text || '');
     if (EXIT_VOICE_RE.test(s.trim())) return false;
-    return /(打开|启动|点击|点一下|点开|点它|点那|点这|双击|右击|右键|按一下|输入|打字|填写|填入|写上|写标题|写正文|新建|创建|保存|删除|删掉|删这|删那|去掉|修改|改成|改为|换成|替换|编辑|回复|发送|转发|确认|确定|返回|后退|刷新|展开|收起|放大|缩小|切换|切到|放到前台|滚动|往下|往上|向下|向上|翻页|移动|拖动|拉到|挪到|关闭|退出|截屏|截图|看屏|识屏|圈出|标出|高亮|搜索|搜一下|访问|跳转|网址|地址栏|浏览器|笔记|备忘录|邮件|窗口|菜单|按钮|图标|输入框|编辑区|这封|这篇|这条|这个|那个|第一|第二|第三|最后|刚才|上面|下面|左边|右边|写了什么|说了什么|报错|弹窗|继续|再试|重新|第[一二三四五六七八九十\d]+行|open |launch |click |type |delete |remove |save\b|scroll |screenshot|window|button|menu)/i.test(s);
+    return /(打开|启动|点击|点一下|点开|点它|点那|点这|双击|右击|右键|按一下|输入|打字|填写|填入|写上|写标题|写正文|补充|追加|加上|添上|勾选|新建|创建|保存|删除|删掉|删这|删那|去掉|修改|改成|改为|换成|替换|编辑|回复|发送|转发|确认|确定|返回|后退|刷新|展开|收起|放大|缩小|切换|切到|放到前台|滚动|往下|往上|向下|向上|翻页|移动|拖动|拉到|挪到|关闭|退出|截屏|截图|看屏|识屏|圈出|标出|高亮|搜索|搜一下|访问|跳转|网址|地址栏|浏览器|笔记|备忘录|邮件|窗口|菜单|按钮|图标|输入框|编辑区|这封|这篇|这条|这个|那个|第一|第二|第三|最后|刚才|上面|下面|左边|右边|写了什么|说了什么|报错|弹窗|继续|再试|重新|第[一二三四五六七八九十\d]+行|open |launch |click |type |append |delete |remove |save\b|scroll |screenshot|window|button|menu)/i.test(s);
   };
 
   const classifyIntentTextOnly = async ({ text, viaVoice = false }) => {
@@ -3624,17 +3629,17 @@ export const createSuperPilotRuntime = ({
         let lastActTypeThisTurn = 'none';
 
         // A timeout can trigger a fresh observation, never a blind write or deletion.
-        const sameDestination = async (field, focusWindow) => {
+        const sameDestination = async (field, focusWindow, selection = null) => {
           if (myRunToken !== activeLoopToken) return false;
           if (currentMode === 'dry_run') return true;
           const confirmed = await confirmInputTarget(
-            rpcCall, focusWindow || targetWin, focusWindow ? false : usingBgTarget, field,
+            rpcCall, focusWindow || targetWin, focusWindow ? false : usingBgTarget, field, selection,
           );
           return confirmed && myRunToken === activeLoopToken;
         };
-        const readyForInput = async (rep, field, focusWindow) => {
+        const readyForInput = async (rep, field, focusWindow, selection = null) => {
           const settled = rep?.outcomes?.[0]?.ok && await settle(focusWindow ? 1800 : 850);
-          if (settled && await sameDestination(field, focusWindow)) return true;
+          if (settled && await sameDestination(field, focusWindow, selection)) return true;
           stoppedLoopEarly = true;
           finalSummary = '上一步未确认成功或界面尚未稳定，已暂停后续输入。';
           pushFeedItem({ kind: 'action', role: 'assistant', lane: '输入焦点保护', ok: false, text: finalSummary });
@@ -4048,8 +4053,15 @@ export const createSuperPilotRuntime = ({
             } else {
               const isSingleLineTarget =
                 somTarget ? Boolean(somTarget.single_line) : false;
+              const goalAllowsOverwrite =
+                !curVal
+                || somTarget?.role === 'SearchInput'
+                || /^(?:无标题|未命名|Untitled)/i.test(curVal)
+                || /(?:改成|改为|换成|替换|覆盖|重写|清空|删除|删掉|修改|\b(?:replace|overwrite|clear|change)\b)/i.test(
+                  String(goal || '').replace(/“[^”]*”|「[^」]*」|"[^"]*"|‘[^’]*’|'[^']*'/g, ''),
+                );
               const shouldReplaceSingleLine =
-                Boolean(act.replace || act.replace_line)
+                (Boolean(act.replace || act.replace_line) && goalAllowsOverwrite)
                 || isBrowserAddrBar
                 || (isSingleLineTarget && /^(?:无标题|未命名|Untitled)/i.test(curVal));
 
@@ -4150,7 +4162,8 @@ export const createSuperPilotRuntime = ({
               break;
             }
             const deleteLineField = somTarget || { editable: false, cx: px, cy: py };
-            if (!(await readyForInput(selRep, deleteLineField))) break;
+            const expectedLineText = String(act.text || act.expected_text || '').trim();
+            if (!(await readyForInput(selRep, deleteLineField, undefined, { mode: 'line', expectedText: expectedLineText }))) break;
             const delRep = await executeNormalized({ commands: ['press backspace'], deterministic_only: true });
             const out = delRep?.outcomes?.[0];
             executedHistory.push(`${step}.${stepLabel}${targetRefTag}(delete_line:${out?.ok ? 'ok' : 'err'})`);
@@ -4166,22 +4179,34 @@ export const createSuperPilotRuntime = ({
             mutatedUiThisTurn = true;
             const delMode = String(act.mode || 'chars').toLowerCase();
             const hasExplicitFocusTarget = Boolean(viaSom || readNormalizedPoint(act, imageSize) || grounderRefinedBadge);
+            const deleteField = somTarget || (hasExplicitFocusTarget ? { editable: false, cx: px, cy: py } : focusedNow);
+            const expectedDelText = String(act.text || act.expected_text || '').trim();
             if (hasExplicitFocusTarget && !suppressBgHudCursor) {
               await rpcCall('pilot.hud_draw', { op: 'cursor', x: px, y: py, label: stepLabel, ripple: true, ttl_ms: 3200 }).catch(() => null);
             }
+            const yieldIfMouseBusy = (rep) => {
+              if (!String(rep?.outcomes?.[0]?.detail || '').includes('human_mouse_busy')) return false;
+              finalSummary = '检测到你正在移动鼠标，小傻犇已自动礼让暂停删除点击，不与你争抢光标。';
+              pushFeedItem({ kind: 'action', role: 'assistant', lane: '人机鼠标自动礼让', ok: true, text: finalSummary });
+              stoppedLoopEarly = true;
+              return true;
+            };
             let delRep = null;
             if (delMode === 'line') {
               const selected = await executeWithPoliteMouseYield({ commands: [`triple_click ${px} ${py}`], deterministic_only: true });
-              if (!(await readyForInput(selected, somTarget))) break;
+              if (yieldIfMouseBusy(selected)) break;
+              if (!(await readyForInput(selected, deleteField, undefined, { mode: 'line', expectedText: expectedDelText }))) break;
               delRep = await executeNormalized({ commands: ['press backspace'], deterministic_only: true });
             } else if (delMode === 'word') {
               const selected = await executeWithPoliteMouseYield({ commands: [`double_click ${px} ${py}`], deterministic_only: true });
-              if (!(await readyForInput(selected, somTarget))) break;
+              if (yieldIfMouseBusy(selected)) break;
+              if (!(await readyForInput(selected, deleteField, undefined, { mode: 'word', expectedText: expectedDelText }))) break;
               delRep = await executeNormalized({ commands: ['press backspace'], deterministic_only: true });
             } else {
               if (hasExplicitFocusTarget && (viaSom || nx > 8 || ny > 8)) {
                 const selected = await executeWithPoliteMouseYield({ commands: [`click ${px} ${py} left`], deterministic_only: true });
-                if (!(await readyForInput(selected, somTarget))) break;
+                if (yieldIfMouseBusy(selected)) break;
+                if (!(await readyForInput(selected, deleteField))) break;
               } else if (hasExplicitFocusTarget || !(await sameDestination(focusedNow))) {
                 reobserve = true;
                 break;
@@ -4478,7 +4503,7 @@ export const createSuperPilotRuntime = ({
           }
           // A first-turn grounded answer with no actions needs no UI mutation check
           // as long as the user did not request a computer/editing mutation.
-          const hasMutationIntent = /(打开|启动|点击|点一下|点开|双击|右击|输入|打字|填写|填入|新建|创建|保存|删除|删掉|去掉|修改|改成|改为|换成|替换|切换|拖拽|拖动|发送|按键|确认|粘贴|上传|下载|提交|剪贴板|转发|回复|\b(?:open|launch|click|type|fill|create|delete|remove|save|switch|drag|send|press|paste|upload|download|submit|clipboard|reply)\b)/i.test(goal);
+          const hasMutationIntent = /(打开|启动|点击|点一下|点开|双击|右击|输入|打字|填写|填入|补充|追加|加上|添上|勾选|新建|创建|保存|删除|删掉|去掉|修改|改成|改为|换成|替换|切换|拖拽|拖动|发送|按键|确认|粘贴|上传|下载|提交|剪贴板|转发|回复|\b(?:open|launch|click|type|fill|append|create|delete|remove|save|switch|drag|send|press|paste|upload|download|submit|clipboard|reply)\b)/i.test(goal);
           const answerOnly = step === 1 && plan.intent === 'answer'
             && rawActions.every((action) => action?.type === 'none')
             && !hasMutationIntent
@@ -5591,9 +5616,16 @@ export const createSuperPilotRuntime = ({
       return null;
     }
 
-    // 2. UniHub Account Key / LLMRouter OpenAI-SDK transcription service
-    if (!fetchImpl || fetchImpl === globalThis.fetch) {
-      try {
+    // 2. UniHub Account Key / LLMRouter OpenAI-compatible transcription service (single bounded attempt)
+    const controller = new AbortController();
+    inFlightAsrAborts.add(controller);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+    try {
+      if (!fetchImpl || fetchImpl === globalThis.fetch) {
         const text = await transcribeAudio({
           audioBuffer: wavBuf,
           mimeType: 'audio/wav',
@@ -5601,6 +5633,8 @@ export const createSuperPilotRuntime = ({
           baseURL: sttBaseUrl,
           apiKey: sttApiKey,
           configured: true,
+          signal: controller.signal,
+          timeoutMs,
         });
         if (typeof text === 'string' && text.trim()) {
           if (meta) meta.reason = 'ok';
@@ -5608,20 +5642,12 @@ export const createSuperPilotRuntime = ({
         }
         if (meta) meta.reason = 'empty';
         return null;
-      } catch (err) {
-        sawCloudError = true;
-        console.warn(`[superpilot-asr] sdk fail model=${model} ms=${Date.now() - startMs} err=${err?.name || 'Error'}`);
       }
-    }
 
-    if (epoch !== voiceSessionEpoch || typeof fetchImpl !== 'function') return null;
-    const form = new FormData();
-    form.append('file', new Blob([wavBuf], { type: 'audio/wav' }), 'utterance.wav');
-    form.append('model', model);
-    const controller = new AbortController();
-    inFlightAsrAborts.add(controller);
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
+      if (epoch !== voiceSessionEpoch || typeof fetchImpl !== 'function') return null;
+      const form = new FormData();
+      form.append('file', new Blob([wavBuf], { type: 'audio/wav' }), 'utterance.wav');
+      form.append('model', model);
       const url = `${String(sttBaseUrl).replace(/\/$/, '')}/audio/transcriptions`;
       const res = await fetchImpl(url, {
         method: 'POST',
@@ -5639,9 +5665,9 @@ export const createSuperPilotRuntime = ({
       if (meta) meta.reason = cleaned ? 'ok' : 'empty';
       return cleaned || null;
     } catch (err) {
-      if (!controller.signal.aborted && !isAbortError(err)) {
+      if (timedOut || (!controller.signal.aborted && !isAbortError(err))) {
         if (meta) meta.reason = 'cloud_error';
-        console.warn(`[superpilot-asr] fetch fail model=${model} ms=${Date.now() - startMs} err=${err?.name || 'Error'}`);
+        console.warn(`[superpilot-asr] fail model=${model} ms=${Date.now() - startMs} err=${timedOut ? 'TimeoutError' : (err?.name || 'Error')}`);
       } else if (meta) {
         meta.reason = 'aborted';
       }

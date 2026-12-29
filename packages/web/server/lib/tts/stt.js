@@ -23,7 +23,7 @@ import { configuredProviderError } from './provider-errors.js';
  *   are allowed only for this path.
  * @returns {Promise<string>} Transcribed text
  */
-export async function transcribeAudio({ audioBuffer, mimeType, model, baseURL, apiKey, configured = false }) {
+export async function transcribeAudio({ audioBuffer, mimeType, model, baseURL, apiKey, configured = false, signal, timeoutMs }) {
   const normalizedBaseURLResult = normalizeCustomOpenAIBaseURL(baseURL, { allowConfiguredRemote: configured });
   if (normalizedBaseURLResult.error) {
     throw new Error(normalizedBaseURLResult.error);
@@ -49,13 +49,19 @@ export async function transcribeAudio({ audioBuffer, mimeType, model, baseURL, a
     const ext = mimeTypeToExt(mimeType);
     const filename = `audio.${ext}`;
     const file = await OpenAI.toFile(audioBuffer, filename, { type: mimeType });
+    const reqOpts = {};
+    if (signal) reqOpts.signal = signal;
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) reqOpts.timeout = timeoutMs;
     const result = await client.audio.transcriptions.create({
       file,
       model,
       response_format: 'json',
-    });
+    }, reqOpts);
     return result.text ?? '';
-  } catch {
+  } catch (err) {
+    if (signal?.aborted || err?.name === 'AbortError') {
+      throw err;
+    }
     throw configuredProviderError('transcription');
   }
 }

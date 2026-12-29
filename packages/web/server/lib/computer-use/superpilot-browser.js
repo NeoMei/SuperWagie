@@ -80,14 +80,27 @@ export const browserCommand = (act, page) => {
   return 'web_action ' + JSON.stringify(data);
 };
 
+// Preserve document headings and the target's interactive neighborhood while
+// allowing unrelated live StaticText counters or clocks elsewhere to tick.
+const pageContextSignature = (table, id) => {
+  const lines = String(table || '').split('\n');
+  const [originPath = ''] = lines;
+  const headings = lines.filter((l) => /^(?:RootWebArea|heading)\s+"/.test(l) || l.startsWith(`${id} `));
+  const refRows = lines.filter((l) => /^@e\d{1,10}\s+/.test(l));
+  const idx = refRows.findIndex((l) => l.startsWith(`${id} `));
+  const neighbors = idx < 0 ? [] : refRows.slice(Math.max(0, idx - 2), idx + 3);
+  return JSON.stringify([originPath, headings, neighbors]);
+};
+
 // The planner may take seconds. A new snapshot can reuse a ref for a different field.
 export const checkedBrowserCommand = async (act, page, reread) => {
   const command = browserCommand(act, page);
   if (!command) return null;
   const current = await reread();
   const id = act.ref_id || act.ref;
-  if (current?.tab !== page.tab || current.url !== page.url || current.table !== page.table
-      || current.refs.get(id)?.text !== page.refs.get(id).text) return null;
+  if (current?.tab !== page.tab || current.url !== page.url
+      || current.refs.get(id)?.text !== page.refs.get(id).text
+      || pageContextSignature(current.table, id) !== pageContextSignature(page.table, id)) return null;
   return command;
 };
 

@@ -84,6 +84,11 @@ it('checks the requested window and focused field after settling without taking 
   expect(await confirmInputTarget(rpc({ ax_elements: [] }), win, false, visualTarget)).toBe(true);
   expect(await confirmInputTarget(rpc({ ax_elements: [matchingInnerFocused] }), win, false, visualTarget)).toBe(true);
   expect(await confirmInputTarget(rpc({ ax_elements: [distantFocused] }), win, false, visualTarget)).toBe(false);
+  // Pre-backspace selection check rejects empty or wrong-word AX selections before pressing Backspace.
+  expect(await confirmInputTarget(rpc({ ax_elements: [{ ...focused, selected_len: 0, selected_text: '' }] }), win, false, field, { mode: 'word', expectedText: 'BRAVO' })).toBe(false);
+  expect(await confirmInputTarget(rpc({ ax_elements: [{ ...focused, selected_len: 5, selected_text: 'ALPHA' }] }), win, false, field, { mode: 'word', expectedText: 'BRAVO' })).toBe(false);
+  expect(await confirmInputTarget(rpc({ ax_elements: [{ ...focused, selected_len: 5, selected_text: 'BRAVO' }] }), win, false, field, { mode: 'word', expectedText: 'BRAVO' })).toBe(true);
+  expect(await confirmInputTarget(rpc({ ax_elements: [{ ...focused, selected_len: 6, selected_text: 'BRAVO↵' }] }), win, false, field, { mode: 'line', expectedText: 'BRAVO' })).toBe(true);
   for (const change of [background, { target_pid: 1 }, { frontmost_window: { ...win, window_id: 7 } },
     { frontmost_window: { ...win, masked: true } }, { ax_elements: [] }, { ax_elements: [focused, focused] },
     { ax_elements: [{ ...focused, y: 250 }] }, { ax_elements: [{ ...focused, focused: false }] }]) {

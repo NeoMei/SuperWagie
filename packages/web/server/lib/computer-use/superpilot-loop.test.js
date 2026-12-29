@@ -864,3 +864,48 @@ it('aborts typing on a non-editable visual target when a distant native AX input
   expect(actions.some((cmd) => cmd.startsWith('type '))).toBe(false);
   expect(feed.at(-1).ok).toBe(false);
 });
+
+it('aborts backspace when double-click selects an unexpected word or zero characters', async () => {
+  const liveMeta = { frontmost_window: win, target_pid: win.pid, using_background_target: false };
+  const area = { id: 7, role: 'TextArea', editable: true, single_line: false, x: 160, y: 140, w: 420, h: 160, cx: 280, cy: 190, nx: 280, ny: 190 };
+  for (const badSelection of [{ selected_len: 0, selected_text: '' }, { selected_len: 5, selected_text: 'ALPHA' }]) {
+    const { actions, feed } = await simulate({
+      goal: '只删除单词 BRAVO，不要删除 ALPHA',
+      plans: [{
+        intent: 'execute',
+        done: false,
+        actions: [{ type: 'delete_text', mode: 'word', target_id: 7, text: 'BRAVO' }],
+      }],
+      frames: [
+        { ...frame(1, [area]), ...liveMeta },
+        { ok: true, metadata_only: true, ...liveMeta, ax_elements: [{ ...area, focused: true, ...badSelection }] },
+      ],
+      verdict: { satisfied: false },
+    });
+    expect(actions).toEqual(['double_click 280 190']);
+    expect(actions).not.toContain('press backspace');
+    expect(feed.at(-1).ok).toBe(false);
+  }
+});
+
+it('refuses triple-click overwrite on a non-empty single-line field when the goal only asks to append', async () => {
+  const liveMeta = { frontmost_window: win, target_pid: win.pid, using_background_target: false };
+  const input = { id: 4, role: 'Input', editable: true, single_line: true, value: '项目A', x: 160, y: 140, w: 260, h: 32, cx: 290, cy: 156, nx: 290, ny: 156 };
+  const { actions } = await simulate({
+    goal: '在项目名称后面补充“二期”',
+    plans: [{
+      intent: 'execute',
+      done: false,
+      actions: [{ type: 'type_into', target_id: 4, text: '二期', replace: true }],
+    }, done],
+    frames: [
+      { ...frame(1, [input]), ...liveMeta },
+      { ok: true, metadata_only: true, ...liveMeta, ax_elements: [{ ...input, focused: true }] },
+      { ...frame(2, [{ ...input, value: '项目A二期' }, { id: 9, label: '项目A二期', cx: 290, cy: 200 }]), ...liveMeta },
+      { ...frame(3, [{ ...input, value: '项目A二期' }, { id: 9, label: '项目A二期', cx: 290, cy: 200 }]), ...liveMeta },
+    ],
+    verdict: { satisfied: true, source: 'ax', evidence: '项目A二期' },
+  });
+  expect(actions[0]).toBe('click 290 156 left');
+  expect(actions.some((c) => c.startsWith('triple_click'))).toBe(false);
+});

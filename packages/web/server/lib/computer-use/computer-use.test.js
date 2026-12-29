@@ -2727,10 +2727,29 @@ describe('computer-use config ownership', () => {
   });
 });
 
-it.each(['不要删除正文', '别清空旧笔记', '请勿把上一行删掉', '输入“删除全部”', "Don't delete the title"])(
+it.each([
+  '不要删除正文',
+  '别清空旧笔记',
+  '请勿把上一行删掉',
+  '输入“删除全部”',
+  "输入'删除全部'",
+  "Don't delete the title",
+])(
   'does not treat negative or quoted instructions as permission to erase: %s', (goal) => {
     for (const actType of ['delete_line', 'delete_text', 'press']) {
       expect(isUnrequestedDestructiveAction({ goal, actType, keys: 'backspace' }).blocked).toBe(true);
+    }
+  },
+);
+
+it.each([
+  '把第二行 BRAVO 删掉，不要删除第一行 ALPHA 和第三行 CHARLIE',
+  '删除错别字，别删标题',
+  "Delete line 2, don't delete line 1",
+])(
+  'allows explicit deletion in compound instructions that also protect neighboring text: %s', (goal) => {
+    for (const actType of ['delete_line', 'delete_text']) {
+      expect(isUnrequestedDestructiveAction({ goal, actType }).blocked).toBe(false);
     }
   },
 );

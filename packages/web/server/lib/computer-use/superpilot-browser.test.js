@@ -79,13 +79,14 @@ describe('scoped BrowserSkill page', () => {
   });
 });
 
-it('rejects a recycled action in a different document section at the same URL', async () => {
-  const section = (name) => readBrowserPage(window, 21, async ([cmd]) => cmd === 'tab'
-    ? { tabs: [agent] } : { tab_id: 21, text: 'heading "' + name + '"\n@e1 button "确认"' });
-  const page = await section('草稿甲');
+it('rejects a recycled action in a different document section at the same URL while tolerating live StaticText counters', async () => {
+  const section = (name, counter = '128') => readBrowserPage(window, 21, async ([cmd]) => cmd === 'tab'
+    ? { tabs: [agent] } : { tab_id: 21, text: `heading "${name}"\nStaticText "在线 ${counter}"\n@e1 button "确认"` });
+  const page = await section('草稿甲', '128');
   const act = { type: 'web_click', ref: '@e1' };
-  expect(await checkedBrowserCommand(act, page, () => section('草稿甲'))).toBeTruthy();
-  expect(await checkedBrowserCommand(act, page, () => section('草稿乙'))).toBeNull();
+  expect(await checkedBrowserCommand(act, page, () => section('草稿甲', '128'))).toBeTruthy();
+  expect(await checkedBrowserCommand(act, page, () => section('草稿甲', '129'))).toBeTruthy();
+  expect(await checkedBrowserCommand(act, page, () => section('草稿乙', '128'))).toBeNull();
 });
 
 it('only retries known no-effect browser failures in the foreground target', () => {
