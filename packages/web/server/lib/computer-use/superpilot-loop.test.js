@@ -273,6 +273,7 @@ it.each([false, true])('isolates interrupted requests, including a rapid voice s
       queueMicrotask(() => stream.emit(connected ? 'connect' : 'error'));
       return stream;
     },
+    execFileImpl: async () => ({ stdout: '' }),
     spawnImpl: () => { throw new Error('No subprocesses in simulation'); },
     resolveUniHubBinding: async () => ({ baseUrl: 'https://unihub.invalid/v1', apiKey: 'fixture' }),
     fetchImpl: async (_, opts) => {
@@ -350,6 +351,7 @@ it('answers a screen-reading question directly without failing mutation verifica
       queueMicrotask(() => stream.emit(connected ? 'connect' : 'error'));
       return stream;
     },
+    execFileImpl: async () => ({ stdout: '' }),
     spawnImpl: () => { throw new Error('No subprocesses in simulation'); },
     resolveUniHubBinding: async () => ({ baseUrl: 'https://unihub.invalid/v1', apiKey: 'fixture' }),
     fetchImpl: async (_, opts) => {
@@ -417,6 +419,7 @@ it('does not hijack compound pointing-and-clicking commands into circle-only mod
       queueMicrotask(() => stream.emit(connected ? 'connect' : 'error'));
       return stream;
     },
+    execFileImpl: async () => ({ stdout: '' }),
     spawnImpl: () => { throw new Error('No subprocesses in simulation'); },
     resolveUniHubBinding: async () => ({ baseUrl: 'https://unihub.invalid/v1', apiKey: 'fixture' }),
     fetchImpl: async () => Response.json({
@@ -530,6 +533,7 @@ it('falls through to the visual closed loop when a deterministic app-open guess 
       queueMicrotask(() => stream.emit(connected ? 'connect' : 'error'));
       return stream;
     },
+    execFileImpl: async () => ({ stdout: '' }),
     spawnImpl: () => { throw new Error('No subprocesses in simulation'); },
     resolveUniHubBinding: async () => ({ baseUrl: 'https://unihub.invalid/v1', apiKey: 'fixture' }),
     fetchImpl: async (_, opts) => {
@@ -644,6 +648,7 @@ it('does not hijack GUI form/search submission phrases containing 提交 into co
       queueMicrotask(() => stream.emit(connected ? 'connect' : 'error'));
       return stream;
     },
+    execFileImpl: async () => ({ stdout: '' }),
     spawnImpl: () => { throw new Error('No subprocesses in simulation'); },
     resolveUniHubBinding: async () => ({ baseUrl: 'https://unihub.invalid/v1', apiKey: 'fixture' }),
     fetchImpl: async (_, opts) => {
@@ -733,5 +738,129 @@ it('requires each separately cited AX row to match its own id', async () => {
   expect(await check('标题\n收起')).toBe(true);
   expect(await check('标题\n标题')).toBe(false);
   expect(await check('#8 [StaticText] "标题"; #5 [Button] "收起"')).toBe(true);
+  expect(await check('标题；收起')).toBe(true);
+  expect(await check('标题；不存在')).toBe(false);
   expect(await check('#8 [StaticText] "标题"; #6 [Button] "收起"')).toBe(false);
+});
+
+it('retries a transient read-only post-action planner or verifier timeout once without replaying mutations', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'sp-ro-retry-'));
+  const bin = path.join(dir, 'superpilot');
+  writeFileSync(bin, '');
+  chmodSync(bin, 0o700);
+  const actions = [];
+  let reads = 0;
+  let fetchSeq = 0;
+  let connected = true;
+  const frames = [
+    frame(1),
+    frame(2, [{ id: 3, label: 'Saved', cx: 100, cy: 100 }]),
+    frame(3, [{ id: 3, label: 'Saved', cx: 100, cy: 100 }]),
+  ];
+  const runtime = createSuperPilotRuntime({
+    platform: 'darwin',
+    openchamberDataDir: dir,
+    env: {
+      OPENCHAMBER_RUNTIME: 'desktop',
+      OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir,
+      SUPERPILOT_HUD_DISABLED: '1',
+      SUPERPILOT_TTS_DISABLED: '1',
+    },
+    connect: () => {
+      const stream = new EventEmitter();
+      stream.setTimeout = stream.end = stream.destroy = () => {};
+      stream.write = (line) => {
+        const { method, params } = JSON.parse(line);
+        let result = { ok: true };
+        if (method === 'pilot.shutdown') connected = false;
+        if (method === 'pilot.status') result = { ok: true, mode: 'smart_hybrid' };
+        if (method === 'pilot.inspect_screen') result = frames[reads++] ?? frames.at(-1);
+        if (method === 'pilot.wait_for_ui_idle') result = { idle: true };
+        if (method === 'pilot.execute') {
+          if (Array.isArray(params.commands)) actions.push(...params.commands);
+          result = { outcomes: params.commands ? [{ ok: true, lane: 'cua_foreground' }] : [] };
+        }
+        stream.emit('data', JSON.stringify({ result }) + '\n');
+      };
+      queueMicrotask(() => stream.emit(connected ? 'connect' : 'error'));
+      return stream;
+    },
+    execFileImpl: async () => ({ stdout: '' }),
+    spawnImpl: () => { throw new Error('No subprocesses in simulation'); },
+    resolveUniHubBinding: async () => ({ baseUrl: 'https://unihub.invalid/v1', apiKey: 'fixture' }),
+    fetchImpl: async (url, opts) => {
+      if (String(url).endsWith('/models') || String(opts?.method || 'POST').toUpperCase() === 'GET') {
+        return Response.json({
+          data: [{ id: 'doubao-seed-2-2-turbo-261215', input_modalities: ['text', 'image'] }],
+        });
+      }
+      fetchSeq += 1;
+      // 1: Step 1 plan -> press tab
+      if (fetchSeq === 1) {
+        return Response.json({ choices: [{ message: { content: JSON.stringify({ intent: 'execute', done: false, actions: [{ type: 'press', keys: 'tab' }] }) } }] });
+      }
+      // 2: Step 2 post-action planner suffers a transient network timeout
+      if (fetchSeq === 2) {
+        throw new DOMException('Timed out', 'TimeoutError');
+      }
+      // 3: Step 2 read-only retry succeeds with done:true
+      if (fetchSeq === 3) {
+        return Response.json({ choices: [{ message: { content: JSON.stringify(done) } }] });
+      }
+      // 4: Verifier suffers a transient network timeout
+      if (fetchSeq === 4) {
+        throw new DOMException('Timed out', 'TimeoutError');
+      }
+      // 5: Verifier read-only retry confirms Saved
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ satisfied: true, source: 'ax', evidence: 'Saved' }) } }] });
+    },
+  });
+  try {
+    const { feed } = await runtime.sendChat({ text: '先打开编辑器然后输入标题', attachScreen: false });
+    expect(actions).toEqual(['press tab']);
+    expect(fetchSeq).toBe(5);
+    expect(feed.at(-1).ok).toBe(true);
+    expect(feed.at(-1).text).toBe(done.reply);
+  } finally {
+    await runtime.stopDaemon();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it('aborts typing on a non-editable visual target when a distant native AX input holds focus in the same window', async () => {
+  const liveMeta = { frontmost_window: win, target_pid: win.pid, using_background_target: false };
+  const { actions, feed } = await simulate({
+    plans: [{
+      intent: 'execute',
+      done: false,
+      thought: '点击自定义框输入',
+      actions: [{ type: 'type_into', target_id: 5, text: 'Secret' }],
+    }],
+    frames: [
+      {
+        ...frame(1, [{
+          id: 5,
+          label: '搜索稿件',
+          role: 'AXGroup',
+          element_token: 'tok-custom',
+          editable: false,
+          cx: 520,
+          cy: 138,
+          nx: 520,
+          ny: 138,
+        }]),
+        ...liveMeta,
+      },
+      {
+        ok: true,
+        metadata_only: true,
+        ...liveMeta,
+        ax_elements: [{ editable: true, focused: true, x: 40, y: 480, w: 180, h: 30 }],
+      },
+    ],
+    verdict: { satisfied: false },
+  });
+  expect(actions).toEqual(['click 520 138 left']);
+  expect(actions.some((cmd) => cmd.startsWith('type '))).toBe(false);
+  expect(feed.at(-1).ok).toBe(false);
 });

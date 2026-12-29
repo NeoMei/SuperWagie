@@ -77,6 +77,13 @@ it('checks the requested window and focused field after settling without taking 
   const innerLine = { editable: true, focused: true, x: 160, y: 210, w: 580, h: 26 };
   expect(await confirmInputTarget(rpc({ ax_elements: [innerLine] }), win, false, docContainer)).toBe(true);
   expect(await confirmInputTarget(rpc({ ax_elements: [{ ...focused, h: field.h + 24 }] }), win, false, field)).toBe(true);
+  // Visual / non-editable target rejects typing when a distant native AX input in the same window holds focus.
+  const visualTarget = { editable: false, cx: 520, cy: 138 };
+  const distantFocused = { editable: true, focused: true, x: 40, y: 480, w: 180, h: 30 };
+  const matchingInnerFocused = { editable: true, focused: true, x: 410, y: 120, w: 220, h: 36 };
+  expect(await confirmInputTarget(rpc({ ax_elements: [] }), win, false, visualTarget)).toBe(true);
+  expect(await confirmInputTarget(rpc({ ax_elements: [matchingInnerFocused] }), win, false, visualTarget)).toBe(true);
+  expect(await confirmInputTarget(rpc({ ax_elements: [distantFocused] }), win, false, visualTarget)).toBe(false);
   for (const change of [background, { target_pid: 1 }, { frontmost_window: { ...win, window_id: 7 } },
     { frontmost_window: { ...win, masked: true } }, { ax_elements: [] }, { ax_elements: [focused, focused] },
     { ax_elements: [{ ...focused, y: 250 }] }, { ax_elements: [{ ...focused, focused: false }] }]) {

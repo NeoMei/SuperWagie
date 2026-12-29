@@ -79,16 +79,39 @@ export const confirmInputTarget = async (rpc, win, background, field) => {
   const expected = windowRef(win);
   if (!expected) return false;
   const checkField = field?.editable === true;
+  const hasVisualPoint = !checkField && Boolean(
+    field && (
+      (Number.isFinite(field.cx) && Number.isFinite(field.cy))
+      || ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(field[k]))
+    ),
+  );
+  const needAx = checkField || hasVisualPoint;
   const state = await rpc('pilot.inspect_screen', {
-    include_jpeg_b64: false, include_ax: checkField, prefer_target_window: background,
-  }, checkField ? 2200 : 1200).catch(() => null);
+    include_jpeg_b64: false, include_ax: needAx, prefer_target_window: background,
+  }, needAx ? 2200 : 1200).catch(() => null);
   // Physical focus clicks on a background target window often promote that exact window to frontmost.
   const promotedToFront = Boolean(background && state?.using_background_target === false);
   const actual = windowRef((background && !promotedToFront) ? state?.target_window : state?.frontmost_window);
   if (!actual || actual.pid !== expected.pid || actual.window_id !== expected.window_id
       || state.target_pid !== expected.pid
       || (!background && state.using_background_target !== false)) return false;
-  if (!checkField) return true;
+  if (!checkField) {
+    if (!hasVisualPoint || !Array.isArray(state.ax_elements)) return true;
+    const focused = state.ax_elements.filter((el) => el?.focused && el.editable);
+    if (focused.length === 0) return true;
+    if (focused.length > 1) return false;
+    const f = focused[0];
+    if (!['x', 'y', 'w', 'h'].every((k) => Number.isFinite(f[k]))) return true;
+    const px = Number.isFinite(field.cx) ? field.cx : (field.x + field.w / 2);
+    const py = Number.isFinite(field.cy) ? field.cy : (field.y + field.h / 2);
+    const pad = 18;
+    const pointInsideFocused = px >= f.x - pad && px <= f.x + f.w + pad
+      && py >= f.y - pad && py <= f.y + f.h + pad;
+    const boxesOverlap = ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(field[k]))
+      && field.x <= f.x + f.w + pad && (field.x + field.w + pad) >= f.x
+      && field.y <= f.y + f.h + pad && (field.y + field.h + pad) >= f.y;
+    return pointInsideFocused || boxesOverlap;
+  }
   if (!Array.isArray(state.ax_elements)) return false;
   const focused = state.ax_elements.filter((el) => el?.focused && el.editable);
   if (focused.length !== 1) return false;

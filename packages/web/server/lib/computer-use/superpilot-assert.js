@@ -27,7 +27,11 @@ export const assertGoal = async ({ goal, snapshot, page, requiredTab, ax, verify
   const win = snapshot?.target_window || snapshot?.frontmost_window;
   if (!page && (!snapshot?.jpeg_b64 || !win || win.masked)) return false;
   const observation = page ? page.table : [win.owner_name, win.window_title, ax].filter(Boolean).join('\n');
-  const userParts = [{ type: 'text', text: JSON.stringify({ goal, [page ? 'dom' : 'ax']: observation }) }];
+  const payload = page ? { goal, dom: observation } : { goal, ax: observation };
+  if (!page && !String(ax || '').trim()) {
+    payload.ax_controls = 'none — screen controls are only in the attached image, so use source "visual" when satisfied';
+  }
+  const userParts = [{ type: 'text', text: JSON.stringify(payload) }];
   const assertJpegB64 = snapshot?.target_crop_jpeg_b64
     && snapshot?.target_crop_bounds?.width > 0
     && snapshot?.target_crop_bounds?.height > 0
@@ -40,10 +44,11 @@ export const assertGoal = async ({ goal, snapshot, page, requiredTab, ax, verify
       + 'When the goal phrases an action (such as click, open, expand, or submit), judge whether the resulting post-action UI state is now present; an unactivated trigger button alone without its resulting state change fails. '
       + 'In dom text observations, visual layout positions (e.g. left/right/top) and CSS highlight styles are not encoded; confirm tab/link/button clicks via the resulting page heading, URL path, or newly rendered content. '
       + 'For multi-step navigation, judge the observable final state. A dismissed overlay should be absent, with the requested destination visible. Do not require intermediate views to remain open. '
-      + 'For AX or DOM evidence, quote one exact distinctive result substring without extra commentary. If multiple results are needed, give one verbatim substring per line. '
+      + 'Use source ax or dom ONLY when every line of evidence appears verbatim inside the supplied ax or dom text field; never write absence commentary (such as "modal closed" or "line deleted") inside ax or dom evidence—quote only the verbatim destination/surviving text from ax/dom, or use source visual when confirming from the screenshot image. '
+      + 'For AX or DOM evidence, quote one exact distinctive result substring without extra commentary. If multiple existing substrings are needed, give one verbatim substring per line. '
       + 'Missing, partial, ambiguous or unobservable results fail. '
       + 'Return JSON {"satisfied":false} or {"satisfied":true,"source":"ax|dom|visual","evidence":"for ax/dom copy an exact verbatim substring without paraphrasing; for descriptive or multi-line confirmation use source visual"}.',
-    userParts, useThinkingPlanner: true, maxTokens: 480, timeoutMs: 12000,
+    userParts, useThinkingPlanner: true, maxTokens: 480, timeoutMs: 16000,
   });
   const parsed = verdict.safeParse(result);
   if (!parsed.success) return false;
@@ -55,7 +60,7 @@ export const assertGoal = async ({ goal, snapshot, page, requiredTab, ax, verify
   // Preserve a single literal quote with a neutral observation prefix.
   const literal = evidence.match(/^(?:正文显示|页面显示|屏幕显示)「([^「」\n]{2,})」$/u);
   if (literal) return Boolean(observation?.includes(literal[1]));
-  const lines = evidence.split(/\r?\n|[;；]\s*(?=#\d+ \[)/).map((l) => l.trim()).filter(Boolean);
+  const lines = evidence.split(/\r?\n|[;；]/).map((l) => l.trim()).filter(Boolean);
   if (!observation || lines.length < 2) return false;
   // AX groups controls by role, so a title can follow its button in the table.
   // DOM rows, by contrast, are supplied in document order.
