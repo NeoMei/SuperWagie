@@ -91,6 +91,8 @@ const BACKCHANNEL_FILLER_RE = /^(?:(?:嗯+|哦+|噢+|啊+|呃+|额+)(?:对呀|�
 
 const INSTANT_STOP_RE = /^(?:停|停止|停下|停一下|先停|先停下|等一下|等等|别动|别点了|别操作了|不要动|暂停|打断|算了|取消|打住|行了行了|够了|闭嘴|安静|stop|cancel|pause|wait)[。！!,.~？?\s]*$/i;
 
+const EXIT_VOICE_RE = /^(?:(?:小傻[犇奔苯笨瓜]|傻[犇奔]|领航伴侣|助手|你)[，,、\s]*)?(?:(?:你自己也?|你也|请|帮我|麻烦|先)?(?:退出(?:语音|伴侣|语音伴侣|领航伴侣|通话|聆听|监听|小傻[犇奔苯笨瓜]儿?|傻[犇奔])?|关闭(?:语音|伴侣|语音伴侣|领航伴侣|麦克风|监听)|结束(?:语音|伴侣|语音伴侣|领航伴侣|通话|监听)|退下(?:吧|了)?|下线(?:吧|了)?|你可以退出了|休息吧))[。！!,.~？?\s]*$/i;
+
 export const isNoiseOrBackchannelUtterance = (rawText) => {
   const clean = String(rawText || '').trim();
   if (!clean) return true;
@@ -2532,8 +2534,11 @@ export const createSuperPilotRuntime = ({
 
   // Text-only intent router (`intentModel`, e.g. `deepseek-flash` ~493ms): handles ambiguous
   // chat/QA/cancel/ambient turns without uploading a screenshot or invoking visual models.
-  const isObviousScreenActionGoal = (text) =>
-    /(打开|启动|点击|点一下|点开|双击|右击|右键|输入|打字|填写|填入|写上|写标题|写正文|新建|创建|保存|删除|删掉|删这|删那|去掉|切换|切到|放到前台|滚动|往下|往上|向下|向上|翻页|关闭|退出|截屏|截图|看屏|识屏|圈出|标出|高亮|搜索|搜一下|访问|跳转|网址|地址栏|浏览器|笔记|备忘录|窗口|菜单|按钮|图标|输入框|编辑区|第[一二三四五六七八九十\d]+行|open |launch |click |type |delete |remove |save\b|scroll |screenshot|window|button|menu)/i.test(String(text || ''));
+  const isObviousScreenActionGoal = (text) => {
+    const s = String(text || '');
+    if (EXIT_VOICE_RE.test(s.trim())) return false;
+    return /(打开|启动|点击|点一下|点开|双击|右击|右键|输入|打字|填写|填入|写上|写标题|写正文|新建|创建|保存|删除|删掉|删这|删那|去掉|切换|切到|放到前台|滚动|往下|往上|向下|向上|翻页|关闭|退出|截屏|截图|看屏|识屏|圈出|标出|高亮|搜索|搜一下|访问|跳转|网址|地址栏|浏览器|笔记|备忘录|窗口|菜单|按钮|图标|输入框|编辑区|第[一二三四五六七八九十\d]+行|open |launch |click |type |delete |remove |save\b|scroll |screenshot|window|button|menu)/i.test(s);
+  };
 
   const classifyIntentTextOnly = async ({ text, viaVoice = false }) => {
     const raw = await completeUniHubMultimodal({
@@ -2548,7 +2553,8 @@ export const createSuperPilotRuntime = ({
           role: 'system',
           content:
             '你是桌面语音助手的纯文本意图路由器。不依赖截图，仅根据用户话语与上下文判断意图，严格只输出 JSON：'
-            + '{"intent":"execute"|"answer"|"cancel"|"ignore_ambient","reply":"简短口语中文回复（不超过40字；execute时留空）"}。\n'
+            + '{"intent":"execute"|"answer"|"cancel"|"exit_voice"|"ignore_ambient","reply":"简短口语中文回复（不超过40字；execute时留空）"}。\n'
+            + '- 用户明确让助手自己退出/关闭语音伴侣/结束监听/退下/休息时（注意 ASR 可能把“小傻犇”误转成“小傻奔儿/小傻瓜”），返回 "exit_voice"；\n'
             + '- 需要操作电脑、打开应用、点击/输入/删除或查看屏幕画面时，返回 "execute"；\n'
             + '- 纯常识问答、算术、闲聊、打招呼或确认能力时，返回 "answer" 并直接给出自然中文 reply；\n'
             + '- 用户说算了/停下/不用了/取消时，返回 "cancel"；\n'
@@ -2563,7 +2569,7 @@ export const createSuperPilotRuntime = ({
     const parsed = extractJsonFromText(raw);
     if (!parsed || Array.isArray(parsed) || Object(parsed) !== parsed) return null;
     const intent = String(parsed.intent || '').toLowerCase();
-    if (!['execute', 'answer', 'cancel', 'ignore_ambient'].includes(intent)) return null;
+    if (!['execute', 'answer', 'cancel', 'exit_voice', 'ignore_ambient'].includes(intent)) return null;
     return {
       intent,
       reply: parsed.reply?.trim ? parsed.reply.trim().slice(0, 120) : '',
@@ -3179,6 +3185,9 @@ export const createSuperPilotRuntime = ({
           if (prevExpectedChange) {
             diffNotes.push(`上一步预期界面变化: ${prevExpectedChange}`);
           }
+          if (prevStepWasClick && prevClickSummary) {
+            diffNotes.push(`上一步实际点击位置: ${prevClickSummary}（请仔细核对最新截图中的闪烁竖线光标与高亮选区范围，未确认范围正确前严禁直接覆盖输入或退格！）`);
+          }
           if (prevOwnerName && activeTargetOwner !== prevOwnerName) {
             diffNotes.push(`焦点窗口已切换: ${prevOwnerName} -> ${activeTargetOwner}`);
           }
@@ -3238,6 +3247,7 @@ export const createSuperPilotRuntime = ({
           + '5. 【跨窗口记忆与完成视觉校验】：跨软件搬运信息时，看到源信息立即写入 `"memory_note"`；只有当用户要求的**所有子步骤都已执行，且在最新截图中亲眼确认结果已生效**时，才设 `"done": true, "actions": [{"type": "none"}]` 并给出准确 `"reply"`！\n'
           + '6. 【删除一行、删除文字与删除文件的通用操作规范】：当用户明确要求删除时：\n'
           + '   - **删除某一行文字**：执行 `{"type": "delete_line", "target_id": 该行独立编号或0, "point": [该行文字视觉中心x, y]}`（系统自动在该行三击整行选中并单次退格删除整行；注意若目标行位于一个多行大编辑框内部，务必在 `"point"` 填入该行文字自身的视觉坐标而不要落到大编辑框空白处！）；\n'
+          + '   - **【大选区防误删铁律】**：若最新截图中出现**超过 1 行**的大片灰色/蓝色高亮选区（或状态栏显示类似 `500/1770` 的多字选中统计），**严禁直接输入或按 `backspace`**！必须先按 `escape` / `right` 或单击空白处取消选区，下一帧确认恢复无选区后再重新定位单行/单词；也严禁连续 3 次点击几乎相同的坐标，无变化时立刻改用方向键微调、滚动或 `escape`！\n'
           + '   - **删除某个词或若干字（先选中核对，严禁盲删多格）**：删词用 `{"type": "delete_text", "mode": "word", "target_id": 0, "point": [该词视觉中心x, y]}`（双击选中该词并退格）；删除任意一段/多个字时，优先用 `drag` 或 `shift+方向键` 高亮选中目标范围，下一帧亲眼确认选区准确后再按 1 次 `backspace`（在大画布内调用多字 `delete_text(mode:"chars", count:N)` 时系统也会先用 `shift+left` 可逆高亮选中而不直接删除，待下一帧核对高亮后再删）；若上一帧发现误删/多删，立刻按 `cmd+z` 撤销并重新定位；清空整个输入框内容可在点击聚焦后发送 `cmd+a` 与 `backspace`；\n'
           + '   - **删除文件 / 文件夹 / 列表文档**：先定位该文件或列表项 `#target_id`，单步执行 `{"type": "right_click", "target_id": 编号}` 打开右键菜单（`done: false`），下一轮点击弹出菜单中的「移到废纸篓 / 删除 / Move to Trash」（或在访达 Finder 单击选中该文件后执行 `{"type": "press", "keys": "cmd+backspace"}`）。\n'
           + '7. 若 `viaVoice=true` 且明显是与旁人闲聊（非对助手说话），返回 `"intent": "ignore_ambient", "done": true, "actions": [{"type": "none"}]`。严禁未点名向 Antigravity / 犇马 自身窗口输入或删除文字！';
@@ -3273,11 +3283,17 @@ export const createSuperPilotRuntime = ({
           { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${vlmImageB64}` } },
         ];
 
-        // Engage OSWorld-RL CUA Trajectory Planner (`qwen3.8-max` with `reasoning_effort: "low"` / `gui-plus-2026-02-26`)
-        // on Step 1 of document-creation or multi-step compound workflows, AND whenever any previous click stalled (`prevClickStalled`);
-        // routine follow-up UI steps run on the ~1.2s dedicated GUI Grounder/Executor (`gui-plus` / `qwen3-vl-plus`)!
+        // Agent S2 Role Separation: keep fast `deepseek-flash` for simple DOM/button/launch steps,
+        // and escalate to stronger `plannerModel` (`doubao-seed-2-2-turbo-261215`) for unnumbered canvas
+        // editing (`keepOcrNextStep`), text replacement/deletion/selection reasoning, compound goals,
+        // and stalled-click recovery so complex document edits never run blindly on a lightweight router!
+        const isFineEditGoal = /(替换|改成|改为|填上|填写|填入|删掉|删除|去掉|清除|选中|高亮|撤销|恢复|换行|调整|修正)/.test(goal);
         const useSystem2Thinking = Boolean(
-          prevClickStalled || axElements.length < 6 || (step === 1 && (isCompoundOrReasoningGoal(goal) || isNewDocCreationGoal)),
+          prevClickStalled
+          || keepOcrNextStep
+          || isFineEditGoal
+          || axElements.length < 6
+          || (step === 1 && (isCompoundOrReasoningGoal(goal) || isNewDocCreationGoal)),
         );
 
         let rawPlan = continuation ? null : await callUniHubMultimodalJson({
@@ -4558,6 +4574,23 @@ export const createSuperPilotRuntime = ({
       return getStatus({ afterStop: true });
     }
 
+    // 0a-0. Natural self-exit command ("退出小傻犇", "小傻奔儿，你自己也退出", "退出语音", "退下吧")
+    if (EXIT_VOICE_RE.test(clean)) {
+      const byeReply = '好的，小傻犇先退下啦，有需要再叫我。';
+      recordConversationTurn('assistant', byeReply);
+      pushFeedItem({
+        kind: 'action',
+        role: 'assistant',
+        lane: '语音伴侣控制',
+        tierBadge: '⚡ 端侧直达 · 0 积分',
+        ok: true,
+        text: byeReply,
+      });
+      await maybeSpeakReply(byeReply, { viaVoice: true });
+      await setVoiceSession({ active: false });
+      return getStatus();
+    }
+
     // 0a-1. Bare wake-word or incomplete polite opener ("小傻犇", "帮我", "请帮我") -> acknowledge immediately without running a 4-step VLM click loop!
     if (/^(?:小傻犇|傻犇|领航伴侣|领航员|帮我|帮俺|请帮我|麻烦帮我|喂|在吗|在不在)[。！!？?~，,\s呀啊呢]*$/i.test(clean)) {
       const wakeMsg = '我在听呢，请直接告诉我你要打开什么应用或做什么操作~';
@@ -4966,6 +4999,21 @@ export const createSuperPilotRuntime = ({
             const routed = await classifyIntentTextOnly({ text: clean, viaVoice });
             if (generation !== chatGeneration) return;
             if (routed?.intent === 'ignore_ambient' && viaVoice) {
+              return;
+            }
+            if (routed?.intent === 'exit_voice') {
+              const byeMsg = routed.reply || '好的，小傻犇先退下啦。';
+              recordConversationTurn('assistant', byeMsg);
+              pushFeedItem({
+                kind: 'action',
+                role: 'assistant',
+                lane: '极速意图路由',
+                tierBadge: `⚡ 纯文本分流 · ${routed.model}`,
+                ok: true,
+                text: byeMsg,
+              });
+              await maybeSpeakReply(byeMsg, { viaVoice: true });
+              await setVoiceSession({ active: false });
               return;
             }
             if (routed?.intent === 'cancel') {
