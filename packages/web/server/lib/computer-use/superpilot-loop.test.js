@@ -650,3 +650,21 @@ it('does not hijack GUI form/search submission phrases containing 提交 into co
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('does not accept a quoted trigger as evidence of a fabricated result', async () => {
+  const page = { tab: 9, table: '@e1 button "展开评论"' };
+  for (const evidence of ['点击「展开评论」后已显示全部评论', '展开评论\n展开评论', '评论已显示「展开评论」和「无」']) {
+    expect(await assertGoal({ goal: '展开评论', page,
+      verify: async () => ({ satisfied: true, source: 'dom', evidence }) })).toBe(false);
+  }
+});
+
+it('requires each separately cited AX row to match its own id', async () => {
+  const ax = '#5 [Button] "收起" @[8,9]\n#8 [StaticText] "标题" @[10,12]';
+  const check = (evidence) => assertGoal({ goal: '显示标题', snapshot: frame(1), ax,
+    verify: async () => ({ satisfied: true, source: 'ax', evidence }) });
+  expect(await check('标题\n收起')).toBe(true);
+  expect(await check('标题\n标题')).toBe(false);
+  expect(await check('#8 [StaticText] "标题"; #5 [Button] "收起"')).toBe(true);
+  expect(await check('#8 [StaticText] "标题"; #6 [Button] "收起"')).toBe(false);
+});
