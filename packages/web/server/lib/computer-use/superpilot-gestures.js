@@ -76,22 +76,16 @@ export const waitForUiIdle = async (rpc, timeoutMs = 850) => {
 
 const matchesDeleteSelection = (focusedEl, selection) => {
   if (!selection || !focusedEl) return true;
-  const hasLen = Number.isFinite(focusedEl.selected_len);
-  const parsedText = z.string().safeParse(focusedEl.selected_text);
-  const hasText = parsedText.success;
-  if (!hasLen && !hasText) return true;
-  if (hasLen && focusedEl.selected_len <= 0) return false;
-  if (!hasLen && hasText && parsedText.data.length === 0) return false;
-  const exp = String(selection.expectedText || '').replace(/↵/g, '\n').trim().toLowerCase();
-  if (!exp || !hasText) return true;
-  const actual = parsedText.data.replace(/↵/g, '\n').trim().toLowerCase();
-  if (!actual) return false;
-  if (selection.mode === 'word') {
-    const stripPunct = (s) => s.replace(/^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu, '');
-    const cleanExp = stripPunct(exp);
-    return actual === exp || (Boolean(cleanExp) && stripPunct(actual) === cleanExp);
-  }
-  return actual.includes(exp);
+  if (focusedEl.selection_truncated || focusedEl.subrole === 'AXSecureTextField') return false;
+  const { selected_text: raw, selected_len: len } = focusedEl;
+  if (len !== undefined && (!Number.isSafeInteger(len) || len <= 0)) return false;
+  if (raw === undefined) return true; // Some AX implementations expose only the range or neither attribute.
+  if (typeof raw !== 'string' || (len !== undefined && len !== raw.length)) return false;
+  const normalize = (s) => s.normalize('NFC').replace(/\r\n?|↵|\u2028|\u2029/g, '\n');
+  const actual = normalize(raw).replace(selection.mode === 'line' ? /\n$/ : /$/, '');
+  if (!actual.trim() || actual.includes('\n')) return false;
+  const expected = normalize(String(selection.expectedText || '')).trim();
+  return !expected || actual.trim() === expected;
 };
 
 // A settled window can differ from the one that received the focus click.
@@ -128,10 +122,7 @@ export const confirmInputTarget = async (rpc, win, background, field, selection 
     const pad = 18;
     const pointInsideFocused = px >= f.x - pad && px <= f.x + f.w + pad
       && py >= f.y - pad && py <= f.y + f.h + pad;
-    const boxesOverlap = ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(field[k]))
-      && field.x <= f.x + f.w + pad && (field.x + field.w + pad) >= f.x
-      && field.y <= f.y + f.h + pad && (field.y + field.h + pad) >= f.y;
-    return pointInsideFocused || boxesOverlap;
+    return pointInsideFocused;
   }
   if (!Array.isArray(state.ax_elements)) return false;
   const focused = state.ax_elements.filter((el) => el?.focused && el.editable);

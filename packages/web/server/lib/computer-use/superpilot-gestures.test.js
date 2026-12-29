@@ -104,3 +104,22 @@ it('refuses a blocked or ambiguous drag destination instead of using suggested p
     expect(desktopCommand(action, { ...ctx, targets })).toBeNull();
   }
 });
+
+it('keeps raw selection boundaries, Unicode and explicit visual point when checking focus', async () => {
+  const field = { editable: true, x: 10, y: 10, w: 120, h: 24 };
+  const confirm = (attrs, expectedText, mode = 'line', target = field) => confirmInputTarget(async () => ({
+    target_pid: win.pid, frontmost_window: win, using_background_target: false,
+    ax_elements: [{ ...field, focused: true, ...attrs }],
+  }), win, false, target, { expectedText, mode });
+  expect(await confirm({}, '词')).toBe(true);
+  expect(await confirm({ selected_len: 3 }, '词')).toBe(true);
+  expect(await confirm({ selected_text: 'e\u0301🚀\r\n', selected_len: 6 }, 'é🚀')).toBe(true);
+  expect(await confirm({ selected_text: 'C++' }, 'C', 'word')).toBe(false);
+  expect(await confirm({ selected_text: 'C++' }, 'C++', 'word')).toBe(true);
+  for (const attrs of [
+    { selected_len: 1.5 }, { selected_len: 8, selected_text: 'A' }, { selected_text: 'A\nB' },
+    { selected_text: 'A\n\n' }, { selected_text: 'BA' }, { selected_text: 'A\nB\n' },
+    { selection_truncated: true }, { subrole: 'AXSecureTextField' },
+  ]) expect(await confirm(attrs, 'A')).toBe(false);
+  expect(await confirm({}, 'A', 'line', { x: 0, y: 0, w: 800, h: 800, cx: 600, cy: 700 })).toBe(false);
+});
