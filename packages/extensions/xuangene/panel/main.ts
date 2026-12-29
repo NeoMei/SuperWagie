@@ -25,7 +25,7 @@ import {
 } from './handoff.ts';
 import {
   retryGroupBind, runGroupJoin,
-  type GroupBinding, type GroupInvite, type GroupInviteDetail, type GroupJoinEffects,
+  type GroupBinding, type GroupInviteDetail, type GroupJoinEffects,
 } from './groups.ts';
 import {
   applyGroupBindings, applyGroupInvites, bindingRoleLabel, createGroupListsState, groupBindingTitle, groupBindings,
@@ -304,6 +304,11 @@ let starting = false;
 let loading = true;
 let acting = false;
 let syncing = false;
+/** One automatic start per stopped state; reset once running or the binary is gone. */
+let autoStartAttempted = false;
+/** Set before the user-confirmed stop request; reset once running is observed again. */
+let userStopped = false;
+let stopInFlight = false;
 let pendingSetupAfterScript = false;
 let confirmingStop = false;
 let confirmTimer = 0;
@@ -762,6 +767,9 @@ const refresh = async (): Promise<void> => {
     }
     starting = false;
     status = normalizeStatus(result.body ? parseJson(result.body) : null);
+    const kind = kindOf(status);
+    if (kind === 'running' || !status.binary) autoStartAttempted = false;
+    if (kind === 'running' && !stopInFlight) userStopped = false;
     const busyJob = status.busy;
     const busyId = busyJob ? jsonText(busyJob.id) : null;
     // A stale /status (read before the job ended) must not restart a poll on a
@@ -799,6 +807,23 @@ const refresh = async (): Promise<void> => {
   }
   if (status?.binary && Date.now() - lastTasks > TASKS_TTL_MS) void loadTasks();
   if (status?.binary && (update === null || Date.now() - lastCheck > CHECK_TTL_MS)) void checkUpdate();
+  if (
+    status
+    && status.ok
+    && status.binary
+    && status.busy === null
+    && kindOf(status) === 'stopped'
+    && !autoStartAttempted
+    && !userStopped
+    && !screenOwned()
+    && !acting
+    && !syncing
+    && !starting
+    && job === null
+  ) {
+    autoStartAttempted = true;
+    void guardedDaemonAction('start', t('toast.startRequested'), t('toast.startFailed'));
+  }
 };
 
 const checkUpdate = async (): Promise<void> => {
@@ -931,6 +956,7 @@ const reportDaemon = (payload: JsonRow, okText: string, failText: string): boole
 };
 
 const guardedDaemonAction = async (action: 'start' | 'restart', okText: string, failText: string): Promise<boolean> => {
+  if (action === 'start') autoStartAttempted = true;
   acting = true;
   syncing = true;
   render();
@@ -1105,7 +1131,11 @@ const stopButton = (busy: boolean): HTMLButtonElement => {
     }
     clearTimeout(confirmTimer);
     confirmingStop = false;
-    void runAction('/daemon/stop', t('toast.stopped'), t('toast.stopFailed'));
+    userStopped = true;
+    stopInFlight = true;
+    void runAction('/daemon/stop', t('toast.stopped'), t('toast.stopFailed')).finally(() => {
+      stopInFlight = false;
+    });
   });
   stop.dataset.role = 'stop';
   stop.disabled = busy;
