@@ -2,14 +2,19 @@ import { connectHost, type HostReadyContext } from '@openchamber/sdk';
 import { applyHostReady } from '@openchamber/sdk/ui';
 import { setPanelLocale, t } from './i18n.ts';
 import { XIAOMEIBEN_DATA_URL, XIAOMEIBEN_POSES } from './xiaomeiben-asset.ts';
-// Preload all 8 real XiaoMeiBen poses for instant 0ms frame switching
+import {
+  XIAOMEIBEN_VIDEO_B64,
+  XIAOMEIBEN_VIDEO_HEIGHT,
+  XIAOMEIBEN_VIDEO_SEGMENTS,
+  XIAOMEIBEN_VIDEO_WIDTH,
+} from './xiaomeiben-video-asset.ts';
+// Preload all 8 real XiaoMeiBen poses as instant fallback until the stacked-alpha video renders its first frame
 if ('Image' in globalThis) {
   for (const url of Object.values(XIAOMEIBEN_POSES)) { const im = new Image(); im.src = url; }
 }
-let panelTalkToggle = false;
-let panelTalkTimer: ReturnType<typeof setInterval> | null = null;
-const resolveXmbPoseKey = (pose: string): keyof typeof XIAOMEIBEN_POSES => {
-  if (pose === 'talk') return panelTalkToggle ? 'talk' : 'idle';
+type XmbPoseKey = keyof typeof XIAOMEIBEN_VIDEO_SEGMENTS;
+const resolveXmbPoseKey = (pose: string): XmbPoseKey => {
+  if (pose === 'talk') return 'talk';
   if (pose === 'listen') return 'listen';
   if (pose === 'thinking' || pose === 'tilt') return 'thinking';
   if (pose === 'goggles') return 'goggles';
@@ -17,6 +22,114 @@ const resolveXmbPoseKey = (pose: string): keyof typeof XIAOMEIBEN_POSES => {
   if (pose === 'shock') return 'shock';
   if (pose === 'doze') return 'doze';
   return 'idle';
+};
+
+let xmbVideoEl: HTMLVideoElement | null = null;
+let xmbVideoUrl: string | null = null;
+let xmbSegKey: XmbPoseKey = 'idle';
+let xmbVideoReady = false;
+let xmbRafId = 0;
+let xmbBoundCanvas: HTMLCanvasElement | null = null;
+let xmbGl: WebGLRenderingContext | null = null;
+let xmbTex: WebGLTexture | null = null;
+
+const ensureXmbVideo = (): HTMLVideoElement | null => {
+  if (xmbVideoEl) return xmbVideoEl;
+  if (!('document' in globalThis) || !('URL' in globalThis) || !('Blob' in globalThis)) return null;
+  const bin = atob(XIAOMEIBEN_VIDEO_B64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  xmbVideoUrl = URL.createObjectURL(new Blob([bytes], { type: 'video/mp4' }));
+  const vid = document.createElement('video');
+  vid.src = xmbVideoUrl;
+  vid.muted = true;
+  vid.playsInline = true;
+  vid.preload = 'auto';
+  xmbVideoEl = vid;
+  return vid;
+};
+
+const ensureXmbGl = (canvas: HTMLCanvasElement): WebGLRenderingContext | null => {
+  if (xmbBoundCanvas === canvas && xmbGl) return xmbGl;
+  const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: true });
+  if (!gl) return null;
+  const vsSrc = 'attribute vec2 a;varying vec2 v;void main(){v=vec2((a.x+1.)*.5,(1.-a.y)*.5);gl_Position=vec4(a,0.,1.);}';
+  const fsSrc = 'precision mediump float;uniform sampler2D u;varying vec2 v;void main(){vec3 c=texture2D(u,vec2(v.x,v.y*.5)).rgb;float a=texture2D(u,vec2(v.x,.5+v.y*.5)).r;a=smoothstep(.04,.96,a);gl_FragColor=vec4(clamp(c,0.,1.)*a,a);}';
+  const makeShader = (type: number, src: string): WebGLShader | null => {
+    const shader = gl.createShader(type);
+    if (!shader) return null;
+    gl.shaderSource(shader, src);
+    gl.compileShader(shader);
+    return shader;
+  };
+  const vs = makeShader(gl.VERTEX_SHADER, vsSrc);
+  const fs = makeShader(gl.FRAGMENT_SHADER, fsSrc);
+  const prog = gl.createProgram();
+  if (!vs || !fs || !prog) return null;
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'a');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.clearColor(0, 0, 0, 0);
+  xmbBoundCanvas = canvas;
+  xmbGl = gl;
+  xmbTex = tex;
+  return gl;
+};
+
+const tickXmbVideo = (): void => {
+  xmbRafId = 0;
+  const canvas = document.querySelector<HTMLCanvasElement>('canvas.sp-xmb-cv');
+  const vid = ensureXmbVideo();
+  if (!canvas || !vid) return;
+  const seg = XIAOMEIBEN_VIDEO_SEGMENTS[xmbSegKey];
+  if (vid.readyState >= 2) {
+    if (vid.currentTime >= seg[1] || vid.currentTime < seg[0] - 0.12) {
+      vid.currentTime = seg[0];
+    }
+    const gl = ensureXmbGl(canvas);
+    if (gl && xmbTex) {
+      gl.bindTexture(gl.TEXTURE_2D, xmbTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, vid);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      if (!xmbVideoReady) {
+        xmbVideoReady = true;
+      }
+      if (canvas.classList.contains('sp-xmb-hidden')) {
+        canvas.classList.remove('sp-xmb-hidden');
+      }
+      const fallback = document.querySelector('img.sp-xmb-img');
+      if (fallback && !fallback.classList.contains('sp-xmb-hidden')) {
+        fallback.classList.add('sp-xmb-hidden');
+      }
+    }
+  }
+  xmbRafId = requestAnimationFrame(tickXmbVideo);
+};
+
+const ensureXmbVideoRunning = (): void => {
+  const vid = ensureXmbVideo();
+  if (!vid) return;
+  if (vid.paused) {
+    void vid.play().catch(() => {});
+  }
+  if (!xmbRafId) {
+    xmbRafId = requestAnimationFrame(tickXmbVideo);
+  }
 };
 import {
   ALL_PILOT_MODES,
@@ -393,7 +506,7 @@ const buildMascotCharacterSvg = (prefix: string): string => {
 };
 
 const buildFemaleMascotCharacterSvg = (_prefix: string): string =>
-  `<div class="sp-f-stage" data-pose="derp"><img class="sp-mascot-svg sp-mascot-female" data-pose="derp" src="${XIAOMEIBEN_DATA_URL}" alt="小美犇领航员" draggable="false" /><div class="sp-f-fx"><span class="fx-i fx-sa">✦</span><div class="fx-i fx-eq"><i></i><i></i><i></i></div><span class="fx-i fx-na">♪</span><div class="fx-i fx-sc"></div><div class="fx-i fx-th"><i></i><i></i><i></i></div><span class="fx-i fx-ht">♥</span><span class="fx-i fx-sh">!</span><span class="fx-i fx-z">Z</span></div></div>`;
+  `<div class="sp-f-stage" data-pose="derp"><canvas class="sp-mascot-svg sp-mascot-female sp-xmb-cv${xmbVideoReady ? '' : ' sp-xmb-hidden'}" width="${XIAOMEIBEN_VIDEO_WIDTH}" height="${XIAOMEIBEN_VIDEO_HEIGHT}" data-pose="derp" aria-label="小美犇领航员"></canvas><img class="sp-mascot-svg sp-mascot-female sp-xmb-img${xmbVideoReady ? ' sp-xmb-hidden' : ''}" data-pose="derp" src="${XIAOMEIBEN_DATA_URL}" alt="小美犇领航员" draggable="false" /><div class="sp-f-fx"><span class="fx-i fx-sa">✦</span><div class="fx-i fx-eq"><i></i><i></i><i></i></div><span class="fx-i fx-na">♪</span><div class="fx-i fx-sc"></div><div class="fx-i fx-th"><i></i><i></i><i></i></div><span class="fx-i fx-ht">♥</span><span class="fx-i fx-sh">!</span><span class="fx-i fx-z">Z</span></div></div>`;
 
 const css = `
 *{box-sizing:border-box}
@@ -524,15 +637,15 @@ button,select,input{font:inherit;color:inherit}
 .sp-mascot-svg[data-pose="goggles"] .sp-goggles{transform:translateY(19.5px) rotate(0deg)}
 .mascot-avatar.female{width:64px;height:102px;background:radial-gradient(circle at 50% 35%,color-mix(in srgb,var(--oc-primary) 14%,transparent),transparent 76%)}
 .sp-f-stage{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:visible}
-.sp-mascot-svg.sp-mascot-female{width:100%;height:100%;object-fit:contain;pointer-events:none;filter:drop-shadow(0 4px 10px rgb(0 0 0/.22));transform-origin:center bottom;animation:spFBob 2.8s ease-in-out infinite}
-.sp-mascot-svg.sp-mascot-female[data-pose="tilt"]{animation:spFTilt 2.6s ease-in-out infinite}
-.sp-mascot-svg.sp-mascot-female[data-pose="listen"]{filter:drop-shadow(0 0 8px rgb(34 197 94/.55));animation:spFListen 1.3s ease-in-out infinite}
-.sp-mascot-svg.sp-mascot-female[data-pose="talk"]{filter:drop-shadow(0 0 10px rgb(34 197 94/.78));animation:spFTalk .6s ease-in-out infinite}
-.sp-mascot-svg.sp-mascot-female[data-pose="thinking"]{filter:drop-shadow(0 0 9px rgb(251 191 36/.68));animation:spFThink 2s ease-in-out infinite}
+.sp-xmb-hidden{display:none!important}
+.sp-mascot-svg.sp-mascot-female{width:100%;height:100%;object-fit:contain;pointer-events:none;filter:drop-shadow(0 4px 10px rgb(0 0 0/.22));transform-origin:center bottom;transition:filter .25s ease}
+.sp-mascot-svg.sp-mascot-female[data-pose="listen"]{filter:drop-shadow(0 0 8px rgb(34 197 94/.55))}
+.sp-mascot-svg.sp-mascot-female[data-pose="talk"]{filter:drop-shadow(0 0 10px rgb(34 197 94/.78))}
+.sp-mascot-svg.sp-mascot-female[data-pose="thinking"]{filter:drop-shadow(0 0 9px rgb(251 191 36/.68))}
 .sp-mascot-svg.sp-mascot-female[data-pose="goggles"]{filter:drop-shadow(0 0 10px rgb(56 189 248/.72))}
-.sp-mascot-svg.sp-mascot-female[data-pose="happy"]{filter:drop-shadow(0 0 10px rgb(251 113 133/.78));animation:spFHappy .82s ease-in-out infinite}
-.sp-mascot-svg.sp-mascot-female[data-pose="shock"]{filter:drop-shadow(0 0 11px rgb(251 146 60/.88));animation:spFShock .52s ease-out both}
-.sp-mascot-svg.sp-mascot-female[data-pose="doze"]{animation:spFDoze 3.6s ease-in-out infinite}
+.sp-mascot-svg.sp-mascot-female[data-pose="happy"]{filter:drop-shadow(0 0 10px rgb(251 113 133/.78))}
+.sp-mascot-svg.sp-mascot-female[data-pose="shock"]{filter:drop-shadow(0 0 11px rgb(251 146 60/.88))}
+.sp-mascot-svg.sp-mascot-female[data-pose="doze"]{filter:drop-shadow(0 4px 10px rgb(125 211 252/.32))}
 @keyframes spFBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
 @keyframes spFTilt{0%,100%{transform:rotate(0)}40%,65%{transform:translateY(-2px) rotate(4.5deg)}}
 @keyframes spFListen{0%,100%{transform:scale(1)}50%{transform:translateY(-3px) scale(1.03)}}
@@ -831,30 +944,32 @@ const syncAllMascotPoses = (): void => {
       svg.setAttribute('data-pose', pose);
     }
   });
-  const fImg = document.querySelector('img.sp-mascot-female');
-  if (fImg instanceof HTMLImageElement) {
-    if (pose === 'talk') {
-      if (!panelTalkTimer) {
-        panelTalkToggle = true;
-        panelTalkTimer = setInterval(() => {
-          panelTalkToggle = !panelTalkToggle;
-          const cur = document.querySelector('img.sp-mascot-female');
-          if (cur instanceof HTMLImageElement) {
-            const nextSrc = XIAOMEIBEN_POSES[panelTalkToggle ? 'talk' : 'idle'] || XIAOMEIBEN_DATA_URL;
-            if (cur.src !== nextSrc) cur.src = nextSrc;
-          }
-        }, 360);
-      }
-    } else if (panelTalkTimer) {
-      clearInterval(panelTalkTimer);
-      panelTalkTimer = null;
-      panelTalkToggle = false;
-    }
+  const fCanvas = document.querySelector<HTMLCanvasElement>('canvas.sp-xmb-cv');
+  const fImg = document.querySelector('img.sp-xmb-img');
+  if (fCanvas || fImg instanceof HTMLImageElement) {
     const nextKey = resolveXmbPoseKey(pose);
-    const nextSrc = XIAOMEIBEN_POSES[nextKey] || XIAOMEIBEN_DATA_URL;
-    if (fImg.getAttribute('data-xmb-key') !== nextKey) {
-      fImg.setAttribute('data-xmb-key', nextKey);
-      fImg.src = nextSrc;
+    if (nextKey !== xmbSegKey) {
+      xmbSegKey = nextKey;
+      const vid = ensureXmbVideo();
+      if (vid && vid.readyState >= 1) {
+        vid.currentTime = XIAOMEIBEN_VIDEO_SEGMENTS[nextKey][0];
+      }
+    }
+    if (fImg instanceof HTMLImageElement) {
+      const nextSrc = XIAOMEIBEN_POSES[nextKey] || XIAOMEIBEN_DATA_URL;
+      if (fImg.getAttribute('data-xmb-key') !== nextKey) {
+        fImg.setAttribute('data-xmb-key', nextKey);
+        fImg.src = nextSrc;
+      }
+    }
+    if (fCanvas) {
+      ensureXmbVideoRunning();
+    }
+  } else if (xmbVideoEl && !xmbVideoEl.paused) {
+    xmbVideoEl.pause();
+    if (xmbRafId) {
+      cancelAnimationFrame(xmbRafId);
+      xmbRafId = 0;
     }
   }
   const moodNode = document.getElementById('sp-mascot-mood');
