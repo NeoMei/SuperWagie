@@ -3424,7 +3424,9 @@ describe('项目组工作台', () => {
     const openButton = buttonByText(panel.document, '打开会话');
     const rejoinButton = buttonByText(panel.document, '重新加入');
     expect(joinButton.classList.contains('pri')).toBe(true);
-    expect(openButton.classList.contains('pri')).toBe(true);
+    expect(openButton.classList.contains('pri')).toBe(false);
+    expect(openButton.classList.contains('link')).toBe(false);
+    expect(rejoinButton.classList.contains('link')).toBe(true);
     expect(rejoinButton.classList.contains('pri')).toBe(false);
     const invite = mustFind<HTMLElement>(panel.document, '[data-role="group-invite"]');
     expect(mustFind<HTMLElement>(invite, '.tags > .tag').textContent).toBe('主空间');
@@ -3720,7 +3722,7 @@ describe('项目组工作台', () => {
     expect(secondCall?.body).toMatchObject({ memberId: 'mem-1', workspaceId: WS_ID });
   });
 
-  test('single-role card has no separator and keeps open-session primary', async () => {
+  test('single-role card has no separator and uses secondary styles for its actions', async () => {
     const panel = await mountPanel({
       state: 'ready', projects: [],
       respondService: groupService({ bindings: () => ({ ok: true, payload: { bindings: [bindingRow] } }) }),
@@ -3732,7 +3734,11 @@ describe('项目组工作台', () => {
     expect(card.querySelectorAll('[data-role="group-binding"]')).toHaveLength(1);
     expect(card.querySelectorAll('.gsep')).toHaveLength(0);
     const buttons = [...card.querySelectorAll('button')];
-    expect(buttons.find((button) => button.textContent === '打开会话')?.classList.contains('pri')).toBe(true);
-    expect(buttons.find((button) => button.textContent === '重新加入')?.classList.contains('pri')).toBe(false);
+    const openButton = buttons.find((button) => button.textContent === '打开会话');
+    const rejoinButton = buttons.find((button) => button.textContent === '重新加入');
+    expect(openButton?.classList.contains('pri')).toBe(false);
+    expect(openButton?.classList.contains('link')).toBe(false);
+    expect(rejoinButton?.classList.contains('link')).toBe(true);
+    expect(rejoinButton?.classList.contains('pri')).toBe(false);
   });
 });
