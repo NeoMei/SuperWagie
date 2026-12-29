@@ -276,7 +276,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
           return;
         }
         if (path === '/status') {
-          reply(message, { status: 200, body: JSON.stringify(statusPayload ?? { ok: true, binary: { path: 'xuangene', installedVersion: '1.0.0' }, running: { running: false, state: 'stopped' } }) });
+          reply(message, { status: 200, body: JSON.stringify(statusPayload ?? { ok: true, binary: { path: 'xuangene', installedVersion: '1.0.0' }, running: { running: true, state: 'running' } }) });
         } else if (path.startsWith('/job/')) {
           const id = path.slice('/job/'.length);
           const customJob = options.jobFor?.(id);
@@ -2472,7 +2472,6 @@ describe('璇玑 CLI 身份同步', () => {
       respondService: (method, path) => (method === 'POST' && path === '/daemon/start' ? { ok: true } : null),
     });
     const document = panel.document;
-    clickButton(mustFind<HTMLElement>(document, '.svc'), '启动');
     await settle();
     expect(document.body.textContent).toContain('正在同步璇玑身份…');
     const start = [...mustFind<HTMLElement>(document, '.svc').querySelectorAll<HTMLButtonElement>('button')]
@@ -2563,7 +2562,6 @@ describe('璇玑 CLI 身份同步', () => {
         ? { ok: false, exitCode: -1, code: 'identity_required' }
         : null),
     });
-    clickButton(mustFind<HTMLElement>(panel.document, '.svc'), '启动');
     await settle();
     expect(panel.hostRequests.map((entry) => entry.path)).toEqual([
       '/api/xuangene/cli-identity', '/api/xuangene/cli-handoff',
@@ -2573,7 +2571,7 @@ describe('璇玑 CLI 身份同步', () => {
     expect(panel.toasts).toContain('没能从犇马取得璇玑登录凭据，请稍后重试');
   });
 
-  const openRelogin = async (document: Document, panel: Awaited<ReturnType<typeof mountPanel>>): Promise<void> => {
+  const openRelogin = async (document: Document, _panel: Awaited<ReturnType<typeof mountPanel>>): Promise<void> => {
     clickButton(mustFind<HTMLElement>(document, '.svc'), '重新登录…');
     await settle();
     clickButton(mustFind<HTMLElement>(document, '[data-role="relogin-confirm"]'), '继续登录');
@@ -2588,9 +2586,10 @@ describe('璇玑 CLI 身份同步', () => {
       jobFor: (id) => (id === 'job_setup' ? { ok: true, id: 'job_setup', kind: 'setup', state: 'running', phase: 'login', loginUrl: null } : null),
     });
     const document = panel.document;
+    const hostBefore = panel.hostRequests.length;
     await openRelogin(document, panel);
     expect(panel.requests).toContain('/identity');
-    expect(panel.hostRequests.map((entry) => entry.path)).toEqual(['/api/xuangene/cli-identity']);
+    expect(panel.hostRequests.slice(hostBefore).map((entry) => entry.path)).toEqual(['/api/xuangene/cli-identity']);
     expect(panel.posts).toContain('/setup');
     expect(panel.serviceCalls.find((entry) => entry.path === '/setup')?.body).toBe(null);
     expect(panel.toasts).toContain('犇马尚未登录，将使用浏览器完成璇玑登录');
@@ -2666,10 +2665,11 @@ describe('璇玑 CLI 身份同步', () => {
       setupJobId: 'job_setup',
       jobFor: (id) => (id === 'job_setup' ? { ok: true, id: 'job_setup', kind: 'setup', state: 'running', phase: 'login', loginUrl: null } : null),
     });
+    const hostBefore = panel.hostRequests.length;
     await openRelogin(panel.document, panel);
     expect(panel.posts).toContain('/setup');
     expect(panel.serviceCalls.find((entry) => entry.path === '/setup')?.body).toBe(null);
-    expect(panel.hostRequests).toEqual([]);
+    expect(panel.hostRequests.slice(hostBefore)).toEqual([]);
     const wizard = wizardOf(panel.document).textContent ?? '';
     expect(wizard).toContain('登录璇玑账号');
     expect(wizard).toContain('已在浏览器中打开，请完成登录');
@@ -2697,6 +2697,235 @@ describe('璇玑 CLI 身份同步', () => {
     expect(panel.hostRequests.filter((entry) => entry.path === '/api/xuangene/cli-handoff')).toHaveLength(2);
     expect(panel.posts).not.toContain('/setup');
   }, 10_000);
+});
+
+describe('daemon 停止时自动启动', () => {
+  const signedInIdentity = { status: 'signed-in', centralUserId: 'central-a', serverUrl: 'http://192.168.3.14:8080' };
+  const CODE = 'h'.repeat(43);
+  const refreshPanel = async (panel: Awaited<ReturnType<typeof mountPanel>>): Promise<void> => {
+    Object.defineProperty(panel.document, 'visibilityState', { value: 'visible', configurable: true });
+    panel.document.dispatchEvent(new panel.window.Event('visibilitychange'));
+    await settle();
+  };
+  const startCalls = (panel: Awaited<ReturnType<typeof mountPanel>>) =>
+    panel.serviceCalls.filter((entry) => entry.method === 'POST' && entry.path === '/daemon/start');
+
+  test('已安装且停止：挂载后自动启动，signed-out 不设守卫，多次刷新不重复', async () => {
+    let starts = 0;
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: stoppedStatus,
+      cliIdentity: { status: 'signed-out' },
+      respondService: (method, path) => {
+        if (method === 'POST' && path === '/daemon/start') { starts += 1; return { ok: true }; }
+        return null;
+      },
+    });
+    await settle();
+    expect(starts).toBe(1);
+    expect(startCalls(panel)).toHaveLength(1);
+    expect(startCalls(panel)[0]?.body).toBe(null);
+    expect(panel.hostRequests.map((entry) => entry.path)).toEqual(['/api/xuangene/cli-identity']);
+    expect(panel.toasts).toContain('已发起启动');
+
+    for (let index = 0; index < 3; index++) await refreshPanel(panel);
+    expect(starts).toBe(1);
+    expect(startCalls(panel)).toHaveLength(1);
+    expect(panel.hostRequests).toHaveLength(1);
+  });
+
+  test('signed-in 自动启动带期望身份；身份不一致取码登录后再启动', async () => {
+    const direct = await mountPanel({
+      state: 'ready', projects: [], status: stoppedStatus,
+      cliIdentity: signedInIdentity,
+      respondService: (method, path) => (method === 'POST' && path === '/daemon/start' ? { ok: true } : null),
+    });
+    await settle();
+    expect(startCalls(direct)).toHaveLength(1);
+    expect(startCalls(direct)[0]?.body).toEqual({
+      expectedUserId: 'central-a', expectedServerUrl: 'http://192.168.3.14:8080',
+    });
+    expect(direct.hostRequests.map((entry) => entry.path)).toEqual(['/api/xuangene/cli-identity']);
+    expect(direct.posts).not.toContain('/identity/login');
+    expect(direct.toasts).toContain('已发起启动');
+
+    let calls = 0;
+    const mismatch = await mountPanel({
+      state: 'ready', projects: [], status: stoppedStatus,
+      cliIdentity: signedInIdentity,
+      cliHandoff: { status: 'handoff', centralUserId: 'central-a', origin: 'http://192.168.3.14:8080', handoffCode: CODE },
+      respondService: (method, path) => {
+        if (method === 'POST' && path === '/daemon/start') {
+          calls += 1;
+          return calls === 1 ? { ok: false, exitCode: -1, code: 'identity_mismatch' } : { ok: true };
+        }
+        return null;
+      },
+    });
+    await settle();
+    expect(calls).toBe(2);
+    const login = mismatch.serviceCalls.filter((entry) => entry.path === '/identity/login');
+    expect(login).toHaveLength(1);
+    expect(login[0]?.body).toEqual({
+      handoffCode: CODE, expectedUserId: 'central-a', expectedServerUrl: 'http://192.168.3.14:8080',
+    });
+    expect(JSON.stringify(mismatch.toasts)).not.toContain(CODE);
+    expect(mismatch.toasts).toContain('已发起启动');
+  });
+
+  test('自动启动失败只尝试一次不循环，手动「启动」仍可用', async () => {
+    let calls = 0;
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: stoppedStatus,
+      cliIdentity: { status: 'signed-out' },
+      respondService: (method, path) => {
+        if (method === 'POST' && path === '/daemon/start') {
+          calls += 1;
+          return calls === 1 ? { ok: false } : { ok: true };
+        }
+        return null;
+      },
+    });
+    await settle();
+    expect(calls).toBe(1);
+    expect(panel.toasts).toContain('启动失败');
+    for (let index = 0; index < 3; index++) await refreshPanel(panel);
+    expect(calls).toBe(1);
+
+    clickButton(mustFind<HTMLElement>(panel.document, '.svc'), '启动');
+    await settle();
+    expect(calls).toBe(2);
+    expect(panel.toasts).toContain('已发起启动');
+
+    const transport = await mountPanel({
+      state: 'ready', projects: [], status: stoppedStatus,
+      cliIdentity: { status: 'signed-out' },
+      failService: (method, path) => (method === 'POST' && path === '/daemon/start' ? 'boom' : null),
+    });
+    await settle();
+    expect(startCalls(transport)).toHaveLength(1);
+    expect(transport.toasts).toContain('本地服务不可用，请稍后重试');
+    for (let index = 0; index < 3; index++) await refreshPanel(transport);
+    expect(startCalls(transport)).toHaveLength(1);
+  });
+
+  test('观测到 running 或 binary 消失后复位，再次 stopped 可再自动一次', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: runningStatus,
+      cliIdentity: { status: 'signed-out' },
+      respondService: (method, path) => (method === 'POST' && path === '/daemon/start' ? { ok: true } : null),
+    });
+    await settle();
+    expect(startCalls(panel)).toHaveLength(0);
+
+    panel.setStatus(stoppedStatus);
+    await refreshPanel(panel);
+    expect(startCalls(panel)).toHaveLength(1);
+    await refreshPanel(panel);
+    expect(startCalls(panel)).toHaveLength(1);
+
+    panel.setStatus(runningStatus);
+    await refreshPanel(panel);
+    panel.setStatus(stoppedStatus);
+    await refreshPanel(panel);
+    expect(startCalls(panel)).toHaveLength(2);
+
+    panel.setStatus(notInstalledStatus);
+    await refreshPanel(panel);
+    panel.setStatus(stoppedStatus);
+    await refreshPanel(panel);
+    expect(startCalls(panel)).toHaveLength(3);
+  });
+
+  test('用户确认停止后不自动拉起；观测到 running 后再 stopped 才恢复自动', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: runningStatus,
+      cliIdentity: { status: 'signed-out' },
+      respondService: (method, path) => {
+        if (method === 'POST' && path === '/daemon/stop') return { ok: true };
+        if (method === 'POST' && path === '/daemon/start') return { ok: true };
+        return null;
+      },
+    });
+    await settle();
+    clickButton(mustFind<HTMLElement>(panel.document, '.svc'), '停止');
+    await settle();
+    clickButton(mustFind<HTMLElement>(panel.document, '.svc'), '确认停止？');
+    panel.setStatus(stoppedStatus);
+    await settle();
+    expect(panel.posts.filter((path) => path === '/daemon/stop')).toHaveLength(1);
+    expect(startCalls(panel)).toHaveLength(0);
+    for (let index = 0; index < 3; index++) await refreshPanel(panel);
+    expect(startCalls(panel)).toHaveLength(0);
+
+    panel.setStatus(runningStatus);
+    await refreshPanel(panel);
+    panel.setStatus(stoppedStatus);
+    await refreshPanel(panel);
+    expect(startCalls(panel)).toHaveLength(1);
+  });
+
+  test('not-installed / unresponsive / error / running / 有 job 时不自动启动或重启', async () => {
+    const blockedStatuses = [
+      notInstalledStatus,
+      { ok: false, code: 'daemon-timeout' },
+      { ok: false, code: 'status-failed' },
+      runningStatus,
+    ];
+    for (const status of blockedStatuses) {
+      const panel = await mountPanel({
+        state: 'ready', projects: [], status,
+        cliIdentity: { status: 'signed-out' },
+        respondService: (method, path) => (method === 'POST' && path === '/daemon/start' ? { ok: true } : null),
+      });
+      await settle();
+      expect(panel.posts).not.toContain('/daemon/start');
+      expect(panel.posts).not.toContain('/daemon/restart');
+    }
+
+    const busy = await mountPanel({
+      state: 'ready', projects: [], status: {
+        ...stoppedStatus,
+        busy: { id: 'job_busy', kind: 'update', state: 'running', phase: 'update' },
+      },
+      job: { ok: true, id: 'job_busy', kind: 'update', state: 'running', phase: 'update' },
+      cliIdentity: { status: 'signed-out' },
+      respondService: (method, path) => (method === 'POST' && path === '/daemon/start' ? { ok: true } : null),
+    });
+    await settle();
+    await refreshPanel(busy);
+    expect(busy.posts).not.toContain('/daemon/start');
+  });
+
+  test('设置打开（screenOwned）时 stopped 不自动启动，收起后再自动', async () => {
+    let starts = 0;
+    const panel = await mountPanel({
+      state: 'ready', projects: [], status: runningStatus, features: { deviceStorage: true },
+      cliIdentity: { status: 'signed-out' },
+      respondService: (method, path) => {
+        if (method === 'POST' && path === '/daemon/start') { starts += 1; return { ok: true }; }
+        if (method === 'POST' && (path === '/autostart/enable' || path === '/autostart/disable')) return { ok: true };
+        return null;
+      },
+    });
+    await settle();
+    const document = panel.document;
+    settingsButton(document).click();
+    await settle();
+    panel.setStatus(stoppedStatus);
+    // Toggling the autostart switch runs an action whose refresh lands while settings are open.
+    const boxes = switchBoxes(document);
+    expect(boxes).toHaveLength(2);
+    boxes[1].checked = false;
+    boxes[1].dispatchEvent(new panel.window.Event('change'));
+    await settle();
+    expect(panel.posts).toContain('/autostart/disable');
+    expect(starts).toBe(0);
+    expect(panel.posts).not.toContain('/daemon/start');
+
+    settingsButton(document).click();
+    await settle();
+    expect(starts).toBe(1);
+  });
 });
 
 describe('已完成任务的会话仍在处理中', () => {
@@ -3055,7 +3284,7 @@ describe('任务状态实时推送（panel）', () => {
       respondService: (_method, path) => {
         if (path !== '/status') return null;
         return withBinary
-          ? { ok: true, binary: { path: 'xuangene', installedVersion: '1.0.0' }, running: { running: false, state: 'stopped' } }
+          ? { ok: true, binary: { path: 'xuangene', installedVersion: '1.0.0' }, running: { running: true, state: 'running' } }
           : { ok: true, running: { running: false, state: 'stopped' } };
       },
       taskEvents: (path, respond) => { calls.push({ path, respond }); },
