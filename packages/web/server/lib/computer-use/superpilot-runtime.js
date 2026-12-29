@@ -1,7 +1,7 @@
 import { createTrajectory } from './superpilot-trajectory.js';
 import { confirmInputTarget, desktopActions, desktopCommand, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
 import { createHybridRecovery, nativeCommand, resolveTargetRef } from './superpilot-native.js';
-import { checkedBrowserCommand, readBrowserPage, requiresBrowserRef } from './superpilot-browser.js';
+import { canRetryBrowserVisually, checkedBrowserCommand, readBrowserPage, requiresBrowserRef } from './superpilot-browser.js';
 import { requestedTool, runApprovedTool } from './superpilot-tools.js';
 import { speculate } from './superpilot-batch.js';
 import { assertGoal, freshGoalFrame } from './superpilot-assert.js';
@@ -3727,12 +3727,7 @@ export const createSuperPilotRuntime = ({
             const rep = await executeNormalized({ commands: [cmd], deterministic_only: true });
             const out = rep?.outcomes?.[0];
             console.info(`[superpilot-act] step=${step} type=${actType} ok=${Boolean(out?.ok)} detail=${String(out?.detail || '').slice(0, 80)}`);
-            if (!out?.ok && out?.detail !== 'browser_unavailable') {
-              if (actType === 'web_click' && out?.detail !== 'effect_unknown') {
-                visualFallback = true;
-                executedHistory.push(`${step}.${actType}(failed:${String(out?.detail || 'err')}, switch to visual)`);
-                break;
-              }
+            if (!out?.ok && !canRetryBrowserVisually(out, snap)) {
               finalSummary = '网页操作结果无法确认，已停止，避免重复执行。';
               stoppedLoopEarly = true;
               break;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readBrowserPage, browserCommand, checkedBrowserCommand, requiresBrowserRef } from './superpilot-browser.js';
+import { readBrowserPage, browserCommand, canRetryBrowserVisually, checkedBrowserCommand, requiresBrowserRef } from './superpilot-browser.js';
 
 const window = { owner_name: 'Google Chrome', window_title: 'Fixture - Google Chrome' };
 const agent = { tab_id: 21, scope: 'agent', url: 'https://example.test/search?q=private', title: 'Fixture', active: true };
@@ -77,4 +77,27 @@ describe('scoped BrowserSkill page', () => {
     expect(page.table).toContain('StaticText "446"');
     expect(page.table).toContain('heading "播放量趋势"');
   });
+});
+
+it('rejects a recycled action in a different document section at the same URL', async () => {
+  const section = (name) => readBrowserPage(window, 21, async ([cmd]) => cmd === 'tab'
+    ? { tabs: [agent] } : { tab_id: 21, text: 'heading "' + name + '"\n@e1 button "确认"' });
+  const page = await section('草稿甲');
+  const act = { type: 'web_click', ref: '@e1' };
+  expect(await checkedBrowserCommand(act, page, () => section('草稿甲'))).toBeTruthy();
+  expect(await checkedBrowserCommand(act, page, () => section('草稿乙'))).toBeNull();
+});
+
+it('only retries known no-effect browser failures in the foreground target', () => {
+  const win = { pid: 42, window_id: 17, masked: false };
+  const front = { using_background_target: false, target_window: win, frontmost_window: win };
+  const unavailable = { ok: false, detail: 'browser_unavailable' };
+  expect(canRetryBrowserVisually(unavailable, front)).toBe(true);
+  for (const out of [undefined, {}, { ok: false }, { ok: false, detail: 'effect_unknown' }]) {
+    expect(canRetryBrowserVisually(out, front)).toBe(false);
+  }
+  for (const change of [{ using_background_target: true }, { frontmost_window: { ...win, pid: 5 } },
+    { frontmost_window: { ...win, window_id: 44 } }, { target_window: { ...win, masked: true } }]) {
+    expect(canRetryBrowserVisually(unavailable, { ...front, ...change })).toBe(false);
+  }
 });

@@ -86,7 +86,7 @@ export const checkedBrowserCommand = async (act, page, reread) => {
   if (!command) return null;
   const current = await reread();
   const id = act.ref_id || act.ref;
-  if (current?.tab !== page.tab || current.url !== page.url
+  if (current?.tab !== page.tab || current.url !== page.url || current.table !== page.table
       || current.refs.get(id)?.text !== page.refs.get(id).text) return null;
   return command;
 };
@@ -95,3 +95,14 @@ export const checkedBrowserCommand = async (act, page, reread) => {
 export const requiresBrowserRef = (type) =>
   !webActions.has(type) && !['open_app', 'activate_app', 'focus_app', 'focus_window', 'open_url',
     'wait', 'none', 'clipboard_get', 'clipboard_set', 'overlay_clear'].includes(type);
+
+// Only an explicit no-effect refusal can be retried against visible pixels.
+export const canRetryBrowserVisually = (outcome, snapshot) => {
+  const target = snapshot?.target_window || snapshot?.frontmost_window;
+  const front = snapshot?.frontmost_window;
+  return outcome?.ok === false && outcome.detail === 'browser_unavailable'
+    && snapshot?.using_background_target === false
+    && target?.masked === false && front?.masked === false
+    && target.pid > 0 && target.window_id > 0
+    && target.pid === front.pid && target.window_id === front.window_id;
+};
