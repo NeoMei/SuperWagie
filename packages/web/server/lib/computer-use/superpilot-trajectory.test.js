@@ -34,3 +34,18 @@ it('respects the daemon window, keeps archived observations untrusted and exclud
   expect(messages.at(-1).content).not.toMatch(/input|step 6/);
   expect(history.messages({ budget_tokens: 2048 }).some((m) => Array.isArray(m.content))).toBe(false);
 });
+
+it('keeps long Unicode plans as complete decisions and drops whole pairs under a tight budget', () => {
+  const trajectory = createTrajectory();
+  trajectory.append({ frameId: 1, diff: '长'.repeat(2000), parts: [{ type: 'text', text: 'first' }],
+    plan: { thought: '🚀'.repeat(4500) }, actions: [{ type: 'type_into', text: 'sensitive'.repeat(3000) }] });
+  const row = trajectory.history()[0];
+  expect(Buffer.byteLength(row.decision)).toBeLessThanOrEqual(16384);
+  expect(JSON.parse(row.decision)).toMatchObject({ compacted: true, actions: [{ type: 'type_into' }] });
+  expect(row.decision).not.toContain('sensitive');
+  add(trajectory, 2);
+  expect(trajectory.messages({ budget_tokens: 2048 })).toEqual([]);
+  const pair = trajectory.messages({ budget_tokens: 16300, first_pair: 0.5 });
+  expect(pair.map(m => m.role)).toEqual(['user', 'assistant']);
+  expect(pair[0].content).toContain('Frame #2');
+});
