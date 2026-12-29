@@ -743,7 +743,7 @@ it('requires each separately cited AX row to match its own id', async () => {
   expect(await check('#8 [StaticText] "标题"; #6 [Button] "收起"')).toBe(false);
 });
 
-it('retries a transient read-only post-action planner or verifier timeout once without replaying mutations', async () => {
+it.each(['headers', 'body'])('retries a transient %s timeout once without replaying mutations', async (stage) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'sp-ro-retry-'));
   const bin = path.join(dir, 'superpilot');
   writeFileSync(bin, '');
@@ -801,6 +801,9 @@ it('retries a transient read-only post-action planner or verifier timeout once w
       }
       // 2: Step 2 post-action planner suffers a transient network timeout
       if (fetchSeq === 2) {
+        if (stage === 'body') {
+          return { ok: true, status: 200, json: async () => { throw new DOMException('Timed out', 'TimeoutError'); } };
+        }
         throw new DOMException('Timed out', 'TimeoutError');
       }
       // 3: Step 2 read-only retry succeeds with done:true

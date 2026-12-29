@@ -2317,6 +2317,11 @@ export const createSuperPilotRuntime = ({
       controller.abort();
     }, timeoutMs);
 
+    const checkOwner = () => {
+      controller.signal.throwIfAborted();
+      if (owner !== activeLoopToken || ownerGen !== chatGeneration) throw new DOMException('Canceled', 'AbortError');
+    };
+
     try {
       // 1. Official UniHub Product Credits Wallet (`productModelProxy` SSE via `platformAccountRuntime`)
       const accountRuntime = getPlatformAccountRuntime?.();
@@ -2326,6 +2331,7 @@ export const createSuperPilotRuntime = ({
         && latestPlatformIdentity
         && await accountRuntime.usesProductCreditWallet?.(latestPlatformIdentity).catch(() => false)
       ) {
+        checkOwner();
         const actor = accountRuntime.actor(latestPlatformIdentity);
         if (actor?.billingAccountId) {
           const callId = `sp_vlm_${crypto.randomUUID().replace(/-/g, '')}`;
@@ -2343,8 +2349,8 @@ export const createSuperPilotRuntime = ({
               messages,
             }),
           });
+          checkOwner();
           if (upstream?.ok && upstream.body) {
-            lastPlannerModelUsed = model;
             const reader = upstream.body.getReader();
             const decoder = new TextDecoder();
             let sseBuf = '';
@@ -2371,13 +2377,18 @@ export const createSuperPilotRuntime = ({
             } finally {
               await reader.cancel().catch(() => {});
             }
+            checkOwner();
             if (assembled.trim()) {
+              lastPlannerModelUsed = model;
+              lastUniHubBillingError = null;
+              lastUniHubPlannerError = null;
               return assembled.trim();
             }
           }
         }
       }
 
+      checkOwner();
       // 2. UniHub Account Key / LLMRouter OpenAI-compatible `/chat/completions`
       if (!binding.baseUrl || !binding.apiKey || typeof fetchImpl !== 'function') return null;
       const cleanBase = String(binding.baseUrl).replace(/\/$/, '');
@@ -2573,29 +2584,28 @@ export const createSuperPilotRuntime = ({
         messages,
       };
       applyModelToRequest(activeModel, activeSupportsImage);
-      const postChat = () => fetchImpl(url, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${binding.apiKey}`,
-        },
-        signal: controller.signal,
-        body: JSON.stringify(reqBody),
-      });
+      const postChat = async () => {
+        checkOwner();
+        const response = await fetchImpl(url, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${binding.apiKey}`,
+          },
+          signal: controller.signal,
+          body: JSON.stringify(reqBody),
+        });
+        checkOwner();
+        return response;
+      };
       let res = await postChat();
-      if (owner !== activeLoopToken || ownerGen !== chatGeneration || (controller.signal.aborted && !timedOut)) return null;
-      if (timedOut) {
-        lastUniHubPlannerError = 'UniHub 规划模型请求失败或超时，请稍后重试。';
-        console.warn(`[superpilot-planner] timeout slot=${resolvedSlot} model=${activeModel} ms=${Date.now() - reqStartMs}`);
-        return null;
-      }
 
       // Zero-downtime CUA model negotiation: if a model returns HTTP 403/404 (including models listed
       // in `/v1/models` that reject this key with `model_not_allowed`), exclude it and negotiate the
       // highest-ranked authorized fallback without caching the denied model.
       const triedModels = new Set([String(activeModel).toLowerCase()]);
       for (let hop = 0; hop < 2 && (res.status === 403 || res.status === 404); hop += 1) {
-        if (controller.signal.aborted || owner !== activeLoopToken || ownerGen !== chatGeneration) return null;
+        checkOwner();
         const deniedAfterFail = markModelDeniedForKey(keySig, activeModel);
         const discovered = await discoverAuthorizedChatPlanner(deniedAfterFail);
         if (!discovered || !discovered.model) break;
@@ -2611,7 +2621,7 @@ export const createSuperPilotRuntime = ({
 
       if (res.status === 402) {
         for (const reducedTokens of [360, 180]) {
-          if (controller.signal.aborted || owner !== activeLoopToken || ownerGen !== chatGeneration) return null;
+          checkOwner();
           if (reqBody.max_tokens <= reducedTokens) continue;
           reqBody.max_tokens = reducedTokens;
           res = await postChat();
@@ -2654,7 +2664,7 @@ export const createSuperPilotRuntime = ({
         delete reqBody.response_format;
         res = await postChat();
       }
-      if (controller.signal.aborted || owner !== activeLoopToken || ownerGen !== chatGeneration) return null;
+      checkOwner();
       if (res.status === 402) {
         lastUniHubBillingError = 'UniHub 视觉模型积分余额不足（HTTP 402），请前往犇马账户/模型中心补充额度后再试。';
         lastUniHubPlannerError = null;
@@ -2666,8 +2676,8 @@ export const createSuperPilotRuntime = ({
         console.warn(`[superpilot-planner] http=${res.status} slot=${resolvedSlot} model=${activeModel} ms=${Date.now() - reqStartMs}`);
         return null;
       }
-      const data = await res.json().catch(() => null);
-      if (controller.signal.aborted || owner !== activeLoopToken || ownerGen !== chatGeneration) return null;
+      const data = await res.json();
+      checkOwner();
       lastUniHubBillingError = null;
       lastUniHubPlannerError = null;
       lastPlannerModelUsed = activeModel;
