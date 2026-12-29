@@ -382,24 +382,27 @@ test('Intel local copies require a successful frozen build and a matching draft 
   assert.doesNotMatch(command, /release.*(?:create|edit|delete)|latest\.json|latest-x64\.yml/);
 });
 
-test('Windows release and build workflows wire SSL.com eSigner before update feeds and verify Authenticode signatures', () => {
+test('Windows release and build workflows wire Certum SimplySign and SSL.com eSigner before update feeds and verify Authenticode signatures', () => {
   for (const [file, job] of [
     ['windows-build.yml', 'build-windows'],
     ['release.yml', 'build-desktop-electron-windows'],
   ]) {
     const config = yaml.parse(fs.readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), 'utf8'));
     const steps = config.jobs[job].steps;
-    const prepareIndex = steps.findIndex((step) => step.name === 'Prepare SSL.com CodeSignTool');
+    const prepareIndex = steps.findIndex((step) => step.name === 'Prepare Windows Authenticode signing');
     const buildIndex = steps.findIndex((step) => step.name === 'Build Windows app');
     const verifyIndex = steps.findIndex((step) => step.name === 'Verify Windows Authenticode signatures');
 
     assert.ok(prepareIndex > 0 && buildIndex > prepareIndex && verifyIndex > buildIndex, file);
     assert.equal(steps[prepareIndex].id, 'windows_signing', file);
+    assert.match(steps[prepareIndex].run, /0a24ab7c4f569c04f04434619606bcaee3aa48b4967828067bf9ff1fedaed69f/, file);
     assert.match(steps[prepareIndex].run, /f14b1e1ef14bfa1fd00279c363aab0debbf5dcfba0e4bcdce5d22bb771de0e3a/, file);
 
-    for (const secretName of ['ESIGNER_USERNAME', 'ESIGNER_PASSWORD', 'ESIGNER_CREDENTIAL_ID', 'ESIGNER_TOTP_SECRET']) {
+    for (const secretName of ['CERTUM_EMAIL', 'CERTUM_OTP', 'ESIGNER_USERNAME', 'ESIGNER_PASSWORD', 'ESIGNER_CREDENTIAL_ID', 'ESIGNER_TOTP_SECRET']) {
       assert.equal(steps[buildIndex].env[secretName], `\${{ secrets.${secretName} }}`, `${file} missing ${secretName}`);
     }
+    assert.equal(steps[buildIndex].env.CERTUM_PUBLISHER_NAME, '${{ vars.CERTUM_PUBLISHER_NAME }}', file);
+    assert.equal(steps[buildIndex].env.CERTUM_THUMBPRINT, '${{ vars.CERTUM_THUMBPRINT }}', file);
     assert.equal(steps[buildIndex].env.ESIGNER_PUBLISHER_NAME, '${{ vars.ESIGNER_PUBLISHER_NAME }}', file);
     assert.ok(
       steps[buildIndex].run.indexOf('node ./scripts/package.mjs') <
@@ -407,6 +410,8 @@ test('Windows release and build workflows wire SSL.com eSigner before update fee
       `${file} must sign during package.mjs before hashing update feeds`,
     );
     assert.equal(steps[verifyIndex].if, "steps.windows_signing.outputs.enabled == 'true'", file);
+    assert.equal(steps[verifyIndex].env.CERTUM_PUBLISHER_NAME, '${{ vars.CERTUM_PUBLISHER_NAME }}', file);
+    assert.equal(steps[verifyIndex].env.CERTUM_THUMBPRINT, '${{ vars.CERTUM_THUMBPRINT }}', file);
     assert.match(steps[verifyIndex].run, /verify-windows-signature\.ps1/, file);
   }
 });

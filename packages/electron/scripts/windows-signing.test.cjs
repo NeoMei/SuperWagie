@@ -10,9 +10,20 @@ const {
   resolveWindowsSigningConfig,
   buildElectronBuilderWindowsSigningArgs,
   resolveCodeSignToolInvocation,
+  resolveSsignInvocation,
+  extractOtpSecretsForRedaction,
+  redactSecrets,
   assertCodeSignToolOutputClean,
   sign,
 } = require('./windows-signing.cjs');
+
+const fullCertumEnv = (overrides = {}) => ({
+  CERTUM_EMAIL: 'release@quukk.com',
+  CERTUM_OTP: 'otpauth://totp/Certum%3Arelease%40quukk.com?secret=JBSWY3DPEHPK3PXP&issuer=Certum&algorithm=SHA256&digits=6&period=30',
+  CERTUM_PUBLISHER_NAME: 'Quukk Llc.',
+  CERTUM_THUMBPRINT: 'B815BEF4CFB439CB45E5DFFEACAAC3C848BD8FEB',
+  ...overrides,
+});
 
 const fullEsignerEnv = (overrides = {}) => ({
   ESIGNER_USERNAME: 'release@quukk.com',
@@ -39,6 +50,14 @@ const runPackage = (t, args, extraEnv = {}) => {
     'WIN_CSC_LINK',
     'WINDOWS_CSC_LINK',
     'CSC_IDENTITY_AUTO_DISCOVERY',
+    'CERTUM_EMAIL',
+    'CERTUM_OTP',
+    'CERTUM_PUBLISHER_NAME',
+    'CERTUM_THUMBPRINT',
+    'CERTUM_CERT_SERIAL',
+    'CERTUM_CARD',
+    'CERTUM_SSIGN_PATH',
+    'WINDOWS_SIGNING_PUBLISHER',
     'ESIGNER_USERNAME',
     'ESIGNER_PASSWORD',
     'ESIGNER_CREDENTIAL_ID',
@@ -163,4 +182,75 @@ test('CodeSignTool exit-0 error output detection catches failures and redacts se
       return true;
     },
   );
+});
+
+test('Certum SimplySign (ssign) env enables custom sign hook, forceCodeSigning and updater verification, and passes electron-builder schema validation', async (t) => {
+  const { result, forwarded } = runPackage(t, ['--win', '--x64', '--publish=never'], fullCertumEnv());
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(forwarded.autoDiscovery, null);
+  assert(forwarded.args.includes('--config.forceCodeSigning=true'));
+  assert(forwarded.args.includes('--config.win.verifyUpdateCodeSignature=true'));
+  assert(forwarded.args.includes('--config.win.signtoolOptions.publisherName=Quukk Llc.'));
+  assert(forwarded.args.some(arg => arg.startsWith('--config.win.signtoolOptions.sign=')));
+
+  const projectRequire = createRequire(path.join(__dirname, '..', 'package.json'));
+  const { createYargs, configureBuildCommand, normalizeOptions } = projectRequire('electron-builder/out/builder');
+  const options = normalizeOptions(configureBuildCommand(createYargs()).parse(forwarded.args.slice(2)));
+  const builderRequire = createRequire(projectRequire.resolve('electron-builder/package.json'));
+  const { validateConfiguration } = builderRequire('app-builder-lib/out/util/config/config');
+  await validateConfiguration(options.config, { isEnabled: false });
+  assert.equal(options.config.forceCodeSigning, true);
+  assert.equal(options.config.win.verifyUpdateCodeSignature, true);
+  assert.equal(options.config.win.signtoolOptions.publisherName, 'Quukk Llc.');
+
+  const { resolveFunction } = builderRequire('app-builder-lib/out/util/resolve');
+  assert.equal(
+    await resolveFunction('module', options.config.win.signtoolOptions.sign, 'sign', path.resolve(__dirname, '../../..')),
+    sign,
+  );
+});
+
+test('Certum SimplySign (ssign) rejects partial or conflicting configurations', () => {
+  assert.throws(
+    () => resolveWindowsSigningConfig({ CERTUM_EMAIL: 'release@quukk.com' }),
+    /CERTUM_OTP/,
+  );
+  assert.throws(
+    () => resolveWindowsSigningConfig(fullCertumEnv({ CERTUM_PUBLISHER_NAME: '', SUPERWAGIE_WINDOWS_REQUIRE_SIGNING: '1' })),
+    /CERTUM_PUBLISHER_NAME/,
+  );
+  assert.throws(
+    () => resolveWindowsSigningConfig({ ...fullCertumEnv(), ...fullEsignerEnv() }),
+    /Conflicting Windows signing configurations/,
+  );
+});
+
+test('ssign invocation passes secrets only via env, never argv, and redacts both otpauth URI and base32 secret', (t) => {
+  const toolRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'superwagie-ssign-'));
+  t.after(() => fs.rmSync(toolRoot, { recursive: true, force: true }));
+  const ssignExe = path.join(toolRoot, 'ssign.exe');
+  fs.writeFileSync(ssignExe, 'fixture');
+  const target = path.join(toolRoot, 'SuperWagie-2.8.23-win-x64.exe');
+  const env = fullCertumEnv({ CERTUM_SSIGN_PATH: toolRoot, CERTUM_CERT_SERIAL: '01ABCDEF' });
+
+  const invocation = resolveSsignInvocation(target, env, 'win32');
+  assert.equal(invocation.executable, ssignExe);
+  assert.deepEqual(invocation.args, [
+    '--timestamp-url',
+    'http://time.certum.pl/',
+    '--name',
+    'SuperWagie',
+    target,
+  ]);
+  assert.equal(invocation.env.CERTUM_EMAIL, env.CERTUM_EMAIL);
+  assert.equal(invocation.env.CERTUM_OTP, env.CERTUM_OTP);
+  assert.equal(invocation.env.CERTUM_CERT_SERIAL, '01ABCDEF');
+  assert.equal(invocation.args.some(arg => arg.includes('JBSWY3DPEHPK3PXP') || arg.includes('otpauth://')), false);
+
+  const secrets = extractOtpSecretsForRedaction(env.CERTUM_OTP);
+  assert(secrets.includes(env.CERTUM_OTP));
+  assert(secrets.includes('JBSWY3DPEHPK3PXP'));
+  const redacted = redactSecrets(`failed with ${env.CERTUM_OTP} and seed=JBSWY3DPEHPK3PXP`, secrets);
+  assert.doesNotMatch(redacted, /otpauth:\/\//);
+  assert.doesNotMatch(redacted, /JBSWY3DPEHPK3PXP/);
 });

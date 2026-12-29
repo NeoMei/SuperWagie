@@ -540,16 +540,28 @@ jobs:
         # target Electron ABI before packaging.
         run: node ./scripts/rebuild-native.mjs
 
+      - name: Cache Certum ssign
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/superwagie-ssign
+          key: superwagie-ssign-v0.1.13-0a24ab7c
+
       - name: Cache SSL.com CodeSignTool
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/superwagie-codesigntool
           key: superwagie-codesigntool-v1.3.2-f14b1e1e
 
-      - name: Prepare SSL.com CodeSignTool
+      - name: Prepare Windows Authenticode signing
         id: windows_signing
         shell: pwsh
         env:
+          CERTUM_EMAIL: ${{ secrets.CERTUM_EMAIL }}
+          CERTUM_OTP: ${{ secrets.CERTUM_OTP }}
+          CERTUM_CARD: ${{ vars.CERTUM_CARD }}
+          CERTUM_CERT_SERIAL: ${{ vars.CERTUM_CERT_SERIAL }}
+          CERTUM_PUBLISHER_NAME: ${{ vars.CERTUM_PUBLISHER_NAME }}
+          CERTUM_THUMBPRINT: ${{ vars.CERTUM_THUMBPRINT }}
           ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
           ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
           ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
@@ -559,34 +571,70 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $require = @('1', 'true', 'yes') -contains ($env:SUPERWAGIE_WINDOWS_REQUIRE_SIGNING ?? '').Trim().ToLowerInvariant()
-          $hasAny = @(
+          $hasCertum = @(
+            $env:CERTUM_EMAIL,
+            $env:CERTUM_OTP,
+            $env:CERTUM_CARD,
+            $env:CERTUM_CERT_SERIAL,
+            $env:CERTUM_PUBLISHER_NAME,
+            $env:CERTUM_THUMBPRINT
+          ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+          $hasEsigner = @(
             $env:ESIGNER_USERNAME,
             $env:ESIGNER_PASSWORD,
             $env:ESIGNER_CREDENTIAL_ID,
             $env:ESIGNER_TOTP_SECRET,
             $env:ESIGNER_PUBLISHER_NAME
           ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
-          if (-not $require -and $hasAny.Count -eq 0) {
-            'enabled=false' | Add-Content $env:GITHUB_OUTPUT
-            Write-Host 'Windows Authenticode signing is not configured; skipping CodeSignTool setup.'
+          if ($hasCertum.Count -gt 0 -and $hasEsigner.Count -gt 0) {
+            throw 'Both Certum SimplySign and SSL.com eSigner variables are set; configure only one Windows signing provider.'
+          }
+          if ($hasCertum.Count -gt 0) {
+            $toolRoot = Join-Path $env:RUNNER_TEMP 'superwagie-ssign'
+            $archive = Join-Path $toolRoot 'ssign-windows-x86_64-v0.1.13.zip'
+            $extractDir = Join-Path $toolRoot 'v0.1.13'
+            New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
+            if (!(Test-Path $archive)) {
+              Invoke-WebRequest 'https://github.com/Le-Syl21/ssign/releases/download/v0.1.13/ssign-windows-x86_64.zip' -OutFile $archive
+            }
+            if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '0a24ab7c4f569c04f04434619606bcaee3aa48b4967828067bf9ff1fedaed69f') {
+              throw 'The pinned Certum ssign checksum does not match'
+            }
+            $ssignExe = Join-Path $extractDir 'ssign.exe'
+            if (!(Test-Path $ssignExe)) {
+              & 7z x $archive "-o$extractDir" -y | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw 'Certum ssign extraction failed' }
+            }
+            "CERTUM_SSIGN_PATH=$extractDir" | Add-Content $env:GITHUB_ENV
+            'provider=certum-ssign' | Add-Content $env:GITHUB_OUTPUT
+            'enabled=true' | Add-Content $env:GITHUB_OUTPUT
             exit 0
           }
-          $toolRoot = Join-Path $env:RUNNER_TEMP 'superwagie-codesigntool'
-          $archive = Join-Path $toolRoot 'CodeSignTool-v1.3.2.zip'
-          $extractDir = Join-Path $toolRoot 'v1.3.2'
-          New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
-          if (!(Test-Path $archive)) {
-            Invoke-WebRequest 'https://github.com/SSLcom/CodeSignTool/releases/download/v1.3.2/CodeSignTool-v1.3.2.zip' -OutFile $archive
+          if ($hasEsigner.Count -gt 0) {
+            $toolRoot = Join-Path $env:RUNNER_TEMP 'superwagie-codesigntool'
+            $archive = Join-Path $toolRoot 'CodeSignTool-v1.3.2.zip'
+            $extractDir = Join-Path $toolRoot 'v1.3.2'
+            New-Item -ItemType Directory -Path $extractDir -Force | Out-Null
+            if (!(Test-Path $archive)) {
+              Invoke-WebRequest 'https://github.com/SSLcom/CodeSignTool/releases/download/v1.3.2/CodeSignTool-v1.3.2.zip' -OutFile $archive
+            }
+            if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'f14b1e1ef14bfa1fd00279c363aab0debbf5dcfba0e4bcdce5d22bb771de0e3a') {
+              throw 'The pinned SSL.com CodeSignTool checksum does not match'
+            }
+            if (!(Test-Path (Join-Path $extractDir 'jar/code_sign_tool-1.3.2.jar'))) {
+              & 7z x $archive "-o$extractDir" -y | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw 'SSL.com CodeSignTool extraction failed' }
+            }
+            "CODE_SIGN_TOOL_PATH=$extractDir" | Add-Content $env:GITHUB_ENV
+            'provider=esigner' | Add-Content $env:GITHUB_OUTPUT
+            'enabled=true' | Add-Content $env:GITHUB_OUTPUT
+            exit 0
           }
-          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'f14b1e1ef14bfa1fd00279c363aab0debbf5dcfba0e4bcdce5d22bb771de0e3a') {
-            throw 'The pinned SSL.com CodeSignTool checksum does not match'
+          if ($require) {
+            throw 'Windows Authenticode signing is required, but neither Certum SimplySign nor SSL.com eSigner credentials are configured.'
           }
-          if (!(Test-Path (Join-Path $extractDir 'jar/code_sign_tool-1.3.2.jar'))) {
-            & 7z x $archive "-o$extractDir" -y | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw 'SSL.com CodeSignTool extraction failed' }
-          }
-          "CODE_SIGN_TOOL_PATH=$extractDir" | Add-Content $env:GITHUB_ENV
-          'enabled=true' | Add-Content $env:GITHUB_OUTPUT
+          'enabled=false' | Add-Content $env:GITHUB_OUTPUT
+          Write-Host 'Windows Authenticode signing is not configured; skipping signing tool setup.'
 
       - name: Build Windows app
         working-directory: packages/electron
@@ -595,6 +643,12 @@ jobs:
           # verify:opencode-cli:packaged checks the CLI against the target arch.
           OPENCHAMBER_TARGET_ARCH: ${{ matrix.arch }}
           OPENCHAMBER_UNIHUB_PRODUCT_MODEL_PROXY_URL: ${{ vars.OPENCHAMBER_UNIHUB_PRODUCT_MODEL_PROXY_URL }}
+          CERTUM_EMAIL: ${{ secrets.CERTUM_EMAIL }}
+          CERTUM_OTP: ${{ secrets.CERTUM_OTP }}
+          CERTUM_CARD: ${{ vars.CERTUM_CARD }}
+          CERTUM_CERT_SERIAL: ${{ vars.CERTUM_CERT_SERIAL }}
+          CERTUM_PUBLISHER_NAME: ${{ vars.CERTUM_PUBLISHER_NAME }}
+          CERTUM_THUMBPRINT: ${{ vars.CERTUM_THUMBPRINT }}
           ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
           ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
           ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
@@ -612,6 +666,8 @@ jobs:
         if: steps.windows_signing.outputs.enabled == 'true'
         shell: pwsh
         env:
+          CERTUM_PUBLISHER_NAME: ${{ vars.CERTUM_PUBLISHER_NAME }}
+          CERTUM_THUMBPRINT: ${{ vars.CERTUM_THUMBPRINT }}
           ESIGNER_PUBLISHER_NAME: ${{ vars.ESIGNER_PUBLISHER_NAME }}
         run: |
           $ErrorActionPreference = 'Stop'
