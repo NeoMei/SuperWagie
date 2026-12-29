@@ -159,7 +159,13 @@ export const hasComputerDirectedSignal = (
   const lower = clean.toLowerCase();
 
   // A correction may change topics entirely and contain no UI nouns.
-  if (interrupting && /^(?:(?:不对|错了|等一下)[，,。！!\s]*)?(?:请|麻烦)?(?:直接|重新|先)?(?:回答|告诉我|解释|说一下|改成|改为|换成).+/.test(lower)) {
+  if (
+    interrupting
+    && (
+      /^(?:(?:不对|错了|等一下)[，,。！!\s]*)?(?:请|麻烦)?(?:直接|重新|先)?(?:回答|告诉我|解释|说一下|改成|改为|换成).+/.test(lower)
+      || /^(?:不对|错了|不是这个|不是那个|别点|别点了|偏了|没点到|点错了|重来|再来|回去|回来|左边|右边|上面|下面|中间|旁边|点这|点那|第[一二三四五六七八九十\d]+[个条项行]|最后一个|往下|往上|向下|向上)/.test(lower)
+    )
+  ) {
     return true;
   }
 
@@ -3173,6 +3179,8 @@ export const createSuperPilotRuntime = ({
     let prevOwnerName = '';
     let prevTargetSigs = new Set();
     let prevFocusedSig = '';
+    let consecutiveClickSteps = 0;
+    let openUrlFailCount = 0;
     const recentClickSpots = [];
     let keepHudAnnotationVisible = false;
     let loopMode = 'smart_hybrid';
@@ -3375,6 +3383,9 @@ export const createSuperPilotRuntime = ({
           } else {
             prevClickStalled = false;
           }
+          if (consecutiveClickSteps >= 2) {
+            diffNotes.push(`⚠️ 已连续执行 ${consecutiveClickSteps} 次点击但任务仍未完成（动态视频/网页动画可能导致像素误判变化）。请仔细重新核对最新截图与目标控件位置，切勿盲目重复点击同一处；必要时改用 target_desc+point 精定位、滚动或换用原生菜单/快捷键！`);
+          }
         }
         await recovery.observe(prevClickStalled, targetWin);
         if (myRunToken !== activeLoopToken) break;
@@ -3458,6 +3469,8 @@ export const createSuperPilotRuntime = ({
         const isFineEditGoal = /(替换|改成|改为|填上|填写|填入|删掉|删除|去掉|清除|选中|高亮|撤销|恢复|换行|调整|修正)/.test(goal);
         const useSystem2Thinking = Boolean(
           prevClickStalled
+          || consecutiveClickSteps >= 2
+          || step >= 3
           || keepOcrNextStep
           || isFineEditGoal
           || axElements.length < 6
@@ -3677,11 +3690,19 @@ export const createSuperPilotRuntime = ({
             }
             const rep = await executeNormalized({ commands: [cmd], deterministic_only: true });
             const out = rep?.outcomes?.[0];
+            console.info(`[superpilot-act] step=${step} type=${actType} ok=${Boolean(out?.ok)} detail=${String(out?.detail || '').slice(0, 80)}`);
             if (!out?.ok && out?.detail !== 'browser_unavailable') {
+              if (actType === 'web_click' && out?.detail !== 'effect_unknown') {
+                visualFallback = true;
+                executedHistory.push(`${step}.${actType}(failed:${String(out?.detail || 'err')}, switch to visual)`);
+                break;
+              }
               finalSummary = '网页操作结果无法确认，已停止，避免重复执行。';
               stoppedLoopEarly = true;
               break;
             }
+            if (out?.ok && actType === 'web_click') consecutiveClickSteps += 1;
+            else consecutiveClickSteps = 0;
             mutatedUiThisTurn = out.ok;
             visualFallback = !out.ok;
             executedHistory.push(`${step}.${actType}(${out.ok ? 'ok' : 'guard failed, inspect visually'})`);
@@ -4265,6 +4286,12 @@ export const createSuperPilotRuntime = ({
                 return { handled: true, ignoredAmbient: false };
               }
               const out = rep?.outcomes?.[0];
+              console.info(`[superpilot-act] step=${step} type=${actType} ok=${Boolean(out?.ok)} pt=${px},${py} ref=${targetRefTag || '-'} detail=${String(out?.detail || '').slice(0, 80)}`);
+              if (['click', 'double_click', 'triple_click', 'right_click'].includes(actType)) {
+                consecutiveClickSteps += 1;
+              } else {
+                consecutiveClickSteps = 0;
+              }
               if (desktopActions.has(actType)) {
                 if (!out?.ok) {
                   const requested = actType === 'focus_window'
@@ -4315,10 +4342,18 @@ export const createSuperPilotRuntime = ({
               }
               if (actType === 'open_url') {
                 if (!out?.ok) {
-                  finalSummary = '无法确认网页是否已打开，已暂停操作。';
-                  stoppedLoopEarly = true;
+                  openUrlFailCount += 1;
+                  if (openUrlFailCount >= 2) {
+                    finalSummary = '无法确认网页是否已打开，已暂停操作。';
+                    stoppedLoopEarly = true;
+                    break;
+                  }
+                  visualFallback = true;
+                  reobserve = true;
+                  executedHistory.push(`${step}.open_url(${String(out?.detail || 'err')})，先复查当前画面`);
                   break;
                 }
+                openUrlFailCount = 0;
                 agentTab = Number(/^agent_tab=(\d+)$/.exec(out.detail)?.[1]) || null;
                 visualFallback = false;
               }

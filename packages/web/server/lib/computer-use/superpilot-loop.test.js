@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it } from 'vitest';
 import { assertGoal } from './superpilot-assert.js';
-import { createSuperPilotRuntime } from './superpilot-runtime.js';
+import { createSuperPilotRuntime, hasComputerDirectedSignal } from './superpilot-runtime.js';
 
 const win = { pid: 20, window_id: 3, owner_name: 'Editor', masked: false };
 const frame = (id, targets = []) => ({
@@ -413,4 +413,11 @@ it('does not hijack compound pointing-and-clicking commands into circle-only mod
     await runtime.stopDaemon();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it('accepts short live steering corrections during execution while keeping ambient chatter ignored', () => {
+  expect(hasComputerDirectedSignal('不对，点左边第二个', { interrupting: true })).toBe(true);
+  expect(hasComputerDirectedSignal('点错了，重来', { interrupting: true })).toBe(true);
+  expect(hasComputerDirectedSignal('第二个', { interrupting: true })).toBe(true);
+  expect(hasComputerDirectedSignal('比以前亮', { interrupting: true })).toBe(false);
 });
