@@ -506,7 +506,7 @@ button,select,input{font:inherit;color:inherit}
 /* Pose: goggles (拉下护目镜认真巡检/盯屏) */
 .sp-mascot-svg[data-pose="goggles"] .sp-eye-open{display:none}
 .sp-mascot-svg[data-pose="goggles"] .sp-goggles{transform:translateY(19.5px) rotate(0deg)}
-.mascot-avatar.female{width:54px;height:102px;background:radial-gradient(circle at 50% 35%,color-mix(in srgb,var(--oc-primary) 14%,transparent),transparent 76%)}
+.mascot-avatar.female{width:64px;height:102px;background:radial-gradient(circle at 50% 35%,color-mix(in srgb,var(--oc-primary) 14%,transparent),transparent 76%)}
 .sp-mascot-svg.sp-mascot-female{width:100%;height:100%;object-fit:contain;pointer-events:none;filter:drop-shadow(0 4px 10px rgb(0 0 0/.22))}
 .sp-mascot-svg.sp-mascot-female .sp-head-rig{transform-origin:62.6px 39px}
 .sp-mascot-svg.sp-mascot-female .sp-goggles{transform-origin:62.6px 15px;transform:rotate(0deg)}
