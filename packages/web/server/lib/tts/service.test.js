@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { TTSService } from './service.js';
+import { transcribeManagedAudio } from './managed-audio.js';
 import { transcribeAudio } from './stt.js';
 
 describe('OpenAI audio SDK compatibility', () => {
@@ -73,6 +74,43 @@ describe('OpenAI audio SDK compatibility', () => {
     });
 
     expect(result).toEqual({ buffer: audio, contentType: 'audio/mpeg' });
+  });
+
+  it('does not retry bounded transcription on transient HTTP failure', async () => {
+    let calls = 0;
+    const baseURL = await listen((request, response) => {
+      calls += 1;
+      request.resume();
+      response.writeHead(503).end();
+    });
+    await expect(transcribeAudio({ audioBuffer: Buffer.from('audio'), mimeType: 'audio/webm',
+      model: 'whisper-1', baseURL, timeoutMs: 1500 })).rejects.toThrow();
+    expect(calls).toBe(1);
+  });
+
+  it.each(['admission', 'dispatch'])('stops waiting during managed %s and never repeats dispatch', async (phase) => {
+    const audio = Buffer.alloc(48);
+    audio.write('RIFF');
+    audio.write('WAVEfmt ', 8);
+    audio.writeUInt32LE(16, 16);
+    audio.writeUInt16LE(1, 20);
+    audio.writeUInt16LE(16, 34);
+    const controller = new AbortController();
+    const { promise, resolve } = Promise.withResolvers();
+    let calls = 0;
+    const runtime = {
+      admitMediaTask: async () => phase === 'admission' ? promise : { sessionID: 'session' },
+      mediaDispatch: async () => { calls += 1; return promise; },
+    };
+    const pending = transcribeManagedAudio({ audio, identity: {}, model: 'asr', runtime,
+      signal: controller.signal, mimeType: 'audio/wav' });
+    await Promise.resolve();
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    resolve({ sessionID: 'late', transcript: 'late' });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls).toBe(phase === 'dispatch' ? 1 : 0);
   });
 
   it('uploads transcription audio as multipart data and reads the text', async () => {

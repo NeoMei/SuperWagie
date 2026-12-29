@@ -51,7 +51,10 @@ export async function transcribeAudio({ audioBuffer, mimeType, model, baseURL, a
     const file = await OpenAI.toFile(audioBuffer, filename, { type: mimeType });
     const reqOpts = {};
     if (signal) reqOpts.signal = signal;
-    if (Number.isFinite(timeoutMs) && timeoutMs > 0) reqOpts.timeout = timeoutMs;
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      reqOpts.timeout = timeoutMs;
+      reqOpts.maxRetries = 0;
+    }
     const result = await client.audio.transcriptions.create({
       file,
       model,

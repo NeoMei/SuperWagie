@@ -5573,20 +5573,26 @@ export const createSuperPilotRuntime = ({
     }
     const wavBuf = Buffer.from(wavB64, 'base64');
     const model = binding.asrModel || 'qwen3-asr-flash';
-    let sawCloudError = false;
-
-    // 1. Official UniHub Product Credits Wallet (`managed-media` via `platformModelRuntime`)
-    const platformRuntime = getPlatformModelRuntime?.();
-    if (
-      (binding.sttBinding?.protocol === 'managed-media' || isProductModelConfigured())
-      && platformRuntime?.admitMediaTask
-      && platformRuntime?.mediaDispatch
-      && latestPlatformIdentity
-      && platformRuntime.isMediaOperationConfigured?.(model, 'transcription') === true
-    ) {
-      try {
+    const controller = new AbortController();
+    inFlightAsrAborts.add(controller);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+    try {
+      // 1. Official UniHub Product Credits Wallet (`managed-media` via `platformModelRuntime`)
+      const platformRuntime = getPlatformModelRuntime?.();
+      if (
+        (binding.sttBinding?.protocol === 'managed-media' || isProductModelConfigured())
+        && platformRuntime?.admitMediaTask
+        && platformRuntime?.mediaDispatch
+        && latestPlatformIdentity
+        && platformRuntime.isMediaOperationConfigured?.(model, 'transcription') === true
+      ) {
         const text = await transcribeManagedAudio({
           runtime: platformRuntime,
+          signal: controller.signal,
           identity: latestPlatformIdentity,
           model,
           callID: managedAudioCallID(undefined, 'sp_stt'),
@@ -5598,30 +5604,18 @@ export const createSuperPilotRuntime = ({
           return text.trim();
         }
         if (meta) meta.reason = 'empty';
-      } catch (err) {
-        sawCloudError = true;
-        console.warn(`[superpilot-asr] managed fail model=${model} ms=${Date.now() - startMs} err=${err?.name || 'Error'}`);
+        return null;
       }
-    }
 
-    if (epoch !== voiceSessionEpoch) return null;
-    const sttBaseUrl = binding.sttBinding?.baseUrl || binding.apiBaseUrl || binding.baseUrl;
-    const sttApiKey = binding.sttBinding?.apiKey || binding.apiKey;
-    if (!sttBaseUrl || !sttApiKey) {
-      if (meta && sawCloudError) meta.reason = 'cloud_error';
-      else if (meta && !meta.reason) meta.reason = 'no_binding';
-      return null;
-    }
+      if (epoch !== voiceSessionEpoch) return null;
+      const sttBaseUrl = binding.sttBinding?.baseUrl || binding.apiBaseUrl || binding.baseUrl;
+      const sttApiKey = binding.sttBinding?.apiKey || binding.apiKey;
+      if (!sttBaseUrl || !sttApiKey) {
+        if (meta && !meta.reason) meta.reason = 'no_binding';
+        return null;
+      }
 
-    // 2. UniHub Account Key / LLMRouter OpenAI-compatible transcription service (single bounded attempt)
-    const controller = new AbortController();
-    inFlightAsrAborts.add(controller);
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, timeoutMs);
-    try {
+      // 2. UniHub Account Key / LLMRouter OpenAI-compatible transcription service (single bounded attempt)
       if (!fetchImpl || fetchImpl === globalThis.fetch) {
         const text = await transcribeAudio({
           audioBuffer: wavBuf,

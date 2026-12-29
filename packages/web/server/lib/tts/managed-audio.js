@@ -47,12 +47,31 @@ export function managedAudioFailure(error) {
   };
 }
 
-export async function transcribeManagedAudio({ runtime, identity, model, callID, audio, mimeType }) {
+export async function transcribeManagedAudio(options) {
+  const { signal } = options;
+  if (!signal) return dispatchTranscription(options);
+  signal.throwIfAborted();
+  // A paid operation already dispatched may finish remotely. Stop waiting without resubmitting.
+  let onAbort;
+  const canceled = new Promise((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([dispatchTranscription(options), canceled]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
+async function dispatchTranscription({ runtime, identity, model, callID, audio, mimeType, signal }) {
   if (!identity) refuse('platform_auth_required', 401);
   const type = mimeType.split(';', 1)[0].trim().toLowerCase();
   if (!waveTypes.has(type) || !isPcmWave(audio)) refuse('managed_audio_wav_required', 415);
   const admitted = await runtime.admitMediaTask(identity, { model: { providerID: 'unihub', id: model } });
+  signal?.throwIfAborted();
   const result = await runtime.mediaDispatch({
+    ...(signal ? { validate: () => signal.throwIfAborted() } : {}),
     identity,
     sessionID: admitted.sessionID,
     callID,
