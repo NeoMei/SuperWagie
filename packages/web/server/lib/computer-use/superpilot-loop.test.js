@@ -14,7 +14,7 @@ const frame = (id, targets = []) => ({
 const done = { done: true, actions: [{ type: 'none' }], reply: 'Verified success' };
 
 // Exercise the public chat path, with no listeners, desktop, daemon or model connections.
-const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecute, approve, lan = false, goal, statuses = [], catalog = [], probeTts = false }) => {
+const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecute, approve, lan = false, goal, statuses = [], catalog = [], probeTts = false, approvalCase, overrides = {}, exercise }) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'sp-fixture-'));
   const bin = path.join(dir, 'superpilot');
   writeFileSync(bin, '');
@@ -27,6 +27,10 @@ const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecu
   let turns = 0;
   let connected = true;
   const reply = ({ method, params }) => {
+    if (method === 'pilot.approve') {
+      calls.push('approval');
+      return { approved: true };
+    }
     if (method === 'pilot.speak') calls.push('speech');
     if (method === 'pilot.shutdown') connected = false;
     if (method === 'pilot.request_tool') return { ticket_id: 'one' };
@@ -37,6 +41,7 @@ const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecu
     if (method === 'pilot.execute') {
       if (!params.commands) return { outcomes: [] };
       actions.push(...params.commands);
+      if (approvalCase && actions.length === 1) return { blocked_approval_ticket: 'test-ticket' };
       return { outcomes: [onExecute?.(actions.length) ?? { ok: true, lane: 'cua_background_ax' }] };
     }
     return { ok: true };
@@ -64,14 +69,23 @@ const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecu
       const result = messages[0].content.startsWith('SuperPilot assertion') ? verdict : plans[turns++];
       return Response.json({ choices: [{ message: { content: JSON.stringify(result || {}) } }] });
     },
+    ...overrides,
   });
   try {
+    if (exercise) return await exercise(runtime, calls, actions);
     if (probeTts) {
       await runtime.setTts({ enable: true, text: 'test' });
       return { calls };
     }
     const text = approve == null ? '先打开编辑器然后输入标题' : '先切换到 Editor 然后确认窗口';
     const { feed } = await runtime.sendChat({ text: goal ?? text, attachScreen: false });
+    if (approvalCase) {
+      const ticketId = feed.at(-1)?.ticketId;
+      expect(ticketId).toBe('test-ticket');
+      if (approvalCase === 'clear') runtime.clearFeed();
+      await Promise.all([runtime.resolveApproval({ ticketId, approve: approvalCase === 'missing' ? undefined : true }),
+        runtime.resolveApproval({ ticketId, approve: true })]);
+    }
     if (approve != null && feed.at(-1)?.ticketId) {
       expect(localCalls).toHaveLength(0);
       await runtime.resolveApproval({ ticketId: feed.at(-1).ticketId, approve });
@@ -1022,3 +1036,10 @@ it.each(['backspace', 'command+backspace', 'forwarddelete', 'cmd+x', 'cmd+delete
     expect(feed.at(-1).ok).toBe(false);
   },
 );
+
+it.each(['clear', 'missing', 'double'])('claims approval exactly once (%s)', async (approvalCase) => {
+  const { calls, actions } = await simulate({ approvalCase, frames: [frame(1)],
+    plans: [{ done: false, actions: [{ type: 'press', keys: 'cmd+w' }] }] });
+  expect(calls.filter(call => call === 'approval')).toHaveLength(approvalCase === 'double' ? 1 : 0);
+  expect(actions).toHaveLength(approvalCase === 'double' ? 2 : 1);
+});

@@ -1195,13 +1195,20 @@ export const createSuperPilotRuntime = ({
   const conversationTurns = [];
   const feedItems = [];
   const pendingApprovals = new Map();
-  const expireToolProposals = () => {
-    for (const [id, proposal] of pendingApprovals) {
-      if (!proposal.tool) continue;
-      pendingApprovals.delete(id);
-      const card = feedItems.find((item) => item.ticketId === id);
-      if (card) card.approvalState = 'expired';
-    }
+  const expireProposal = (id) => {
+    pendingApprovals.delete(id);
+    const card = feedItems.find((item) => item.ticketId === id);
+    if (card) card.approvalState = 'expired';
+  };
+  const expireProposals = () => {
+    for (const id of pendingApprovals.keys()) expireProposal(id);
+  };
+  const rememberProposal = (id, proposal) => {
+    const ticket = { ...proposal, expiresAt: Date.now() + 30_000 };
+    pendingApprovals.set(id, ticket);
+    setTimeout(() => {
+      if (pendingApprovals.get(id) === ticket) expireProposal(id);
+    }, 30_000).unref?.();
   };
 
   const normalizeEchoComparable = (raw) =>
@@ -1275,7 +1282,7 @@ export const createSuperPilotRuntime = ({
     Boolean(err && (err.name === 'AbortError' || /aborted|abort/i.test(String(err.message || ''))));
 
   const abortAllInFlightActivity = ({ resetVoiceSession = true } = {}) => {
-    expireToolProposals();
+    expireProposals();
     clearPendingVoiceFragments();
     activeLoopToken += 1;
     chatGeneration += 1;
@@ -3758,10 +3765,7 @@ export const createSuperPilotRuntime = ({
             }
             const clean = tool.owner ? (tool.kind === 'jxa_focus' ? 'JXA' : 'AppleScript') + ' 切换到 ' + tool.owner
               : tool.name ? '运行快捷指令「' + tool.name + '」' : 'BrowserSkill 打开 ' + tool.url;
-            pendingApprovals.set(ticketId, { tool, goal, clean, runId: myRunToken });
-            setTimeout(() => {
-              if (pendingApprovals.has(ticketId)) expireToolProposals();
-            }, 30000).unref?.();
+            rememberProposal(ticketId, { tool, goal, clean, runId: myRunToken });
             pushFeedItem({ kind: 'approval', role: 'assistant', ticketId, approvalState: 'pending',
               lane: 'SafetyGate', text: '是否允许' + clean + '？仅批准本次操作，30 秒内有效。' });
             return { handled: true, ignoredAmbient: false };
@@ -4419,8 +4423,7 @@ export const createSuperPilotRuntime = ({
               if (rep?.blocked_approval_ticket) {
                 const ticketId = rep.blocked_approval_ticket;
                 const approvalNote = (rep?.notifications || []).find((n) => n?.event === 'approval_required');
-                pendingApprovals.set(ticketId, { execParams: { commands: [dslCmd], deterministic_only: true }, clean: displayLabel });
-                if (clipboard) setTimeout(() => pendingApprovals.delete(ticketId), 30_000).unref?.();
+                rememberProposal(ticketId, { execParams: { commands: [dslCmd], deterministic_only: true }, clean: displayLabel });
                 pushFeedItem({
                   kind: 'approval',
                   role: 'assistant',
@@ -4899,7 +4902,7 @@ export const createSuperPilotRuntime = ({
           console.info(`[superpilot-chat] drop reason=echo_live len=${clean.length}`);
           return getStatus();
         }
-        expireToolProposals();
+        expireProposals();
 
         const shouldStopDaemonAudio = hadActiveWorkAtEntry || Boolean(stCheck?.live_streams?.tts_speaking);
         if (shouldStopDaemonAudio) {
@@ -5330,7 +5333,7 @@ export const createSuperPilotRuntime = ({
       if (report?.blocked_approval_ticket) {
         const ticketId = report.blocked_approval_ticket;
         const approvalNote = (report?.notifications || []).find((n) => n?.event === 'approval_required');
-        pendingApprovals.set(ticketId, { execParams, clean });
+        rememberProposal(ticketId, { execParams, clean });
         pushFeedItem({
           kind: 'approval',
           role: 'assistant',
@@ -5557,11 +5560,14 @@ export const createSuperPilotRuntime = ({
   };
 
   const resolveApproval = async ({ ticketId, approve } = {}) => {
-    await startDaemon();
     const pending = pendingApprovals.get(ticketId);
+    if (!pending || pending.resolving) return getStatus();
+    if (Date.now() >= pending.expiresAt) {
+      expireProposal(ticketId);
+      return getStatus();
+    }
     const card = feedItems.find((item) => item.ticketId === ticketId);
-
-    if (pending?.tool ? approve !== true : !(approve ?? true)) {
+    if (approve !== true) {
       pendingApprovals.delete(ticketId);
       if (card) card.approvalState = 'rejected';
       pushFeedItem({
@@ -5573,7 +5579,8 @@ export const createSuperPilotRuntime = ({
       return getStatus();
     }
 
-    if (pending?.tool) {
+    pending.resolving = true;
+    if (pending.tool) {
       pendingApprovals.delete(ticketId);
       if (card) card.approvalState = 'approved';
       const ok = await runLocalTool(ticketId, pending);
@@ -5582,7 +5589,12 @@ export const createSuperPilotRuntime = ({
       return getStatus();
     }
 
-    const res = await rpcCall('pilot.approve', { ticket_id: ticketId });
+    const res = await rpcCall('pilot.approve', { ticket_id: ticketId }).catch(() => null);
+    if (pendingApprovals.get(ticketId) !== pending) return getStatus();
+    if (Date.now() >= pending.expiresAt) {
+      expireProposal(ticketId);
+      return getStatus();
+    }
     if (!res?.approved) {
       if (card) card.approvalState = 'expired';
       pendingApprovals.delete(ticketId);
@@ -5607,8 +5619,8 @@ export const createSuperPilotRuntime = ({
         kind: 'action',
         role: 'assistant',
         lane: '已获批放行执行',
-        ok: Boolean(outcome?.ok ?? true),
-        text: `已批准并放行执行「${pending.clean}」${outcome?.detail ? `（${outcome.detail}）` : ''}。`,
+        ok: Boolean(outcome?.ok),
+        text: !outcome?.ok ? '已批准，但未确认操作执行成功。' : `已批准并放行执行「${pending.clean}」${outcome?.detail ? `（${outcome.detail}）` : ''}。`,
       });
     }
     return getStatus();
@@ -6294,7 +6306,7 @@ export const createSuperPilotRuntime = ({
   };
 
   const clearFeed = () => {
-    expireToolProposals();
+    expireProposals();
     feedItems.splice(0, feedItems.length);
     conversationTurns.splice(0, conversationTurns.length);
     lastGroundedTarget = null;
