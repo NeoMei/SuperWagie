@@ -1177,6 +1177,8 @@ export const createSuperPilotRuntime = ({
   let cachedDoctorAt = 0;
   let lastStreamFlags = null;
   const inFlightAborts = new Set();
+  const inFlightAsrAborts = new Set();
+  const cachedAckAudio = new Map();
   const recentTtsOutputs = [];
   const conversationTurns = [];
   const feedItems = [];
@@ -1243,13 +1245,14 @@ export const createSuperPilotRuntime = ({
     const norm = normalizeEchoComparable(transcript);
     if (norm.length < 2) return false;
     const now = Date.now();
+    const daemonSpeaking = Boolean(liveStatus?.live_streams?.tts_speaking);
+    const recentWindowMs = daemonSpeaking ? 16_000 : 6_500;
     const candidates = recentTtsOutputs
-      .filter((item) => now - item.at <= 24_000)
+      .filter((item) => now - item.at <= recentWindowMs)
       .map((item) => item.norm);
     const daemonTts = liveStatus?.live_streams?.last_tts_text;
-    const daemonSpeaking = Boolean(liveStatus?.live_streams?.tts_speaking);
     const daemonElapsed = liveStatus?.live_streams?.tts_elapsed_ms;
-    if (daemonTts && (daemonSpeaking || daemonElapsed === null || daemonElapsed === undefined || Number(daemonElapsed) <= 16_000)) {
+    if (daemonTts && (daemonSpeaking || (daemonElapsed !== null && daemonElapsed !== undefined && Number(daemonElapsed) <= 5_500))) {
       const dNorm = normalizeEchoComparable(daemonTts);
       if (dNorm) candidates.push(dNorm);
     }
@@ -1259,13 +1262,21 @@ export const createSuperPilotRuntime = ({
   const isAbortError = (err) =>
     Boolean(err && (err.name === 'AbortError' || /aborted|abort/i.test(String(err.message || ''))));
 
-  const abortAllInFlightActivity = () => {
+  const abortAllInFlightActivity = ({ resetVoiceSession = true } = {}) => {
     expireToolProposals();
     clearPendingVoiceFragments();
     activeLoopToken += 1;
     chatGeneration += 1;
-    voiceSessionEpoch += 1;
-    queuedSpeech.length = 0;
+    if (resetVoiceSession) {
+      voiceSessionEpoch += 1;
+      queuedSpeech.length = 0;
+      for (const ctrl of [...inFlightAsrAborts]) {
+        try {
+          ctrl.abort();
+        } catch {}
+      }
+      inFlightAsrAborts.clear();
+    }
     ttsSpeechEpoch += 1;
     activeLoopStepText = '';
     dictationArmedUntil = 0;
@@ -1836,11 +1847,16 @@ export const createSuperPilotRuntime = ({
     return lines.join('\n');
   };
 
-  const synthesizeUniHubSpeech = async (rawText) => {
-    const clean = String(rawText || '').trim().slice(0, 240);
+  const synthesizeUniHubSpeech = async (rawText, { signal = null } = {}) => {
+    const clean = String(rawText || '')
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 240);
     if (!clean || typeof resolveUniHubBinding !== 'function') return null;
+    if (signal?.aborted) return null;
     const binding = await resolveUniHubBinding().catch(() => null);
-    if (!binding) return null;
+    if (!binding || signal?.aborted) return null;
     const ttsBinding = binding.ttsBinding || null;
     const ttsModel = binding.ttsModel || ttsBinding?.model || 'qwen3-tts-flash';
     const profile = getPersonaProfile();
@@ -1913,13 +1929,15 @@ export const createSuperPilotRuntime = ({
       if (activeKey && activeBase) {
         if (ttsBinding?.protocol === 'openai-compatible' && !isBailianSpeechBinding(ttsBinding)) {
           try {
+            const timeoutSig = AbortSignal.timeout(4_200);
+            const combinedSig = signal ? AbortSignal.any([signal, timeoutSig]) : timeoutSig;
             const res = await fetchImpl(`${activeBase}/audio/speech`, {
               method: 'POST',
               headers: {
                 'content-type': 'application/json',
                 authorization: `Bearer ${activeKey}`,
               },
-              signal: AbortSignal.timeout(8_000),
+              signal: combinedSig,
               body: JSON.stringify({
                 model: ttsBinding.model || ttsModel,
                 voice: activeOpenaiVoice,
@@ -2087,53 +2105,85 @@ export const createSuperPilotRuntime = ({
     return null;
   };
 
-  const speakWithUniHubOrFallback = async (cleanText, epochGuard = ttsSpeechEpoch) => {
-    // 1. Local-First Tier: 0-credit on-device `kokoro-multi-lang-v1_1` neural TTS if already installed
-    const localSynth = await synthesizeLocalKokoroIfReady(cleanText).catch(() => null);
-    if (epochGuard !== ttsSpeechEpoch) return;
-    if (localSynth?.audioB64) {
+  const speakWithUniHubOrFallback = async (cleanText, epochGuard = ttsSpeechEpoch, { cacheKey = '' } = {}) => {
+    const t0 = Date.now();
+    const ttsAbort = new AbortController();
+    inFlightAborts.add(ttsAbort);
+    try {
+      // 0. Instant in-memory cache for repeated short acknowledgements ("好的，我看一下")
+      if (cacheKey) {
+        const cached = cachedAckAudio.get(cacheKey);
+        if (cached?.audioB64) {
+          if (epochGuard !== ttsSpeechEpoch) return;
+          rememberSpokenTts(cleanText);
+          await rpcCall('pilot.speak', {
+            text: cleanText,
+            audio_b64: cached.audioB64,
+            audio_mime: cached.mimeType,
+            caption: true,
+          }).catch(() => null);
+          console.info(`[superpilot-tts] tier=cache ms=${Date.now() - t0} chars=${cleanText.length}`);
+          rememberSpokenTts(cleanText);
+          return;
+        }
+      }
+      // 1. Local-First Tier: 0-credit on-device `kokoro-multi-lang-v1_1` neural TTS if already installed
+      const localSynth = await synthesizeLocalKokoroIfReady(cleanText).catch(() => null);
+      if (epochGuard !== ttsSpeechEpoch) return;
+      if (localSynth?.audioB64) {
+        if (cacheKey) cachedAckAudio.set(cacheKey, localSynth);
+        rememberSpokenTts(cleanText);
+        await rpcCall('pilot.speak', {
+          text: cleanText,
+          audio_b64: localSynth.audioB64,
+          audio_mime: localSynth.mimeType,
+          caption: true,
+        }).catch(() => null);
+        console.info(`[superpilot-tts] tier=local ms=${Date.now() - t0} chars=${cleanText.length}`);
+        rememberSpokenTts(cleanText);
+        return;
+      }
+      // 2. Cloud Escalation Tier: UniHub `qwen3-tts-flash` / `doubao-tts`
+      const synth = await synthesizeUniHubSpeech(cleanText, { signal: ttsAbort.signal }).catch(() => null);
+      if (epochGuard !== ttsSpeechEpoch) return;
+      if (synth?.audioB64) {
+        if (cacheKey) cachedAckAudio.set(cacheKey, synth);
+        rememberSpokenTts(cleanText);
+        await rpcCall('pilot.speak', {
+          text: cleanText,
+          audio_b64: synth.audioB64,
+          audio_mime: synth.mimeType,
+          caption: true,
+        }).catch(() => null);
+        console.info(`[superpilot-tts] tier=cloud model=${synth.model || 'tts'} ms=${Date.now() - t0} chars=${cleanText.length}`);
+        rememberSpokenTts(cleanText);
+        return;
+      }
+      // 3. Offline OS fallback
+      if (epochGuard !== ttsSpeechEpoch) return;
       rememberSpokenTts(cleanText);
       await rpcCall('pilot.speak', {
         text: cleanText,
-        audio_b64: localSynth.audioB64,
-        audio_mime: localSynth.mimeType,
+        voice: getPersonaProfile().macSayVoice,
         caption: true,
       }).catch(() => null);
+      console.info(`[superpilot-tts] tier=say ms=${Date.now() - t0} chars=${cleanText.length}`);
       rememberSpokenTts(cleanText);
-      return;
+    } finally {
+      inFlightAborts.delete(ttsAbort);
     }
-    // 2. Cloud Escalation Tier: UniHub `qwen3-tts-flash` / `doubao-tts`
-    const synth = await synthesizeUniHubSpeech(cleanText).catch(() => null);
-    if (epochGuard !== ttsSpeechEpoch) return;
-    if (synth?.audioB64) {
-      rememberSpokenTts(cleanText);
-      await rpcCall('pilot.speak', {
-        text: cleanText,
-        audio_b64: synth.audioB64,
-        audio_mime: synth.mimeType,
-        caption: true,
-      }).catch(() => null);
-      rememberSpokenTts(cleanText);
-      return;
-    }
-    // 3. Offline OS fallback
-    if (epochGuard !== ttsSpeechEpoch) return;
-    rememberSpokenTts(cleanText);
-    await rpcCall('pilot.speak', {
-      text: cleanText,
-      voice: getPersonaProfile().macSayVoice,
-      caption: true,
-    }).catch(() => null);
-    rememberSpokenTts(cleanText);
   };
 
-  const maybeSpeakReply = async (text, { viaVoice = false, force = false } = {}) => {
-    const clean = String(text || '').trim();
+  const maybeSpeakReply = async (text, { viaVoice = false, force = false, cacheKey = '' } = {}) => {
+    const clean = String(text || '')
+      .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+      .replace(/\s+/g, ' ')
+      .trim();
     if (!clean || !ttsEnabledPref || env.VITEST || env.NODE_ENV === 'test') return;
     if (force || viaVoice || Boolean(voiceSessionStartedAt)) {
       const myTtsEpoch = ++ttsSpeechEpoch;
       rememberSpokenTts(clean);
-      await speakWithUniHubOrFallback(clean, myTtsEpoch);
+      await speakWithUniHubOrFallback(clean, myTtsEpoch, { cacheKey });
     }
   };
 
@@ -3207,6 +3257,7 @@ export const createSuperPilotRuntime = ({
         activeLoopStepText = `思考第 ${step} 步（随时开口或点打断）…`;
         void syncMascotHudState({ liveStatus: initStatus }).catch(() => null);
 
+        const tInspect0 = Date.now();
         const textOnlyPlannerActive = Boolean(cachedAuthorizedPlanner && !cachedAuthorizedPlanner.supportsImage);
         const snap = await inspectForPlan({
           force: true,
@@ -3223,6 +3274,7 @@ export const createSuperPilotRuntime = ({
           include_driver: currentMode !== 'guide' && currentMode !== 'dry_run' && !agentTab,
           prefer_target_window: currentMode !== 'guide',
         }).catch(() => null);
+        const inspectMs = Date.now() - tInspect0;
         if (!snap?.jpeg_b64 || myRunToken !== activeLoopToken) break;
 
         const screenW = Number(snap?.display?.width || 1440);
@@ -3412,6 +3464,7 @@ export const createSuperPilotRuntime = ({
           || (step === 1 && (isCompoundOrReasoningGoal(goal) || isNewDocCreationGoal)),
         );
 
+        const tPlan0 = Date.now();
         let rawPlan = continuation ? null : await callUniHubMultimodalJson({
           systemPrompt: systemPromptText,
           userParts: userPromptParts,
@@ -3420,6 +3473,7 @@ export const createSuperPilotRuntime = ({
           timeoutMs: 22_000,
           useThinkingPlanner: useSystem2Thinking,
         });
+        const planMs = Date.now() - tPlan0;
 
         if (myRunToken !== activeLoopToken) break;
         let plan = continuation || extractJsonFromText(rawPlan);
@@ -3437,6 +3491,7 @@ export const createSuperPilotRuntime = ({
           plan = extractJsonFromText(rawPlan);
         }
         if (!plan || typeof plan !== 'object') break;
+        console.info(`[superpilot-loop] step=${step} inspect_ms=${inspectMs} plan_ms=${planMs} s2=${useSystem2Thinking} model=${lastPlannerModelUsed} intent=${String(plan.intent || '')} done=${Boolean(plan.done)} acts=${Array.isArray(plan.actions) ? plan.actions.map((a) => a?.type).join(',') : 'none'}`);
 
         prevExpectedChange = typeof plan.expected_change === 'string' ? plan.expected_change.trim().slice(0, 60) : '';
         const plannerModelThisTurn = lastPlannerModelUsed;
@@ -4615,14 +4670,17 @@ export const createSuperPilotRuntime = ({
     const busy = Boolean(activeLoopStepText) || inFlightAborts.size > 0;
     if (viaVoice) {
       if (isNoiseOrBackchannelUtterance(clean)) {
+        console.info(`[superpilot-chat] drop reason=noise len=${clean.length}`);
         return getStatus();
       }
       if (isLikelyTtsSelfEcho(clean)) {
+        console.info(`[superpilot-chat] drop reason=echo len=${clean.length}`);
         return getStatus();
       }
       if (!hasComputerDirectedSignal(clean, {
         hasFreshTarget: targetFresh, dictationArmed: dictationActive, interrupting: busy,
       }) && (busy || isLikelyThirdPartyGossip(clean))) {
+        console.info(`[superpilot-chat] drop reason=${busy ? 'busy_undirected' : 'gossip'} len=${clean.length}`);
         return getStatus();
       }
     }
@@ -4632,8 +4690,9 @@ export const createSuperPilotRuntime = ({
     const hadActiveWorkAtEntry = busy || hadActiveLoopAtEntry || activeChatRuns > 0 || inFlightAborts.size > 0;
     // Unconditionally invalidate any prior in-flight chat turn, planner request, voice fragment
     // buffer, or queued TTS before starting this new command so Command #1 can never keep outputting
-    // or speaking after Command #2 arrives.
-    abortAllInFlightActivity();
+    // or speaking after Command #2 arrives. Keep active voice ASR session alive for non-stop commands
+    // so rapid follow-up speech is never cancelled mid-transcription.
+    abortAllInFlightActivity({ resetVoiceSession: stopping });
     lastUniHubPlannerError = null;
     lastUniHubBillingError = null;
     let generation = chatGeneration;
@@ -4646,7 +4705,10 @@ export const createSuperPilotRuntime = ({
       if (!stopping) {
         const stCheck = await rpcCall('pilot.status', {}, hadActiveWorkAtEntry ? 150 : undefined).catch(() => null);
         if (generation !== chatGeneration) return getStatus();
-        if (viaVoice && isLikelyTtsSelfEcho(clean, stCheck)) return getStatus();
+        if (viaVoice && isLikelyTtsSelfEcho(clean, stCheck)) {
+          console.info(`[superpilot-chat] drop reason=echo_live len=${clean.length}`);
+          return getStatus();
+        }
         expireToolProposals();
 
         const shouldStopDaemonAudio = hadActiveWorkAtEntry || Boolean(stCheck?.live_streams?.tts_speaking);
@@ -5188,6 +5250,10 @@ export const createSuperPilotRuntime = ({
             if (generation !== chatGeneration) return;
           }
 
+          if (viaVoice && !INSTANT_STOP_RE.test(clean)) {
+            const ackText = mascotPersona === 'female' ? '好呀，我看一下。' : '好的，我看一下。';
+            void maybeSpeakReply(ackText, { viaVoice: true, cacheKey: `ack:${mascotPersona}` });
+          }
           const loopRes = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: budget });
           if (generation !== chatGeneration || loopRes?.ignoredAmbient) {
             // Keep `userFeedEntry` visible in the recognition chat stream so spoken words are always transcribed!
@@ -5430,7 +5496,7 @@ export const createSuperPilotRuntime = ({
     form.append('file', new Blob([wavBuf], { type: 'audio/wav' }), 'utterance.wav');
     form.append('model', model);
     const controller = new AbortController();
-    inFlightAborts.add(controller);
+    inFlightAsrAborts.add(controller);
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const url = `${String(sttBaseUrl).replace(/\/$/, '')}/audio/transcriptions`;
@@ -5459,7 +5525,7 @@ export const createSuperPilotRuntime = ({
       return null;
     } finally {
       clearTimeout(timer);
-      inFlightAborts.delete(controller);
+      inFlightAsrAborts.delete(controller);
     }
   };
 
@@ -5677,6 +5743,8 @@ export const createSuperPilotRuntime = ({
             if (merged.length < 48 && isLikelyIncompleteVoiceFragment(combinedTranscript)) {
               pendingVoiceEpoch = myEpoch;
               pendingVoiceFragments = [merged];
+              // Cloud ASR already incurred ~0.8-1.4s of silence while transcribing; use a tight
+              // 380ms tail wait instead of 950ms so voice conversations feel snappy and responsive.
               pendingVoiceTimer = setTimeout(() => {
                 if (pendingVoiceEpoch !== myEpoch || !voiceSessionStartedAt) {
                   clearPendingVoiceFragments();
@@ -5687,7 +5755,7 @@ export const createSuperPilotRuntime = ({
                 if (readyText) {
                   void sendChat({ text: readyText, attachScreen: false, viaVoice: true }).catch(() => null);
                 }
-              }, 950);
+              }, 380);
             } else {
               clearPendingVoiceFragments();
               void sendChat({ text: merged, attachScreen: false, viaVoice: true }).catch(() => null);
