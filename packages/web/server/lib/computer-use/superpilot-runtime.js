@@ -2755,13 +2755,14 @@ export const createSuperPilotRuntime = ({
       timeoutMs: 10_000,
       systemPrompt:
         '你是专职 GUI 界面控件坐标打点定位器（ScreenSpot-Pro GUI Grounder）。'
-        + '请在截图中精确找到目标 UI 控件或目标文字行的中心点击点，只输出严格 JSON（不要任何解释）：'
-        + '{"found":true,"point":[x,y]}（0..1000 归一化坐标）；若不存在则输出 {"found":false}。',
+        + '请在截图中精确找到目标 UI 控件或目标文字/空白位置的中心点击点，只输出严格 JSON（不要任何解释）：'
+        + '{"found":true,"point":[x,y]}。'
+        + '坐标必须是严格 0..1000 归一化比例（左上角 [0,0]，右下角 [1000,1000]），绝对不要输出像素值；若不存在则输出 {"found":false}。',
       userParts: [
         {
           type: 'text',
           text:
-            `${imageSize ? `截图分辨率: ${imageSize.width}x${imageSize.height}\n` : ''}`
+            `${imageSize ? `截图尺寸（仅供参考比例，请务必输出 0..1000 归一化坐标而非像素！）: ${imageSize.width}x${imageSize.height}\n` : ''}`
             + (iconHints.length ? `当前帧无文字区域的图形中心（0..1000）：${JSON.stringify(iconHints)}。仅供查找图标，须从截图独立确认目标和位置，无法确认则返回 found=false。\n` : '')
             + `待精确定位 UI 目标: ${desc}`,
         },
@@ -2868,7 +2869,9 @@ export const createSuperPilotRuntime = ({
     const actTypeLower = String(act?.type || '').toLowerCase();
     if (!ref.visual) {
       const hit = ref.target;
-      if (normPt && !hit.single_line && Number(hit.h || 0) >= 90 && (actTypeLower === 'delete_line' || actTypeLower === 'delete_text')) {
+      const isLargeContainer = !hit.single_line && Number(hit.h || 0) >= 90;
+      const spatialAction = ['click', 'double_click', 'triple_click', 'right_click', 'type_into', 'append_line', 'delete_line', 'delete_text'].includes(actTypeLower);
+      if (normPt && isLargeContainer && spatialAction) {
         const visCx = Math.round(capX + (normPt.nx / 1000) * capW);
         const visCy = Math.round(capY + (normPt.ny / 1000) * capH);
         const hx = Number(hit.x ?? (Number(hit.cx) - Number(hit.w || 0) / 2));
@@ -2879,6 +2882,7 @@ export const createSuperPilotRuntime = ({
           return {
             found: true,
             viaSom: true,
+            isLargeContainerPoint: true,
             somTarget: hit,
             cx: visCx,
             cy: visCy,
@@ -2886,7 +2890,9 @@ export const createSuperPilotRuntime = ({
             ny: normPt.ny,
           };
         }
-        return null;
+        if (actTypeLower === 'delete_line' || actTypeLower === 'delete_text') {
+          return null;
+        }
       }
       return {
         found: true,
@@ -3197,7 +3203,7 @@ export const createSuperPilotRuntime = ({
           + '   - **优先级 3（解耦视觉定位 `target_desc` + `point` + 原生高清局部放大）**：当目标是没有 `[编号]` 的自绘图标、空白画布、下划线空格或大编辑框内的特定某一行文字时，设 `"target_id": 0`，在 `"target_desc"` 写清**前后紧邻文字锚点**（如 `"‘年’字左侧四条下划线正中"` 或 `"日期文字最右侧紧邻处"`）并填粗略 `"point": [x, y]`（系统会自动截取该位置周围原生高清局部放大图，再交给专职 GUI Grounder 精确定位！）。\n'
           + '2. 【在正确输入框做正确输入（type_into）】：\n'
           + '   - 向任意输入框/搜索框/标题栏/正文编辑区写字，统一使用 `"type": "type_into", "target_id": 编号(或"point":[x,y]), "text": "内容"`（注意控件表中的 `val` 字段用 `↵` 表示已存在的换行符；若 `val` 中已包含你刚输入的两行内容 `第一行↵第二行`，说明输入已完全成功，切勿再次点击同一 `RichEditor` 重复输入！）。\n'
-          + '   - **往行内空白/占位符位置填入或替换内容**：严禁直接点到整行末尾打字！先用 `"target_desc"` + 粗略 `"point"` 精定位到空白/占位符内部（必要时先用 `drag` 或 `shift+方向键` 高亮选中要替换的字符/下划线），下一帧看清光标或高亮选区位置正确后，再输入替换或按 1 次 `backspace`。\n'
+          + '   - **往行内空白/占位符位置填入或替换内容**：严禁直接点到整行末尾打字！先用 `"target_desc"` + 粗略 `"point"` 精定位到空白/占位符内部（必要时先用 `drag` 或 `shift+方向键` 高亮选中要替换的字符/下划线），下一帧看清光标或高亮选区位置正确后，再输入替换或按 1 次 `backspace`；**若目标行贴近屏幕最底部边缘（可能被自动隐藏的系统 Dock 遮挡或触发悬停），先在画面中部 `scroll down` 把该行滚到屏幕中央区域再点击！**\n'
           + '   - 切勿把正文输进侧边栏搜索框 `SearchInput`！打开新网址优先用 `"type": "open_url", "url": "https://..."`（自动保护现有标签页并在新标签页打开）；在网页内部搜索时，认准网页中央或顶部的网页搜索输入框 `#编号` 并设 `"press_enter": true`。\n'
           + '   - 若要**替换**单行输入框内原有的默认占位标题（如“无标题…”、“Untitled”）或旧文本，设 `"replace": true`（系统会自动三击单行替换；在用户未要求删除/清空时严禁擅自发 `cmd+a` 或 `backspace` 清空已有文档，若用户明确要求删除某行、删除文字或删除文件则按第 6 条执行！）。\n'
           + '3. 【单步界面切换 vs 同屏连贯动作】：\n'
@@ -3500,16 +3506,19 @@ export const createSuperPilotRuntime = ({
           const activeGrounderModel = cachedAuthorizedPlanner?.grounderModel || cachedAuthorizedPlanner?.model || lastResolvedUniHubMeta?.fastModel || 'gui-plus';
           const hasMissingCoords = !resolvedPt.found || (!viaSom && nx <= 8 && ny <= 8);
           const hasTargetDesc = Boolean(act.target_desc?.trim && act.target_desc.trim().length >= 2);
+          const isLargeContainerPoint = Boolean(resolvedPt.isLargeContainerPoint);
+          const refineQuery = String(act.target_desc || stepLabel || '').trim();
+          const isSpatialRefineAct = ['click', 'double_click', 'triple_click', 'right_click', 'type_into', 'append_line', 'delete_line', 'delete_text'].includes(actType);
           const shouldUseRoiZoom =
-            !viaSom
+            (!viaSom || isLargeContainerPoint)
             && !usingBgTarget
-            && hasTargetDesc
+            && refineQuery.length >= 2
             && !hasMissingCoords
-            && (!hasTargetCrop || ['type_into', 'delete_text', 'delete_line'].includes(actType))
-            && ['click', 'double_click', 'triple_click', 'right_click', 'type_into', 'append_line', 'delete_line', 'delete_text'].includes(actType);
+            && (!hasTargetCrop || isLargeContainerPoint || ['type_into', 'delete_text', 'delete_line', 'append_line'].includes(actType))
+            && isSpatialRefineAct;
           const shouldRefineWithGrounder =
-            !viaSom
-            && ['click', 'double_click', 'triple_click', 'right_click', 'type_into', 'append_line', 'delete_line', 'delete_text'].includes(actType)
+            (!viaSom || isLargeContainerPoint)
+            && isSpatialRefineAct
             && Boolean(snap?.jpeg_b64)
             && (
               shouldUseRoiZoom
@@ -3533,7 +3542,7 @@ export const createSuperPilotRuntime = ({
             if (myRunToken !== activeLoopToken) break;
             const useZoom = Boolean(zoomCrop?.ok && zoomCrop?.jpeg_b64 && zoomCrop?.bounds?.width > 0 && zoomCrop?.bounds?.height > 0);
             const refined = await groundUnnumberedTargetWithGuiGrounder({
-              targetDesc: String(act.target_desc || stepLabel).trim(),
+              targetDesc: refineQuery,
               cleanJpegB64: useZoom ? zoomCrop.jpeg_b64 : (hasTargetCrop ? snap.target_crop_jpeg_b64 : snap.jpeg_b64),
               iconHints: (useZoom || hasTargetCrop) ? [] : (snap.icon_hints ?? []),
               capW: useZoom ? Number(zoomCrop.bounds.width) : (hasTargetCrop ? Number(snap.target_crop_bounds.width) : capW),
@@ -5363,8 +5372,16 @@ export const createSuperPilotRuntime = ({
         if (!transcript) {
           voiceTranscribingCount += 1;
           try {
-            const sttTimeoutMs = localFallbackTranscript ? 4_000 : 12_000;
-            transcript = (await transcribeVoiceWav(utt.wav_b64, myEpoch, sttTimeoutMs)) || localFallbackTranscript;
+            const sttStartMs = Date.now();
+            const sttTimeoutMs = localFallbackTranscript ? 6_500 : 12_000;
+            const cloudText = await transcribeVoiceWav(utt.wav_b64, myEpoch, sttTimeoutMs);
+            if (cloudText) {
+              transcript = cloudText;
+              console.info(`[superpilot-asr] cloud ok (${Date.now() - sttStartMs}ms)`);
+            } else if (localFallbackTranscript) {
+              transcript = localFallbackTranscript;
+              console.info(`[superpilot-asr] cloud unavailable after ${Date.now() - sttStartMs}ms, fell back to local`);
+            }
           } finally {
             voiceTranscribingCount = Math.max(0, voiceTranscribingCount - 1);
           }
