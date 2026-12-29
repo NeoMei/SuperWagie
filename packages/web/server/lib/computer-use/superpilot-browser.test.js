@@ -102,3 +102,19 @@ it('only retries known no-effect browser failures in the foreground target', () 
     expect(canRetryBrowserVisually(unavailable, { ...front, ...change })).toBe(false);
   }
 });
+
+it('checks unabridged headings, long neighbors and nearby static record identifiers', async () => {
+  const readRecord = (record) => readBrowserPage(window, 21, async ([cmd]) => cmd === 'tab'
+    ? { tabs: [agent] } : { tab_id: 21, text: record + '\n@e1 button "确认"' });
+  for (const prefix of [
+    'StaticText "订单 ',
+    '@e2 link "' + 'x'.repeat(181),
+    'StaticText "padding"\n'.repeat(62) + 'heading "分区',
+    '@e7 heading "组别',
+  ]) {
+    const page = await readRecord(prefix + '甲"');
+    const click = { type: 'web_click', ref: '@e1' };
+    expect(await checkedBrowserCommand(click, page, () => readRecord(prefix + '甲"'))).toBeTruthy();
+    expect(await checkedBrowserCommand(click, page, () => readRecord(prefix + '乙"'))).toBeNull();
+  }
+});

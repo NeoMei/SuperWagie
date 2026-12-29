@@ -29,10 +29,14 @@ export const readBrowserPage = async (window, agentTab, run) => {
     const refs = new Map();
     const seen = new Set();
     const orderedRows = [];
+    // Never use the truncated planner prompt for revalidation.
+    const contextRows = [];
     let textRowCount = 0;
     for (const line of snap.text.split('\n')) {
       const trimmed = line.trim();
       const row = trimmed.match(/^(@e\d{1,10})\s+([\w-]+)(?:\s+"([^"]*)")?/);
+      if (/^(?:@e\d{1,10}\s+|(?:RootWebArea|heading|StaticText)\s+")/.test(trimmed)
+          && !/password|密码|•••/i.test(trimmed)) contextRows.push(trimmed);
       if (row) {
         if (seen.has(row[1])) return null;
         seen.add(row[1]);
@@ -53,7 +57,7 @@ export const readBrowserPage = async (window, agentTab, run) => {
       }
     }
     const table = [address.origin + address.pathname, ...orderedRows].join('\n');
-    return refs.size ? { tab, url: before.url, refs, table } : null;
+    return refs.size ? { tab, url: before.url, refs, table, contextRows } : null;
   } catch {
     return null;
   }
@@ -82,14 +86,15 @@ export const browserCommand = (act, page) => {
 
 // Preserve document headings and the target's interactive neighborhood while
 // allowing unrelated live StaticText counters or clocks elsewhere to tick.
-const pageContextSignature = (table, id) => {
-  const lines = String(table || '').split('\n');
-  const [originPath = ''] = lines;
-  const headings = lines.filter((l) => /^(?:RootWebArea|heading)\s+"/.test(l) || l.startsWith(`${id} `));
-  const refRows = lines.filter((l) => /^@e\d{1,10}\s+/.test(l));
-  const idx = refRows.findIndex((l) => l.startsWith(`${id} `));
-  const neighbors = idx < 0 ? [] : refRows.slice(Math.max(0, idx - 2), idx + 3);
-  return JSON.stringify([originPath, headings, neighbors]);
+const pageContextSignature = (page, id) => {
+  const lines = page.contextRows || page.table.split('\n');
+  const headings = lines.filter((l) => /^(?:@e\d+\s+)?(?:RootWebArea|heading)\b/.test(l));
+  const refs = lines.filter((l) => /^@e\d+\s+/.test(l));
+  const idx = refs.findIndex((l) => l.startsWith(id + ' '));
+  const neighbors = refs.slice(Math.max(0, idx - 2), idx + 3);
+  const stable = lines.filter((l) => !/^StaticText\s+"(?:(?:实时)?在线(?:人数)?[：:\s]*\d+|\d{1,2}:\d{2}(?::\d{2})?)"$/.test(l));
+  const pos = stable.findIndex((l) => l.startsWith(id + ' '));
+  return JSON.stringify([headings, neighbors, stable.slice(Math.max(0, pos - 2), pos + 3)]);
 };
 
 // The planner may take seconds. A new snapshot can reuse a ref for a different field.
@@ -100,7 +105,7 @@ export const checkedBrowserCommand = async (act, page, reread) => {
   const id = act.ref_id || act.ref;
   if (current?.tab !== page.tab || current.url !== page.url
       || current.refs.get(id)?.text !== page.refs.get(id).text
-      || pageContextSignature(current.table, id) !== pageContextSignature(page.table, id)) return null;
+      || pageContextSignature(current, id) !== pageContextSignature(page, id)) return null;
   return command;
 };
 
