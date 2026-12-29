@@ -125,3 +125,10 @@ it('checks unabridged headings, long neighbors and nearby static record identifi
     expect(await checkedBrowserCommand(click, page, () => readRecord(prefix + '乙"'))).toBeNull();
   }
 });
+
+it.each([['00:12 / 03:42', '00:13 / 06:20'], ['2026-01-02 10:10', '2026-01-03 10:11'],
+  ['在线 123', '观看 123']])('keeps stable identity between %s and %s', async (a, b) => {
+  const read = label => readBrowserPage(window, 21, async ([cmd]) => cmd === 'tab'
+    ? { tabs: [agent] } : { tab_id: 21, text: 'StaticText "' + label + '"\n@e1 button "提交"' });
+  expect(await checkedBrowserCommand({ type: 'web_click', ref: '@e1' }, await read(a), () => read(b))).toBeNull();
+});

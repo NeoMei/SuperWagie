@@ -94,7 +94,15 @@ const pageContextSignature = (page, id) => {
   const refs = lines.filter((l) => /^@e\d+\s+/.test(l));
   const idx = refs.findIndex((l) => l.startsWith(id + ' '));
   const neighbors = refs.slice(Math.max(0, idx - 2), idx + 3);
-  const stable = lines.filter((l) => !LIVE_TICKER_ROW_RE.test(l));
+  // Keep the date, total duration and kind of counter as context. Ignore only
+  // the ticking part, never the entire row or its position in the document.
+  const stable = lines.map((line) => {
+    if (!LIVE_TICKER_ROW_RE.test(line)) return line;
+    if (line.includes(':') && /\d:\d/.test(line)) {
+      return line.replace(/\d{1,2}:\d{2}(?::\d{2})?/, '<time>');
+    }
+    return line.replace(/[\d,]+/, '<count>');
+  });
   const pos = stable.findIndex((l) => l.startsWith(id + ' '));
   return JSON.stringify([headings, neighbors, stable.slice(Math.max(0, pos - 2), pos + 3)]);
 };
