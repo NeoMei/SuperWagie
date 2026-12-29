@@ -11,6 +11,7 @@ const {
   buildElectronBuilderWindowsSigningArgs,
   resolveCodeSignToolInvocation,
   resolveSsignInvocation,
+  isBundledResourceBinary,
   extractOtpSecretsForRedaction,
   redactSecrets,
   assertCodeSignToolOutputClean,
@@ -253,4 +254,16 @@ test('ssign invocation passes secrets only via env, never argv, and redacts both
   const redacted = redactSecrets(`failed with ${env.CERTUM_OTP} and seed=JBSWY3DPEHPK3PXP`, secrets);
   assert.doesNotMatch(redacted, /otpauth:\/\//);
   assert.doesNotMatch(redacted, /JBSWY3DPEHPK3PXP/);
+});
+
+test('isBundledResourceBinary skips win-unpacked/resources payloads while signing app, uninstaller and installer executables', async () => {
+  assert.equal(isBundledResourceBinary('D:\\repo\\packages\\electron\\dist\\win-unpacked\\resources\\cua-driver\\cua-driver.exe'), true);
+  assert.equal(isBundledResourceBinary('D:\\repo\\packages\\electron\\dist\\win-unpacked\\resources\\embedded-knowledge\\embedded-knowledge-server.exe'), true);
+  assert.equal(isBundledResourceBinary('/repo/packages/electron/dist/win-x64-unpacked/resources/opencode-cli/opencode.exe'), true);
+  assert.equal(isBundledResourceBinary('D:\\repo\\packages\\electron\\dist\\win-unpacked\\犇马.exe'), false);
+  assert.equal(isBundledResourceBinary('D:\\repo\\packages\\electron\\dist\\__uninstaller-nsis-com.quukk.superwagie.exe'), false);
+  assert.equal(isBundledResourceBinary('D:\\repo\\packages\\electron\\dist\\SuperWagie-2.8.23-win-x64.exe'), false);
+
+  // Should return cleanly without requiring signing credentials.
+  await assert.doesNotReject(() => sign({ path: 'D:\\repo\\packages\\electron\\dist\\win-unpacked\\resources\\opencode-cli\\opencode.exe' }));
 });

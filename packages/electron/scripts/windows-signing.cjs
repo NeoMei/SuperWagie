@@ -220,6 +220,11 @@ function resolveCodeSignToolJar(toolRoot) {
   return path.join(jarDir, jars[jars.length - 1]);
 }
 
+function isBundledResourceBinary(filePath) {
+  const normalized = String(filePath ?? '').replace(/\\/g, '/');
+  return /\/win(?:-[a-z0-9]+)?-unpacked\/resources\//i.test(normalized);
+}
+
 function resolveSsignExecutable(ssignPath, platform = process.platform) {
   if (!ssignPath) {
     throw new Error('CERTUM_SSIGN_PATH must point to the ssign executable or extracted directory.');
@@ -343,6 +348,10 @@ function assertCodeSignToolOutputClean(stdout, stderr, filePath, secrets = []) {
 
 async function sign(configuration) {
   const filePath = configuration?.path;
+  if (isBundledResourceBinary(filePath)) {
+    console.log(`[electron] Skipping bundled resource binary (preserving vendor signature / staged hash): ${filePath}`);
+    return;
+  }
   const config = resolveWindowsSigningConfig(process.env);
 
   if (config.mode === 'certum-ssign') {
@@ -403,6 +412,7 @@ module.exports = {
   ESIGNER_REQUIRED_VARS,
   DEFAULT_CERTUM_TIMESTAMP_URL,
   hasWindowsTarget,
+  isBundledResourceBinary,
   extractOtpSecretsForRedaction,
   resolveWindowsSigningConfig,
   buildElectronBuilderWindowsSigningArgs,
