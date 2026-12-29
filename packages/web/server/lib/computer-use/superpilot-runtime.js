@@ -5112,7 +5112,7 @@ export const createSuperPilotRuntime = ({
     return getStatus();
   };
 
-  const transcribeVoiceWav = async (wavB64, epoch) => {
+  const transcribeVoiceWav = async (wavB64, epoch, timeoutMs = 16_000) => {
     if (typeof resolveUniHubBinding !== 'function') return null;
     const binding = await resolveUniHubBinding().catch(() => null);
     if (!binding || epoch !== voiceSessionEpoch) return null;
@@ -5175,7 +5175,7 @@ export const createSuperPilotRuntime = ({
     form.append('model', model);
     const controller = new AbortController();
     inFlightAborts.add(controller);
-    const timer = setTimeout(() => controller.abort(), 16_000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const url = `${String(sttBaseUrl).replace(/\/$/, '')}/audio/transcriptions`;
       const res = await fetchImpl(url, {
@@ -5188,7 +5188,6 @@ export const createSuperPilotRuntime = ({
       const data = await res.json().catch(() => null);
       return typeof data?.text === 'string' && data.text.trim() ? data.text.trim() : null;
     } catch {
-      lastUniHubPlannerError = 'UniHub 规划模型请求失败或超时，请稍后重试。';
       return null;
     } finally {
       clearTimeout(timer);
@@ -5325,7 +5324,7 @@ export const createSuperPilotRuntime = ({
         if (!utt?.wav_b64 || myEpoch !== voiceSessionEpoch || !voiceSessionStartedAt) break;
         const snrDb = utt.snr_db !== undefined ? Number(utt.snr_db) : 15;
         const durationMs = Number(utt.duration_ms || 0);
-        if (durationMs < 250 || snrDb < 5.8) {
+        if (durationMs < 200 || snrDb < 5.8) {
           continue;
         }
 
@@ -5334,9 +5333,11 @@ export const createSuperPilotRuntime = ({
         let transcript = null;
         let localFallbackTranscript = null;
 
-        // Tier 1 (Local-First SenseVoice ONNX): ~25ms 0-credit decode + noise/chatter screen!
-        // Automatically escalates the exact same `utt.wav_b64` to UniHub `qwen3-asr-flash` on low confidence,
-        // while preserving clean `evalRes.text` as resilient offline fallback if cloud STT is unavailable!
+        // Tier 1 (Local-First SenseVoice ONNX): ~25ms decode for instant stop-words, noise screen,
+        // and resilient offline fallback. For final non-stop utterances when UniHub cloud ASR is
+        // connected, upgrade to `qwen3-asr-flash` (with a tight 4s timeout + local fallback) so
+        // homophones, mixed Chinese/English terms, numbers, and mis-tagged `<|nospeech|>` clips
+        // get full cloud-grade accuracy!
         if (routingPolicy === 'local_first' && typeof utt.local_transcript === 'string' && utt.local_transcript.trim()) {
           const evalRes = evaluateLocalAsrConfidence({
             rawLocalTranscript: utt.local_transcript,
@@ -5346,9 +5347,13 @@ export const createSuperPilotRuntime = ({
             dictationArmed: dictationNow,
           });
           if (evalRes.decision === 'drop_local') {
-            continue;
-          }
-          if (evalRes.decision === 'accept_local') {
+            if (evalRes.reason === 'nonspeech_acoustic_event' && durationMs >= 450 && snrDb >= 10.5) {
+              // SenseVoice occasionally mis-tags short/soft Mandarin commands as `<|nospeech|>`.
+              // Give cloud ASR a chance before discarding clear audio.
+            } else {
+              continue;
+            }
+          } else if (evalRes.decision === 'accept_local' && INSTANT_STOP_RE.test(evalRes.text)) {
             transcript = evalRes.text;
           } else if (evalRes.text && evalRes.reason !== 'garbled_tokens') {
             localFallbackTranscript = evalRes.text;
@@ -5358,7 +5363,8 @@ export const createSuperPilotRuntime = ({
         if (!transcript) {
           voiceTranscribingCount += 1;
           try {
-            transcript = (await transcribeVoiceWav(utt.wav_b64, myEpoch)) || localFallbackTranscript;
+            const sttTimeoutMs = localFallbackTranscript ? 4_000 : 12_000;
+            transcript = (await transcribeVoiceWav(utt.wav_b64, myEpoch, sttTimeoutMs)) || localFallbackTranscript;
           } finally {
             voiceTranscribingCount = Math.max(0, voiceTranscribingCount - 1);
           }
