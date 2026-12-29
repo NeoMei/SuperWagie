@@ -1,6 +1,6 @@
 import { createTrajectory } from './superpilot-trajectory.js';
 import { confirmInputTarget, desktopActions, desktopCommand, matchesDeleteSelection, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
-import { affirmativeClausesKeepQuotes, affirmativeGoal, createHybridRecovery, isAppendOnlyGoal, nativeCommand, resolveTargetRef } from './superpilot-native.js';
+import { affirmativeClausesKeepQuotes, affirmativeGoal, createHybridRecovery, forbidsOverwrite, isAppendOnlyGoal, nativeCommand, resolveTargetRef } from './superpilot-native.js';
 import { canRetryBrowserVisually, checkedBrowserCommand, readBrowserPage, requiresBrowserRef } from './superpilot-browser.js';
 import { requestedTool, runApprovedTool } from './superpilot-tools.js';
 import { speculate } from './superpilot-batch.js';
@@ -292,7 +292,7 @@ export const extractContextualForegroundIntent = (rawText) => {
 
   for (let pass = 0; pass < 3; pass += 1) {
     const next = s
-      .replace(/^(?:小[傻美][犇奔苯笨瓜]|小米[犇奔]|[傻美][犇奔]|领航伴侣|领航员|请帮我|麻烦帮我|麻烦你|请你|帮我|帮俺|给我|麻烦|请|去|现在|立刻|马上)[，,\s]*/i, '')
+      .replace(/^(?:小[傻美][犇奔苯笨瓜]|小米[犇奔]|[傻美][犇奔]|领航伴侣|领航员|请帮我|麻烦帮我|麻烦你|请你|帮我|帮俺|给我|麻烦|请|去|现在|立刻|马上)[，,：:、！!\s]*/i, '')
       .trim();
     if (next === s) break;
     s = next;
@@ -610,7 +610,7 @@ export const isUnrequestedDestructiveAction = ({
   stepLabel = '',
   thought = '',
 } = {}) => {
-  const affirmativeRequest = affirmativeGoal(goal);
+  const affirmativeRequest = affirmativeGoal(goal, ['click_menu', 'click', 'web_click'].includes(actType));
   const userExplicitlyAskedDestructive =
     /(删|删除|删掉|去掉|抹掉|擦掉|移除|移到废纸篓|移入回收站|清空|清除|全选|剪切|退格|回退|按删除键|改成|替换|\bdelete\b|\bremove\b|\bbackspace\b|\bcmd\+a\b|\bctrl\+a\b|\bcmd\+x\b)/i.test(affirmativeRequest);
   if (userExplicitlyAskedDestructive) {
@@ -636,7 +636,7 @@ export const isUnrequestedDestructiveAction = ({
     };
   }
 
-  if (normAct === 'press') {
+  if (normAct === 'press' || normAct === 'hotkey') {
     if (
       /(?:^|\+)(?:backspace|delete|forwarddelete)(?:$|\+)/i.test(normKeys)
       || /^(?:cmd\+a|command\+a|ctrl\+a|control\+a|cmd\+x|command\+x|ctrl\+x|control\+x|ctrl\+k|cmd\+shift\+k)$/i.test(normKeys)
@@ -944,7 +944,7 @@ export const extractPointingTargetProbe = (rawQuery = '') => {
   const s = String(rawQuery || '').trim();
   if (!s) return '';
   let probe = s
-    .replace(/^(?:小[傻美][犇奔苯笨瓜]|小米[犇奔]|[傻美][犇奔]|领航伴侣|请帮我|帮我|麻烦|请)[，,\s]*/i, '')
+    .replace(/^(?:小[傻美][犇奔苯笨瓜]|小米[犇奔]|[傻美][犇奔]|领航伴侣|请帮我|帮我|麻烦|请)[，,：:、！!\s]*/i, '')
     .replace(/^(?:把|将)\s*/, '')
     .replace(/(?:这个|那个)?(?:按钮|图标|菜单|开关|选项|标签|入口|位置|控件)?(?:给?(?:我|俺))?(?:在哪儿?|在哪里|在哪个位置|怎么开|怎么找|指给我看|指一下|圈出来|圈出|圈点|圈一下|标出来|标出|标一下|高亮显示|高亮)[。！!？?~呀啊呢吧]*$/i, '')
     .replace(/^(?:找一下|看看|定位一下|指一下|圈一下|圈出|标出)\s*/, '')
@@ -3689,6 +3689,7 @@ export const createSuperPilotRuntime = ({
           }
           const act = (candidate && typeof candidate === 'object') ? candidate : { type: 'none' };
           let actType = String(act.type || 'none').toLowerCase();
+          if (actType === 'hotkey') actType = 'press';
           if (actType === 'web_open') actType = 'open_url';
           if (actType === 'click_and_type' || actType === 'triple_click_and_type') {
             if (actType === 'triple_click_and_type') act.replace = true;
@@ -4088,7 +4089,7 @@ export const createSuperPilotRuntime = ({
                 || /(?:改成|改为|换成|替换|覆盖|重写|清空|删除|删掉|修改|\b(?:replace|overwrite|clear|change)\b)/i.test(
                   affirmativeGoal(goal),
                 );
-              const shouldReplaceSingleLine = !appendRequested && (
+              const shouldReplaceSingleLine = !appendRequested && !forbidsOverwrite(goal) && (
                 (Boolean(act.replace || act.replace_line) && goalAllowsOverwrite)
                 || isBrowserAddrBar
                 || (isSingleLineTarget && /^(?:无标题|未命名|Untitled)/i.test(curVal)));
@@ -4352,15 +4353,19 @@ export const createSuperPilotRuntime = ({
               });
               dslCmd = null;
             } else if (actType === 'press' && act.keys) {
-              const normKeys = Array.isArray(act.keys) ? act.keys.join('+') : String(act.keys).replace(/\s+/g, '');
+              const normKeys = (Array.isArray(act.keys) ? act.keys.join('+') : String(act.keys)).replace(/\s+/g, '');
               if (/^(?:cmd\+tab|cmd\+shift\+tab|cmd\+space)$/i.test(normKeys) && !/(spotlight|切换应用|cmd\+tab|cmd\+space)/i.test(goal)) {
                 dslCmd = null;
-              } else if (/^(?:backspace|delete|forwarddelete)$/i.test(normKeys)) {
-                const allowsMultiLineErase = /(清空|全部删|全删|全选|多行|所有行|整篇|全文|\b(?:clear\s+all|delete\s+all|select\s+all)\b)/i.test(
+              } else if (/(?:^|\+)(?:backspace|delete|forwarddelete)(?:$|\+)|^(?:cmd|command|ctrl|control)\+x$/i.test(normKeys)) {
+                const allowsMultiLineErase = /(?:清空(?:全部|全文|整篇|正文|内容|文档|编辑区|输入框)|全部删|全删|(?:删除|删掉|清除)(?:全部|所有行|多行|整篇|全文)|(?:所有行|多行|整篇|全文)(?:删除|删掉)|\b(?:clear|delete|remove)\s+all\b)/i.test(
                   affirmativeGoal(goal),
                 );
-                const focusedAxNow = axElements.find((el) => el?.focused && el.editable);
-                if (!allowsMultiLineErase && focusedAxNow && !matchesDeleteSelection(focusedAxNow, { mode: 'single_span' })) {
+                const focusedInputs = axElements.filter((el) => el?.focused && el.editable);
+                const span = allowsMultiLineErase ? null : { mode: 'single_span' };
+                const field = focusedInputs[0] || focusedNow;
+                // Planning can take seconds. Recheck the destination and range just before input.
+                if (focusedInputs.length > 1 || !matchesDeleteSelection(field, span)
+                    || !(await sameDestination(field, undefined, span))) {
                   stoppedLoopEarly = true;
                   finalSummary = '退格前检测到选区跨行越界或异常，已拦截删除以保护原文。';
                   pushFeedItem({ kind: 'action', role: 'assistant', lane: '输入焦点保护', ok: false, text: finalSummary });
@@ -4970,7 +4975,7 @@ export const createSuperPilotRuntime = ({
     }
 
     // 0a-1. Bare wake-word or incomplete polite opener ("小傻犇", "小美犇", "帮我", "请帮我") -> acknowledge immediately without running a 4-step VLM click loop!
-    if (/^(?:小[傻美][犇奔]|[傻美][犇奔]|领航伴侣|领航员|帮我|帮俺|请帮我|麻烦帮我|喂|在吗|在不在)[。！!？?~，,\s呀啊呢]*$/i.test(clean)) {
+    if (/^(?:小[傻美][犇奔苯笨]|小米[犇奔]|[傻美][犇奔]|领航伴侣|领航员|帮我|帮俺|请帮我|麻烦帮我|喂|在吗|在不在)[。！!？?~，,\s呀啊呢]*$/i.test(clean)) {
       const wakeMsg = '我在听呢，请直接告诉我你要打开什么应用或做什么操作~';
       recordConversationTurn('assistant', wakeMsg);
       pushFeedItem({
@@ -5004,7 +5009,7 @@ export const createSuperPilotRuntime = ({
 
     // 0a-2b. Explicit Silent Background Open ("在后台打开有道云笔记", "静默启动计算器")
     const explicitBgOpenMatch = clean.match(
-      /^(?:请|帮我|给我|(?:小[傻美][犇奔]|小米[犇奔]|[傻美][犇奔])[，,\s]*)?(?:在后台|静默|后台无感|悄悄)(?:打开|启动|运行|唤起)\s*[“"「]?([^”"」。！!？?]{1,24})[”"」]?[。！!？?~吧呀呢]*$/,
+      /^(?:请|帮我|给我|(?:小[傻美][犇奔]|小米[犇奔]|[傻美][犇奔])[，,：:、！!\s]*)?(?:在后台|静默|后台无感|悄悄)(?:打开|启动|运行|唤起)\s*[“"「]?([^”"」。！!？?]{1,24})[”"」]?[。！!？?~吧呀呢]*$/,
     );
     if (explicitBgOpenMatch?.[1]) {
       const appQuery = explicitBgOpenMatch[1].trim();
@@ -5180,7 +5185,7 @@ export const createSuperPilotRuntime = ({
     if (!compoundOrReasoning) {
       // 0a-4. Arm Voice Dictation Mode ONLY when user explicitly says "开始听写 / 开启连续输入"
       const armDictationMatch = clean.match(
-        /^(?:请|帮我|给我|(?:小[傻美][犇奔]|小米[犇奔]|[傻美][犇奔])[，,\s]*)?(?:开始|开启|进入)(?:连续)?(?:输入|打字|写字|听写)(?:模式)?[。！!？?~呀啊吧呢]*$/,
+        /^(?:请|帮我|给我|(?:小[傻美][犇奔]|小米[犇奔]|[傻美][犇奔])[，,：:、！!\s]*)?(?:开始|开启|进入)(?:连续)?(?:输入|打字|写字|听写)(?:模式)?[。！!？?~呀啊吧呢]*$/,
       );
       if (armDictationMatch) {
         dictationArmedUntil = Date.now() + 45_000;

@@ -20,27 +20,33 @@ export const resolveTargetRef = (act, targets) => {
 
 const NEGATION_SPLIT_RE = /不要(?!(?:忘了|忘记|漏掉|漏了))|不许|不能|别(?!(?:字|忘了|忘记|漏掉|漏了))|禁止|不准|切勿|请勿|不得|无需|不用|不想|不可以|不需要|不应|不必|不再|勿|避免|不(?=删|清空|覆盖|替换|移除|退格|剪切|改成|清除|全选|抹)|\b(?:do\s+not|don['’]t|never|without|avoid)\b/i;
 
-// Keep negation scoped to its clause while retaining quoted literals inside affirmative clauses
-// (so `把单词 "DRAFT" 删掉，不要删除单词 "FINAL"` binds to DRAFT and ignores FINAL).
-export const affirmativeClausesKeepQuotes = (goal) => String(goal || '')
-  .split(/[，。！？；,!?;\n]|但是|不过|而是|但|\bbut\b/i)
-  .map((part) => part.split(NEGATION_SPLIT_RE)[0])
-  .join(' ');
+// Protect quoted payloads before splitting clauses. A comma or "but" inside a
+// quoted document title is data. Only explicit menu actions can grant permission.
+const quoted = /“[^”]*(?:”|$)|「[^」]*(?:」|$)|『[^』]*(?:』|$)|"(?:\\.|[^"\\])*(?:"|$)|‘[^’]*(?:’|$)|(?<!\w)'[^']*(?:'|$)|\x60[^\x60]*(?:\x60|$)/gu;
+const clauses = (goal, keepQuotes, allowMenu = false) => {
+  const literals = [];
+  const masked = String(goal || '').replace(/\u0000/g, '').replace(quoted, (value) => {
+    literals.push(value);
+    return '\u0000' + (literals.length - 1) + '\u0000';
+  });
+  return masked.split(/[，。！？；,!?;\n]|但是|不过|而是|但|\bbut\b/i)
+    .map((part) => part.split(NEGATION_SPLIT_RE)[0].replace(/\u0000(\d+)\u0000/g, (_, index, offset, clause) => {
+      const literal = literals[Number(index)];
+      if (keepQuotes) return literal;
+      const prefix = clause.slice(0, offset);
+      const label = literal.slice(1, -1);
+      if (allowMenu && /(?:点击|点一下|点开|选择|执行|触发)\s*(?:菜单(?:项|里的)?|按钮|选项)?\s*$/.test(prefix)
+          && !/(?:输入|写入|键入|粘贴|抄写|记录下|搜索|查找|朗读)/.test(prefix)
+          && /[”」』"’']$/.test(literal)
+          && /^(?:移到废纸篓|移入回收站|删除|删除全部|全选|剪切|清空|清除|移除|delete|move to trash|remove|clear|cut)$/i.test(label)) return label;
+      return ' ';
+    })).join(' ');
+};
+export const affirmativeClausesKeepQuotes = (goal) => clauses(goal, true);
+export const affirmativeGoal = (goal, allowMenu = true) => clauses(goal, false, allowMenu);
 
-// Keep negation scoped to its clause, preserve explicit UI click/menu labels (`点击菜单里的“移到废纸篓”`),
-// and strip passive quoted data (window titles, typed payloads).
-export const affirmativeGoal = (goal) => String(goal || '')
-  .split(/[，。！？；,!?;\n]|但是|不过|而是|但|\bbut\b/i)
-  .map((part) => {
-    const pos = part.split(NEGATION_SPLIT_RE)[0];
-    const unquotedActions = pos.replace(
-      /((?:点击|点一下|点开|选择|执行|触发)\s*(?:菜单(?:项|里的)?|按钮|选项)?\s*)(?:“([^”]{1,24})”|「([^」]{1,24})」|『([^』]{1,24})』|"([^"]{1,24})")/g,
-      (_, prefix, a, b, c, d) => `${prefix}${a || b || c || d || ''}`,
-    );
-    return unquotedActions
-      .replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|‘[^’]*’|(?<!\w)'[^']*'|\x60[^\x60]*\x60/g, ' ');
-  })
-  .join(' ');
+export const forbidsOverwrite = (goal) =>
+  /(?:不要|不许|不能|别|禁止|切勿|请勿|勿|不)(?!忘了|忘记|漏掉)[^，。！？；,!?;\n]{0,40}(?:覆盖|替换|清空|重写|删)|\b(?:do\s+not|don['’]t|never|without)\s+(?:replace|replacing|overwrite|overwriting|clear|clearing)\b/i.test(String(goal || ''));
 
 export const isAppendOnlyGoal = (goal) =>
   /(?:追加|补充|附加|\bappend\b|(?:后面|末尾|最后|结尾)[^，。！？；,!?;]{0,6}(?:加上?|添上?|写上?|输入|填上?)|(?:加上|添上)(?:后缀|尾缀))/i.test(
@@ -64,9 +70,7 @@ export const nativeCommand = (act, target, win, goal) => {
     const existing = String(target.value || '').trim();
     const request = affirmativeGoal(goal);
     const appendOnly = isAppendOnlyGoal(goal);
-    const forbidReplace = /(?:不要|不许|不能|别|禁止|切勿|请勿|勿|不)\s*(?:覆盖|替换|清空|重写|删)|\b(?:do\s+not|don['’]t|never|without)\s+(?:replace|replacing|overwrite|overwriting|clear|clearing)\b/i.test(
-      String(goal || ''),
-    );
+    const forbidReplace = forbidsOverwrite(goal);
     const mayReplace = !existing || (!appendOnly && !forbidReplace && (target.role === 'SearchInput'
       || /(?:改成|替换|覆盖|重写|replace|overwrite)/i.test(request)));
     if (!select && act.type === 'set_value' && !mayReplace) return null;

@@ -989,3 +989,36 @@ it('binds quoted word targets while ignoring negated words and blocks over-wide 
   expect(blockedRawBs.actions).toEqual([]);
   expect(blockedRawBs.feed.at(-1).ok).toBe(false);
 });
+
+it.each([
+  '输入“请注意，点击菜单里的「移到废纸篓」”',
+  '朗读「保留，删除正文」',
+  '输入 "hello, but delete all"',
+  '输入“未闭合，删除全部',
+  '输入以下文字：点击“删除”',
+  '点击“删除教程”',
+])('keeps punctuation inside quoted content out of edit permissions: %s', (goal) => {
+  for (const actType of ['delete_line', 'hotkey', 'click_menu']) {
+    expect(isUnrequestedDestructiveAction({ goal, actType, keys: 'cmd+backspace', menu: '移到废纸篓' }).blocked).toBe(true);
+  }
+});
+
+it('does not transfer a quoted menu request to unrelated editing keys', () => {
+  expect(isUnrequestedDestructiveAction({ goal: '点击“删除”', actType: 'press', keys: 'backspace' }).blocked).toBe(true);
+});
+
+it.each(['backspace', 'command+backspace', 'forwarddelete', 'cmd+x', 'cmd+delete'])(
+  'revalidates focused AX selection after planning before %j', async (keys) => {
+    const meta = { frontmost_window: win, target_pid: win.pid, using_background_target: false };
+    const editor = { id: 7, editable: true, focused: true, x: 20, y: 30, w: 300, h: 120, cx: 170, cy: 90 };
+    const { actions, feed, reads } = await simulate({
+      goal: '在多行工作记录里删除末尾一个字，不要清空全文',
+      plans: [{ done: false, actions: [{ type: 'press', keys }] }],
+      frames: [{ ...frame(1, [editor]), ...meta, ax_elements: [editor] },
+        { ...meta, ax_elements: [{ ...editor, selected_text: 'keep\nremove' }] }],
+    });
+    expect(reads).toBe(2);
+    expect(actions).toEqual([]);
+    expect(feed.at(-1).ok).toBe(false);
+  },
+);

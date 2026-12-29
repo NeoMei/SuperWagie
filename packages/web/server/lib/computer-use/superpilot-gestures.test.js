@@ -134,3 +134,13 @@ it('keeps raw selection boundaries, Unicode and explicit visual point when check
   ]) expect(await confirm(attrs, 'A')).toBe(false);
   expect(await confirm({}, 'A', 'line', { x: 0, y: 0, w: 800, h: 800, cx: 600, cy: 700 })).toBe(false);
 });
+
+it.each([
+  ['版本2', '版本20', false], ['草稿', '旧草稿', false], ['订单A', '订单A_2', false],
+  ['版本2', '02、版本2：原稿', true], ['A B', '「A B」草稿', true], ['C++', 'C++17', false],
+])('checks Unicode line anchor %s in %s', (expectedText, selected_text, allowed) => {
+  const f = { editable: true, focused: true, x: 20, y: 20, w: 200, h: 80, selected_text };
+  return expect(confirmInputTarget(async () => ({
+    frontmost_window: win, target_pid: win.pid, using_background_target: false, ax_elements: [f],
+  }), win, false, f, { mode: 'line', expectedText })).resolves.toBe(allowed);
+});

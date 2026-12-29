@@ -84,7 +84,7 @@ export const matchesDeleteSelection = (focusedEl, selection) => {
     if (raw === undefined) return true;
     const parsedRaw = z.string().max(32000).safeParse(raw);
     if (!parsedRaw.success || (len !== undefined && len !== raw.length)) return false;
-    return !normalize(raw).replace(/\n$/, '').includes('\n');
+    return !normalize(raw).includes('\n');
   }
   if (len !== undefined && (!Number.isSafeInteger(len) || len <= 0)) return false;
   if (raw === undefined) return true; // Some AX implementations expose only the range or neither attribute.
@@ -98,9 +98,9 @@ export const matchesDeleteSelection = (focusedEl, selection) => {
   if (trimmedActual.toLowerCase() === expected.toLowerCase()) return true;
   if (selection.mode === 'line' && expected.length >= 2) {
     const escaped = expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return /^[\x20-\x7e]+$/.test(expected)
-      ? new RegExp(`(?<![a-z0-9_+#.-])${escaped}(?![a-z0-9_+#.-])`, 'i').test(trimmedActual)
-      : trimmedActual.toLowerCase().includes(expected.toLowerCase());
+    // Mixed identifiers (版本2, 型号A, C++) require boundaries on both sides.
+    return new RegExp('(?<![\\p{L}\\p{N}\\p{M}_+#.-])' + escaped
+      + '(?![\\p{L}\\p{N}\\p{M}_+#.-])', 'iu').test(trimmedActual);
   }
   return false;
 };
