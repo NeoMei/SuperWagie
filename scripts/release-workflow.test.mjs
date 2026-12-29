@@ -383,9 +383,10 @@ test('Intel local copies require a successful frozen build and a matching draft 
 });
 
 test('Windows release and build workflows wire Certum SimplySign and SSL.com eSigner before update feeds and verify Authenticode signatures', () => {
-  for (const [file, job] of [
-    ['windows-build.yml', 'build-windows'],
-    ['release.yml', 'build-desktop-electron-windows'],
+  for (const [file, job, requireHardcoded] of [
+    ['windows-build.yml', 'build-windows', false],
+    ['release.yml', 'build-desktop-electron-windows', true],
+    ['release-desktop-smoke.yml', 'build-windows-electron', true],
   ]) {
     const config = yaml.parse(fs.readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), 'utf8'));
     const steps = config.jobs[job].steps;
@@ -404,6 +405,10 @@ test('Windows release and build workflows wire Certum SimplySign and SSL.com eSi
     assert.equal(steps[buildIndex].env.CERTUM_PUBLISHER_NAME, '${{ vars.CERTUM_PUBLISHER_NAME }}', file);
     assert.equal(steps[buildIndex].env.CERTUM_THUMBPRINT, '${{ vars.CERTUM_THUMBPRINT }}', file);
     assert.equal(steps[buildIndex].env.ESIGNER_PUBLISHER_NAME, '${{ vars.ESIGNER_PUBLISHER_NAME }}', file);
+    if (requireHardcoded) {
+      assert.equal(steps[prepareIndex].env.SUPERWAGIE_WINDOWS_REQUIRE_SIGNING, '1', `${file} prepare must require signing`);
+      assert.equal(steps[buildIndex].env.SUPERWAGIE_WINDOWS_REQUIRE_SIGNING, '1', `${file} build must require signing`);
+    }
     assert.ok(
       steps[buildIndex].run.indexOf('node ./scripts/package.mjs') <
         steps[buildIndex].run.indexOf('node ./scripts/windows-update-feeds.mjs'),
