@@ -1189,6 +1189,7 @@ export const createSuperPilotRuntime = ({
   let cachedDoctorAt = 0;
   let lastStreamFlags = null;
   const inFlightAborts = new Set();
+  const activeSpeech = new Set();
   const inFlightAsrAborts = new Set();
   const cachedAckAudio = new Map();
   const recentTtsOutputs = [];
@@ -1876,6 +1877,10 @@ export const createSuperPilotRuntime = ({
     if (signal?.aborted) return null;
     const binding = await resolveUniHubBinding().catch(() => null);
     if (!binding || signal?.aborted) return null;
+    const fetchSpeech = (url, options) => (fetchImpl || fetch)(url, {
+      ...options,
+      signal: signal ? AbortSignal.any([signal, options.signal]) : options.signal,
+    });
     const ttsBinding = binding.ttsBinding || null;
     const ttsModel = binding.ttsModel || ttsBinding?.model || 'qwen3-tts-flash';
     const profile = getPersonaProfile();
@@ -1898,7 +1903,9 @@ export const createSuperPilotRuntime = ({
         const admitted = await platformRuntime.admitMediaTask(latestPlatformIdentity, {
           model: { providerID: 'unihub', id: ttsModel },
         });
+        if (signal?.aborted) return null;
         const result = await platformRuntime.mediaDispatch({
+          validate: () => signal?.throwIfAborted(),
           identity: latestPlatformIdentity,
           sessionID: admitted.sessionID,
           callID: managedAudioCallID(undefined, 'sp_tts'),
@@ -1914,8 +1921,9 @@ export const createSuperPilotRuntime = ({
           };
         }
       } catch {
-        // Fall through to configured Account Key or offline fallback
+        // A managed dispatch may already be billable. Do not send it again.
       }
+      return null;
     }
 
     // 2. UniHub Account Key / LLMRouter configured TTS binding (`qwen3-tts-flash` Bailian or MiniMax)
@@ -1928,7 +1936,7 @@ export const createSuperPilotRuntime = ({
             voice: ttsBinding.protocol === 'minimax' ? activeMinimaxVoice : activeQwenVoice,
           },
         };
-        const result = await generateConfiguredSpeech(personaTtsBinding, { text: clean }, { fetchImpl: fetchImpl || fetch });
+        const result = await generateConfiguredSpeech(personaTtsBinding, { text: clean }, { fetchImpl: fetchSpeech });
         if (result?.buffer?.length) {
           return {
             audioB64: Buffer.from(result.buffer).toString('base64'),
@@ -1937,8 +1945,9 @@ export const createSuperPilotRuntime = ({
           };
         }
       } catch {
-        // Fall through
+        // Keep configured provider failures on the local fallback path.
       }
+      return null;
     }
 
     // 3. UniHub Account Key / LLMRouter OpenAI-compatible TTS (`doubao-tts`) or Bailian `/native/bailian/audio/speech`
@@ -1983,7 +1992,7 @@ export const createSuperPilotRuntime = ({
               model: 'qwen3-tts-flash',
               parameters: { speechOperation: 'bailian.audio.speech.create', voice: profile.qwenVoice },
             };
-            const result = await generateConfiguredSpeech(bailianBinding, { text: clean }, { fetchImpl });
+            const result = await generateConfiguredSpeech(bailianBinding, { text: clean }, { fetchImpl: fetchSpeech });
             if (result?.buffer?.length) {
               return {
                 audioB64: Buffer.from(result.buffer).toString('base64'),
@@ -2129,6 +2138,7 @@ export const createSuperPilotRuntime = ({
     const t0 = Date.now();
     const ttsAbort = new AbortController();
     inFlightAborts.add(ttsAbort);
+    activeSpeech.add(ttsAbort);
     try {
       // 0. Instant in-memory cache for repeated short acknowledgements ("好的，我看一下")
       if (cacheKey) {
@@ -2190,6 +2200,7 @@ export const createSuperPilotRuntime = ({
       console.info(`[superpilot-tts] tier=say ms=${Date.now() - t0} chars=${cleanText.length}`);
       rememberSpokenTts(cleanText);
     } finally {
+      activeSpeech.delete(ttsAbort);
       inFlightAborts.delete(ttsAbort);
     }
   };
@@ -2358,50 +2369,63 @@ export const createSuperPilotRuntime = ({
             }),
           });
           checkOwner();
-          if (upstream?.status === 402) {
+          const billingFailure = () => {
             lastUniHubBillingError = 'UniHub 视觉模型积分余额不足（HTTP 402），请前往犇马账户/模型中心补充额度后再试。';
             lastUniHubPlannerError = null;
-          } else if (upstream && !upstream.ok && !binding.apiKey) {
-            lastUniHubPlannerError = `UniHub 规划模型暂不可用（HTTP ${upstream.status}），请检查网关或模型权限后重试。`;
+            return null;
+          };
+          if (upstream?.status === 402) return billingFailure();
+          // Once the wallet owns the request, never issue a second account-key request.
+          if (!upstream?.ok || !upstream.body) {
+            lastUniHubPlannerError = 'UniHub 规划模型暂不可用，请稍后重试。';
+            return null;
           }
-          if (upstream?.ok && upstream.body) {
-            const reader = upstream.body.getReader();
-            const decoder = new TextDecoder();
-            let sseBuf = '';
-            let assembled = '';
-            try {
-              while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                sseBuf += decoder.decode(value, { stream: true });
-                let nl;
-                while ((nl = sseBuf.indexOf('\n')) >= 0) {
-                  const line = sseBuf.slice(0, nl).trim();
-                  sseBuf = sseBuf.slice(nl + 1);
-                  if (!line.startsWith('data:')) continue;
-                  const dataStr = line.slice(5).trim();
-                  if (!dataStr || dataStr === '[DONE]') continue;
-                  try {
-                    const evt = JSON.parse(dataStr);
-                    const piece = evt?.choices?.[0]?.delta?.content;
-                    if (typeof piece === 'string') assembled += piece;
-                  } catch {}
+          const reader = upstream.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          let assembled = '';
+          let ended = false;
+          const cancel = () => { void reader.cancel().catch(() => {}); };
+          controller.signal.addEventListener('abort', cancel, { once: true });
+          try {
+            while (!ended) {
+              const { done, value } = await reader.read();
+              checkOwner();
+              buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true });
+              const lines = buffer.split('\n');
+              buffer = lines.pop();
+              for (const raw of lines) {
+                const line = raw.trim();
+                if (!line.startsWith('data:')) continue;
+                const payload = line.slice(5).trim();
+                if (!payload) continue;
+                if (payload === '[DONE]') {
+                  ended = true;
+                  break;
                 }
+                const event = JSON.parse(payload);
+                if (event.error) {
+                  if (Number(event.error.status ?? event.error.code ?? event.status) === 402) return billingFailure();
+                  throw new Error('Planner stream error');
+                }
+                const piece = event.choices?.[0]?.delta?.content;
+                if (typeof piece === 'string') assembled += piece;
               }
-            } finally {
-              await reader.cancel().catch(() => {});
+              if (done) break;
             }
-            checkOwner();
-            if (assembled.trim()) {
-              lastPlannerModelUsed = model;
-              lastUniHubBillingError = null;
-              lastUniHubPlannerError = null;
-              return assembled.trim();
-            }
-            if (!binding.apiKey) {
-              lastUniHubPlannerError = 'UniHub 规划模型返回为空，请稍后重试。';
-            }
+          } finally {
+            controller.signal.removeEventListener('abort', cancel);
+            cancel();
           }
+          checkOwner();
+          if (!assembled.trim()) {
+            lastUniHubPlannerError = 'UniHub 规划模型返回为空，请稍后重试。';
+            return null;
+          }
+          lastPlannerModelUsed = model;
+          lastUniHubBillingError = null;
+          lastUniHubPlannerError = null;
+          return assembled.trim();
         }
       }
 
@@ -6296,6 +6320,10 @@ export const createSuperPilotRuntime = ({
     await startDaemon();
     if (typeof enable === 'boolean') {
       ttsEnabledPref = enable && !speechDisabled;
+      if (!ttsEnabledPref) {
+        ttsSpeechEpoch += 1;
+        for (const speech of activeSpeech) speech.abort();
+      }
       await rpcCall('pilot.tts_control', { enable: ttsEnabledPref });
     }
     if (ttsEnabledPref && text && String(text).trim()) {

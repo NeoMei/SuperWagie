@@ -48,7 +48,6 @@ const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecu
   };
   const runtime = createSuperPilotRuntime({
     platform: 'darwin', openchamberDataDir: dir,
-    env: { OPENCHAMBER_RUNTIME: 'desktop', OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE: String(lan), OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir, SUPERPILOT_HUD_DISABLED: '1', SUPERPILOT_TTS_DISABLED: '1' },
     connect: () => {
       const stream = new EventEmitter();
       stream.setTimeout = stream.end = stream.destroy = () => {};
@@ -70,6 +69,7 @@ const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecu
       return Response.json({ choices: [{ message: { content: JSON.stringify(result || {}) } }] });
     },
     ...overrides,
+    env: { OPENCHAMBER_RUNTIME: 'desktop', OPENCHAMBER_DESKTOP_LAN_ACCESS_ACTIVE: String(lan), OPENCHAMBER_BUNDLED_SUPERPILOT_DIR: dir, SUPERPILOT_HUD_DISABLED: '1', SUPERPILOT_TTS_DISABLED: '1', SUPERPILOT_LOCAL_ASR_DISABLED: '1', ...overrides.env },
   });
   try {
     if (exercise) return await exercise(runtime, calls, actions);
@@ -1042,4 +1042,71 @@ it.each(['clear', 'missing', 'double'])('claims approval exactly once (%s)', asy
     plans: [{ done: false, actions: [{ type: 'press', keys: 'cmd+w' }] }] });
   expect(calls.filter(call => call === 'approval')).toHaveLength(approvalCase === 'double' ? 1 : 0);
   expect(actions).toHaveLength(approvalCase === 'double' ? 2 : 1);
+});
+
+it.each(['402', 'stream402', '503', 'split'])('keeps wallet %s on one billing channel', async (kind) => {
+  let requests = 0;
+  const encoder = new TextEncoder();
+  const { calls, actions } = await simulate({
+    frames: [frame(1), frame(2), frame(3)],
+    overrides: {
+      resolvePlatformIdentity: () => ({ type: 'fixture' }),
+      isProductModelConfigured: () => true,
+      getPlatformAccountRuntime: () => ({
+        usesProductCreditWallet: async () => true,
+        actor: () => ({ billingAccountId: 'fixture' }),
+        proxyProductModel: async () => {
+          requests += 1;
+          if (kind === '402' || kind === '503') return new Response('', { status: Number(kind) });
+          const content = JSON.stringify(requests === 1
+            ? { intent: 'execute', done: false, actions: [{ type: 'press', keys: 'tab' }] }
+            : { ...done, reply: '已完成' });
+          const data = encoder.encode('data: ' + JSON.stringify({ choices: [{ delta: { content } }] })
+            + (kind === 'stream402' ? '\r\ndata: {"error":{"status":402}}\n' : '\r\ndata: [DONE]'));
+          return new Response(new ReadableStream({ start(controller) {
+            for (const byte of data) controller.enqueue(Uint8Array.of(byte));
+            controller.close();
+          } }));
+        },
+      }),
+    },
+    exercise: async (runtime, calls, actions) => {
+      await runtime.captureHttpContext({ req: {} });
+      await runtime.sendChat({ text: '先打开编辑器然后输入标题', attachScreen: false });
+      return { calls, actions };
+    },
+  });
+  expect(calls).toEqual([]);
+  expect(actions).toEqual(kind === 'split' ? ['press tab'] : []);
+  if (kind !== 'split') expect(requests).toBe(kind === '503' ? 2 : 1);
+});
+
+it('invalidates delayed TTS admission on mute even when immediately re-enabled', async () => {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let dispatches = 0;
+  await simulate({
+    overrides: {
+      // Only the in-memory runtime simulates enabled speech. No child or real audio endpoint.
+      env: { SUPERPILOT_TTS_DISABLED: '0' },
+      resolvePlatformIdentity: () => ({ type: 'fixture' }),
+      isProductModelConfigured: () => true,
+      getPlatformModelRuntime: () => ({
+        isMediaOperationConfigured: () => true,
+        admitMediaTask: () => { entered.resolve(); return release.promise; },
+        mediaDispatch: async () => { dispatches += 1; return { buffer: Buffer.alloc(48) }; },
+      }),
+    },
+    exercise: async (runtime, calls) => {
+      await runtime.captureHttpContext({ req: {} });
+      const speaking = runtime.setTts({ enable: true, text: 'fixture' });
+      await entered.promise;
+      await runtime.setTts({ enable: false });
+      await runtime.setTts({ enable: true });
+      release.resolve({ sessionID: 'fixture' });
+      await speaking;
+      expect(dispatches).toBe(0);
+      expect(calls).toEqual([]);
+    },
+  });
 });
