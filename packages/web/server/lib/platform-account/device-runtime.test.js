@@ -142,7 +142,7 @@ describe('UniHub device runtime', () => {
       accessTier: 'paid', usageMode: 'paid',
     });
     expect(calls.filter(route => route.endsWith('/token'))).toHaveLength(1);
-    expect(runtime.actor(owner)).toMatchObject({ billingAccountId: 'payer', accessTier: 'paid', usageMode: 'paid' });
+    expect(runtime.actor(owner)).toMatchObject({ billingAccountId: 'payer', accessTier: 'paid', usageMode: 'paid', accountKind: null });
     const directory = path.join(dataDir, 'credentials', 'unihub-device');
     for (const filename of await readdir(directory)) {
       expect((await readFile(path.join(directory, filename))).includes(Buffer.from(grant.accessToken))).toBe(false);
@@ -726,6 +726,7 @@ describe('UniHub device runtime', () => {
     const app = express();
     registerDeviceAccountRoutes(app, {
       runtime, resolveIdentity: async () => owner, isRequestOriginAllowed: async () => true,
+      resolvePlatformKeyProvisioned: async () => false,
     });
 
     await request(app).get('/api/platform-account/auth-methods').expect(200, {
@@ -738,7 +739,7 @@ describe('UniHub device runtime', () => {
     }).expect(200, accountRequired('route-account'));
     await request(app).post('/api/platform-account/device/authorize').send({
       authorizationId: 'route-account', accountId: 'personal', shareProfile: true,
-    }).expect(200).expect(response => expect(response.body).toMatchObject({ status: 'signed-in', deviceAccount: true }));
+    }).expect(200).expect(response => expect(response.body).toMatchObject({ status: 'signed-in', deviceAccount: true, platformKeyProvisioned: false }));
     await request(app).post('/api/platform-account/register').send(registrationInput).expect(202, {
       registrationId: 'registration-unknown', status: 'UNKNOWN', loginRequired: false, retryAfter: 2,
     });

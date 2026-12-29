@@ -14,6 +14,7 @@ import {
 const user = z.object({ id: z.string().min(1), name: z.string(), email: z.string(), phone: z.string().optional() });
 const upstreamSession = z.object({
   user, accountId: z.string().min(1), expiresAt: z.iso.datetime({ offset: true }),
+  accountKind: z.enum(['personal', 'enterprise']).nullable().optional(),
   accessTier: z.enum(['free', 'paid']).default('paid'),
   usageMode: z.enum(['included', 'paid']).default('paid'),
 });
@@ -782,6 +783,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
       actingUserId: session.verified.user.id, billingAccountId: session.verified.accountId,
       authSession: session.authSession ?? authSessionFor(session.grant), expiresAt: effectiveExpiresAt,
       accessTier: session.verified.accessTier, usageMode: session.verified.usageMode,
+      accountKind: session.verified.accountKind ?? null,
     };
   }
   async function refreshSession(identity, { force = false } = {}) {

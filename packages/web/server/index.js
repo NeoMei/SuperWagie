@@ -2736,7 +2736,7 @@ async function main(options = {}) {
     modelRuntime: modelConfigurationRuntime,
     deviceAccount,
     provider: openCodeAccountKeyProvider,
-    onConfigured: async () => {
+    onConfigured: async (event) => {
       const state = knowledgeLibraryRuntime.status();
       if (state.backend.state === 'running') {
         if (!state.provisioned || [state.error, state.backend.error].includes('account_key_consumer_owner_unavailable')) {
@@ -2749,6 +2749,15 @@ async function main(options = {}) {
         await knowledgeLibraryRuntime.start().catch(() => {});
       }
       knowledgeLibraryRuntime.notifyStatusChanged();
+      if (event?.reason !== 'restored') {
+        for (const client of uiOpenChamberEventClients) {
+          try {
+            writeSseEvent(client, { type: 'openchamber:account-key-configured' });
+          } catch {
+            uiOpenChamberEventClients.delete(client);
+          }
+        }
+      }
     },
   }) : null;
   managedConfigRuntime = createManagedConfigRuntime({
@@ -3278,8 +3287,21 @@ async function main(options = {}) {
         onSessionRead: restoreDeviceAutoKey,
         onStoreRead: (identity, storeBody) => ensureDeviceAutoKey(identity, { storeBody }),
         onCheckoutSucceeded: (identity, responseBody) => {
-          if (responseBody?.order?.status === 'confirmed') return;
+          const actor = deviceAccount.actor(identity);
+          if (actor.accountKind === 'enterprise' && responseBody?.order?.status === 'confirmed') return;
           return ensureDeviceAutoKey(identity, { paidConfirmed: true });
+        },
+        resolvePlatformKeyProvisioned: async (identity, session) => {
+          if (!deviceAccountKeyActivation) return null;
+          if (session?.accessTier === 'free' || session?.usageMode === 'included') return null;
+          const actor = deviceAccount.actor(identity);
+          if (actor.accessTier === 'free' || actor.usageMode === 'included') return null;
+          return deviceAccountKeyActivation.hasProvisionedKey({
+            identity,
+            owner: identity,
+            accountId: actor.billingAccountId,
+            fundingMode: 'credits',
+          });
         },
       });
     } else {
