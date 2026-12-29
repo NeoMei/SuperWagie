@@ -4268,13 +4268,14 @@ export const createSuperPilotRuntime = ({
               if (hasExplicitFocusTarget && (viaSom || nx > 8 || ny > 8)) {
                 const selected = await executeWithPoliteMouseYield({ commands: [`click ${px} ${py} left`], deterministic_only: true });
                 if (yieldIfMouseBusy(selected)) break;
-                if (!(await readyForInput(selected, deleteField))) break;
-              } else if (hasExplicitFocusTarget || !(await sameDestination(focusedNow))) {
+                if (!(await readyForInput(selected, deleteField, undefined, { mode: 'caret' }))) break;
+              } else if (hasExplicitFocusTarget || !(await sameDestination(focusedNow, undefined, { mode: 'caret' }))) {
                 reobserve = true;
                 break;
               }
-              const inferredLen = typeof act.text === 'string' && act.text.length > 0 ? [...act.text].length : 1;
-              const delCount = Math.max(1, Math.min(60, Number(act.count || inferredLen) || 1));
+              const inferredLen = typeof act.text === 'string' && act.text.length > 0
+                ? Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(act.text)).length : 1;
+              const delCount = Math.max(1, Math.min(60, Math.trunc(Number(act.count || inferredLen) || 1)));
               // Verify a reversible selection before deleting multiple characters, regardless of field height.
               if (delCount >= 2) {
                 const selCmds = Array.from({ length: delCount }, () => 'hotkey shift+left');

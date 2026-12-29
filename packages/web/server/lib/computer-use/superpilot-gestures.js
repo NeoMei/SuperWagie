@@ -79,6 +79,10 @@ export const matchesDeleteSelection = (focusedEl, selection) => {
   if (focusedEl.selection_truncated || focusedEl.subrole === 'AXSecureTextField') return false;
   const { selected_text: raw, selected_len: len } = focusedEl;
   const normalize = (s) => s.normalize('NFC').replace(/\r\n?|↵|\u2028|\u2029/g, '\n');
+  if (selection.mode === 'caret') {
+    // A single Backspace would erase an existing selection instead of one character.
+    return (len === undefined || len === 0) && (raw === undefined || raw === '');
+  }
   if (selection.mode === 'single_span') {
     if (len !== undefined && (!Number.isSafeInteger(len) || len < 0)) return false;
     if (raw === undefined) return true;

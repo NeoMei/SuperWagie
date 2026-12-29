@@ -1110,3 +1110,11 @@ it('invalidates delayed TTS admission on mute even when immediately re-enabled',
     },
   });
 });
+
+it.each(['two words', 'first\nsecond'])('refuses character deletion over a preexisting selection %s', async (selected_text) => {
+  const { actions } = await simulate({
+    goal: '删除一个字', plans: [{ done: false, actions: [{ type: 'delete_text', mode: 'chars', target_id: 7, count: 1 }] }],
+    frames: [editFrame(1), editFrame(2, { ...area, selected_text, selected_len: selected_text.length })],
+  });
+  expect(actions).toEqual(['click 200 80 left']);
+});
