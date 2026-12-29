@@ -2955,6 +2955,7 @@ export const createSuperPilotRuntime = ({
     const myRunToken = ++activeLoopToken;
     lastUniHubPlannerError = null;
     const executedHistory = [];
+    let keepOcrNextStep = false;
     const trajectory = createTrajectory();
     const workingMemoryNotes = [];
     let announcedPlan = false;
@@ -3072,8 +3073,9 @@ export const createSuperPilotRuntime = ({
           planner_history: trajectory.history(),
           include_jpeg_b64: true,
           include_ax: true,
-          // Custom controls and dialogs may be absent from AX on the first observation.
-          include_ocr: step === 1 || textOnlyPlannerActive || prevClickStalled,
+          // Keep Apple Vision ANE OCR active whenever operating on unnumbered/canvas targets
+          // so every text row keeps exact ±1px coordinates across steps (zero app-specific rules).
+          include_ocr: step === 1 || textOnlyPlannerActive || prevClickStalled || keepOcrNextStep,
           first_pass_ocr: step === 1 && !textOnlyPlannerActive,
           include_icon_hints: !textOnlyPlannerActive && !agentTab && (step === 1 || prevClickStalled),
           include_som: true,
@@ -3534,13 +3536,14 @@ export const createSuperPilotRuntime = ({
               ? await rpcCall('pilot.zoom_crop', {
                 cx: px,
                 cy: py,
-                width: 560,
-                height: 220,
+                width: 1200,
+                height: 240,
                 quality: 88,
               }, 2_000).catch(() => null)
               : null;
             if (myRunToken !== activeLoopToken) break;
             const useZoom = Boolean(zoomCrop?.ok && zoomCrop?.jpeg_b64 && zoomCrop?.bounds?.width > 0 && zoomCrop?.bounds?.height > 0);
+            const coarsePt = [px, py];
             const refined = await groundUnnumberedTargetWithGuiGrounder({
               targetDesc: refineQuery,
               cleanJpegB64: useZoom ? zoomCrop.jpeg_b64 : (hasTargetCrop ? snap.target_crop_jpeg_b64 : snap.jpeg_b64),
@@ -3560,7 +3563,17 @@ export const createSuperPilotRuntime = ({
               grounderRefinedBadge = useZoom
                 ? ` + ZoomGrounder:${refined.grounderModel}`
                 : ` + Grounder:${refined.grounderModel}`;
+              console.info(
+                `[superpilot-ground] ${useZoom ? 'zoom' : 'crop'} (${coarsePt[0]},${coarsePt[1]}) -> (${px},${py}) model=${refined.grounderModel} desc="${refineQuery.slice(0, 32)}"`,
+              );
+            } else {
+              console.info(
+                `[superpilot-ground] missed (${coarsePt[0]},${coarsePt[1]}) useZoom=${useZoom} desc="${refineQuery.slice(0, 32)}"`,
+              );
             }
+          }
+          if (!viaSom || isLargeContainerPoint) {
+            keepOcrNextStep = true;
           }
           const targetRefTag = viaSom && somTarget
             ? `[SoM#${somTarget.id}]`
@@ -4125,7 +4138,7 @@ export const createSuperPilotRuntime = ({
                 kind: 'action',
                 role: 'assistant',
                 lane: `Skydive 闭环执行 · 第 ${step} 步`,
-                tierBadge: `☁️ UniHub 升维 · ${lastResolvedUniHubMeta?.fastModel || 'qwen3-vl-plus'}`,
+                tierBadge: `☁️ UniHub 升维 · ${lastResolvedUniHubMeta?.fastModel || 'qwen3-vl-plus'}${grounderRefinedBadge}`,
                 ok: Boolean(out?.ok ?? true),
                 text: `${stepLabel}${out?.detail ? `（${out.detail}）` : ''}`,
               });
