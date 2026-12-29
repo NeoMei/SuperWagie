@@ -3,10 +3,15 @@ import React from 'react';
 import { XUANGENE_GUEST_ID, xuangeneGroupTasks, type XgSidebarTask } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
 import { toast } from '@/components/ui';
 import { XuangeneArrivalCard } from '@/components/xuangene/XuangeneArrivalCard';
+import { XuangeneGroupInviteCard } from '@/components/xuangene/XuangeneGroupInviteCard';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { isGuestActive } from '@/lib/guests/capabilities';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
 import { useGuestsStore } from '@/lib/guests/store';
+import {
+  getXuangeneGroupInvites, subscribeXuangeneGroupInvites, takeXuangeneGroupInviteArrivals,
+  type XuangeneGroupInvite,
+} from '@/lib/guests/xuangene/groupInviteFeed';
 import { openXuangenePanel } from '@/lib/guests/xuangene/openPanel';
 import { setOpenTaskIntent } from '@/lib/guests/xuangene/openTaskIntent';
 import { getXuangeneTasks, subscribeXuangeneTasks, takeXuangeneArrivals, takeXuangeneResumeNotices } from '@/lib/guests/xuangene/taskFeed';
@@ -44,6 +49,9 @@ const pendingTaskIdsNow = (): string[] => {
   return pending ? xuangeneGroupTasks(pending).map((task) => task.taskId) : [];
 };
 
+/** What the rail badge counts: waiting tasks plus project group invites. */
+const pendingTotal = (): number => getXuangeneTasks().pending + getXuangeneGroupInvites().invites.length;
+
 /**
  * The app-wide arrival reminder. It rides the same feed as the sidebar and is
  * gated like the sidebar hook, so an extension nobody enabled costs nothing.
@@ -58,6 +66,7 @@ export const useXuangeneArrivals = (): void => {
     let showing = false;
     const reReminderTimers = new Map<string, ReturnType<typeof setTimeout>>();
     const reRemindedOnce = new Set<string>();
+    let inviteQueue: XuangeneGroupInvite[] = [];
 
     const showCard = (
       task: XgSidebarTask,
@@ -122,31 +131,89 @@ export const useXuangeneArrivals = (): void => {
       reReminderTimers.set(task.taskId, handle);
     };
 
+    const showInviteCard = (invite: XuangeneGroupInvite, showNotificationHint: boolean): void => {
+      showing = true;
+      toast.custom((id) => (
+        <XuangeneGroupInviteCard
+          invite={invite}
+          showNotificationHint={showNotificationHint}
+          onView={() => {
+            openXuangenePanel(null);
+            toast.dismiss(id);
+          }}
+          onLater={() => toast.dismiss(id)}
+          onEnableNotifications={() => {
+            const current = useUIStore.getState();
+            current.setSettingsPage('notifications');
+            current.setSettingsDialogOpen(true);
+            toast.dismiss(id);
+          }}
+        />
+      ), {
+        duration: 8000,
+        unstyled: true,
+        closeButton: false,
+        style: {
+          width: '266px',
+          padding: 0,
+          background: 'transparent',
+          border: 'none',
+          borderRadius: '10px',
+        },
+        onDismiss: () => { showing = false; presentNext(); },
+        onAutoClose: () => { showing = false; presentNext(); },
+      });
+    };
+
+    const nextInvite = (): XuangeneGroupInvite | null => {
+      if (inviteQueue.length === 0) inviteQueue = takeXuangeneGroupInviteArrivals();
+      return inviteQueue.shift() ?? null;
+    };
+
     /** Show the queued arrivals, newest first, one card at a time. */
     const presentNext = (): void => {
       // While a card is up, leave the new arrivals queued: they are counted by
       // the badge, not stacked as cards.
       if (showing) return;
       const arrivals = takeXuangeneArrivals();
-      if (arrivals.length === 0) return;
-      const task = newestArrival(arrivals);
+      if (arrivals.length > 0) {
+        const task = newestArrival(arrivals);
+        const ui = useUIStore.getState();
+        if (ui.nativeNotificationsEnabled && ui.notifyOnTaskArrival) {
+          void getRegisteredRuntimeAPIs()?.notifications?.notifyAgentCompletion({
+            title: t('sessions.sidebar.xuangene.arrival.notifyTitle'),
+            body: task.title.slice(0, 120),
+            tag: 'xuangene-arrival',
+            kind: 'xuangene-task-arrival',
+            // No sessionId: the click must open the workbench, not a chat.
+            panelId: XUANGENE_GUEST_ID,
+            directory: task.directory ?? undefined,
+            requireHidden: ui.notificationMode !== 'always',
+          });
+        }
+        const showHint = !ui.nativeNotificationsEnabled && !hintShown;
+        if (showHint) hintShown = true;
+        showCard(task, { showNotificationHint: showHint });
+        scheduleReReminder(task);
+        return;
+      }
+      const invite = nextInvite();
+      if (!invite) return;
       const ui = useUIStore.getState();
       if (ui.nativeNotificationsEnabled && ui.notifyOnTaskArrival) {
         void getRegisteredRuntimeAPIs()?.notifications?.notifyAgentCompletion({
-          title: t('sessions.sidebar.xuangene.arrival.notifyTitle'),
-          body: task.title.slice(0, 120),
-          tag: 'xuangene-arrival',
-          kind: 'xuangene-task-arrival',
+          title: t('sessions.sidebar.xuangene.invite.notifyTitle'),
+          body: `${invite.memberName} · ${invite.groupName}`,
+          tag: 'xuangene-group-invite',
+          kind: 'xuangene-group-invite',
           // No sessionId: the click must open the workbench, not a chat.
           panelId: XUANGENE_GUEST_ID,
-          directory: task.directory ?? undefined,
           requireHidden: ui.notificationMode !== 'always',
         });
       }
       const showHint = !ui.nativeNotificationsEnabled && !hintShown;
       if (showHint) hintShown = true;
-      showCard(task, { showNotificationHint: showHint });
-      scheduleReReminder(task);
+      showInviteCard(invite, showHint);
     };
 
     /** A return round reported by the feed; it does not wait for the card slot. */
@@ -162,7 +229,7 @@ export const useXuangeneArrivals = (): void => {
       // The count comes from the task-list snapshot this reminder already
       // reads; a failed read keeps its last good count, so the icon never goes
       // quiet by accident.
-      useGuestBadgeStore.getState().setBadge(XUANGENE_GUEST_ID, getXuangeneTasks().pending || null);
+      useGuestBadgeStore.getState().setBadge(XUANGENE_GUEST_ID, pendingTotal() || null);
       drainResumeNotices();
       presentNext();
     };
@@ -176,16 +243,18 @@ export const useXuangeneArrivals = (): void => {
     // writing it back cannot make it show a number it should not.
     const restoreBadge = (): void => {
       const badges = useGuestBadgeStore.getState();
-      const pending = getXuangeneTasks().pending;
+      const pending = pendingTotal();
       if (pending > 0 && badges.countByGuest[XUANGENE_GUEST_ID] === undefined) {
         badges.setBadge(XUANGENE_GUEST_ID, pending);
       }
     };
     restoreBadge();
     const unsubscribeBadge = useGuestBadgeStore.subscribe(restoreBadge);
-    const unsubscribe = subscribeXuangeneTasks(onFeed);
+    const unsubscribeTasks = subscribeXuangeneTasks(onFeed);
+    const unsubscribeInvites = subscribeXuangeneGroupInvites(onFeed);
     return () => {
-      unsubscribe();
+      unsubscribeTasks();
+      unsubscribeInvites();
       unsubscribeBadge();
       for (const handle of reReminderTimers.values()) clearTimeout(handle);
       reReminderTimers.clear();

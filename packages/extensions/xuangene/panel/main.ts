@@ -3187,8 +3187,8 @@ const groupSectionsView = (): HTMLElement | null => {
         const name = el('span', 'gnm', roleLabel);
         name.title = roleLabel;
         const acts = el('div', 'acts');
-        acts.append(button(t('group.openSession'), 'pri', () => { void openGroupBindingSession(binding); }));
-        acts.append(button(t('group.rejoin'), '', () => {
+        acts.append(button(t('group.openSession'), '', () => { void openGroupBindingSession(binding); }));
+        acts.append(button(t('group.rejoin'), 'link', () => {
           openGroupJoinDialog({
             memberId: binding.memberId,
             workspaceId: binding.workspaceId,

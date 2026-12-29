@@ -15,6 +15,10 @@ export const openXuangenePanel = (
   const target = resolveEffectiveDirectory() ?? directory;
   if (!target) return null;
   if (options.preferLocal) useXuangeneWorkspaceStore.getState().preferLocal();
-  useUIStore.getState().openContextPanelTab(target, { mode: pluginModeFromId(XUANGENE_GUEST_ID) });
+  const mode = pluginModeFromId(XUANGENE_GUEST_ID);
+  // Opening the workbench must also unhide its rail surface when the user had
+  // hidden it in the rail settings.
+  useUIStore.getState().setContextRailSurfaceVisible(mode, true);
+  useUIStore.getState().openContextPanelTab(target, { mode });
   return target;
 };
