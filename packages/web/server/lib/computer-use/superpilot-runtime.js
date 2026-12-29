@@ -4947,6 +4947,22 @@ export const createSuperPilotRuntime = ({
               void maybeSpeakReply('模型服务暂时不可用，请稍后再试。', { viaVoice });
               return;
             }
+            const hasBinding = resolveUniHubBinding
+              ? Boolean(await resolveUniHubBinding().catch(() => null))
+              : false;
+            if (!hasBinding && !isEnterpriseMode({ env })) {
+              const noKeyMsg = '尚未登录或配置 UniHub 模型密钥，暂时无法理解该指令。请先在设置中完成登录或配置测试密钥。';
+              recordConversationTurn('assistant', noKeyMsg);
+              pushFeedItem({
+                kind: 'action',
+                role: 'assistant',
+                lane: 'UniHub 连接提示',
+                ok: false,
+                text: noKeyMsg,
+              });
+              void maybeSpeakReply('还没有配置模型密钥，请先登录账号。', { viaVoice });
+              return;
+            }
             if (attachScreen && !viaVoice) {
               await recognizeScreen({ prompt: clean, recordInFeed: true });
               return;
@@ -5316,14 +5332,22 @@ export const createSuperPilotRuntime = ({
       if (myEpoch === voiceSessionEpoch && voiceSessionStartedAt) {
         if (batchTranscripts.length > 0) {
           const combinedTranscript = batchTranscripts.join('，');
-          void sendChat({ text: combinedTranscript, attachScreen: true, viaVoice: true }).catch(() => null);
+          void sendChat({ text: combinedTranscript, attachScreen: false, viaVoice: true }).catch(() => null);
         } else if (hadUnrecognizedSpeech) {
           const secs = (lastLongDurationMs / 1000).toFixed(1);
+          const hasBinding = resolveUniHubBinding
+            ? Boolean(await resolveUniHubBinding().catch(() => null))
+            : false;
+          const liveAudio = await rpcCall('pilot.status').catch(() => null);
+          const localReady = liveAudio?.local_engines?.sensevoice_ready === true;
+          const msg = !localReady && !hasBinding
+            ? `已捕获 ${secs} 秒语音片段，但未启用本地语音识别且未配置云端语音密钥，无法转写文字。`
+            : `已捕获 ${secs} 秒语音片段，但未识别出清晰指令（请靠近麦克风口述）。`;
           pushFeedItem({
             kind: 'voice_event',
             role: 'assistant',
             lane: '16kHz 实时语音捕获',
-            text: `已捕获 ${secs} 秒语音片段，但未识别出清晰指令（请靠近麦克风口述）。`,
+            text: msg,
           });
         }
       }
