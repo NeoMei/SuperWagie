@@ -28,6 +28,12 @@ const speechFiles = [
   ['SILERO_LICENSE', 'SILERO_LICENSE', '2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b'],
 ];
 
+// TinyASR zh-Hans INT4 Zipformer + Silero VAD (Apache-2.0 / MIT, WP-09 pure-Rust on-device ASR).
+const tinyAsrModelFiles = [
+  ['zh.tzf.gz', 'zh.tzf.gz', '5c381dab6ed388ac485c957835e3fe0d67edaebf00c98163b0666dabab478eea'],
+  ['silero_vad.onnx.gz', 'silero_vad.onnx.gz', '4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13'],
+];
+
 const validModelFile = (file, sha) =>
   fs.existsSync(file) && fs.lstatSync(file).isFile() && sha256File(file) === sha;
 
@@ -52,11 +58,13 @@ export const stageSuperPilotResource = ({
   destDir = outputDir,
   kwsDir = process.env.SUPERPILOT_KWS_DIR,
   vadDir = process.env.SUPERPILOT_VAD_DIR,
+  tinyAsrDir = process.env.SUPERPILOT_TINYASR_DIR,
 } = {}) => {
   fs.mkdirSync(destDir, { recursive: true });
   const models = [
     { label: 'stop model', dir: kwsDir, files: stopModelFiles },
     { label: 'speech detector', dir: vadDir, files: speechFiles },
+    { label: 'tinyasr model', dir: tinyAsrDir, files: tinyAsrModelFiles },
   ].map((model) => ({
     ...model,
     enabled: Boolean(model.dir) || model.files.some(([, name]) => fs.existsSync(path.join(destDir, name))),
