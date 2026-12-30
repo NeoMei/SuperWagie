@@ -1386,6 +1386,67 @@ export const createSuperPilotRuntime = ({
   const cachedAckAudio = new Map();
   const recentTtsOutputs = [];
   const conversationTurns = [];
+  const unresolvedGoals = [];
+  let activeGoalContext = null;
+  let lastPreemptWasStop = false;
+  const stitchedVoiceGenerations = new Set();
+  const markGenerationStitched = (gen) => {
+    if (!Number.isFinite(gen)) return;
+    stitchedVoiceGenerations.add(gen);
+    if (stitchedVoiceGenerations.size > 24) {
+      const oldest = stitchedVoiceGenerations.values().next().value;
+      if (oldest !== undefined) stitchedVoiceGenerations.delete(oldest);
+    }
+  };
+  const pruneUnresolvedGoals = () => {
+    const cutoff = Date.now() - 90_000;
+    while (unresolvedGoals.length > 0 && unresolvedGoals[0].at < cutoff) {
+      unresolvedGoals.shift();
+    }
+    while (unresolvedGoals.length > 4) {
+      unresolvedGoals.shift();
+    }
+  };
+  const recordUnresolvedGoal = (text, reason = '尚未确认完成') => {
+    const clean = String(text || '').trim().slice(0, 320);
+    if (!clean) return;
+    pruneUnresolvedGoals();
+    const existing = unresolvedGoals.find((g) => g.text === clean);
+    if (existing) {
+      existing.at = Date.now();
+      existing.reason = String(reason || existing.reason).slice(0, 120);
+      return;
+    }
+    unresolvedGoals.push({ text: clean, at: Date.now(), reason: String(reason || '尚未确认完成').slice(0, 120) });
+    pruneUnresolvedGoals();
+  };
+  const resolveAllPendingGoals = () => {
+    unresolvedGoals.length = 0;
+    if (lastVoiceTurn) lastVoiceTurn.resolved = true;
+  };
+  const getActiveUnresolvedGoals = (currentText = '') => {
+    pruneUnresolvedGoals();
+    const trimmed = String(currentText || '').trim();
+    return unresolvedGoals.filter((g) => g.text && g.text !== trimmed);
+  };
+  const formatUnresolvedGoalsBlock = (currentText = '') => {
+    const items = getActiveUnresolvedGoals(currentText);
+    if (items.length === 0) return '';
+    const lines = items.map((g, idx) => `${idx + 1}. 「${g.text}」（上轮状态：${g.reason}）`).join('\n');
+    return (
+      '【⚠️ 连续任务上下文：尚未确认完成的前序指令】\n'
+      + `${lines}\n`
+      + '处理铁律：请先对照当前屏幕客观状态判断上述前序指令是否已经正确完成——\n'
+      + '- 若当前屏幕显示前序指令已经正确完成，直接忽略前序，只处理本轮新指令；\n'
+      + '- 若前序指令尚未执行、未执行完或执行有误，必须把前序未完成的要求与本轮指令合并分析、一起执行到位！\n'
+    );
+  };
+  const buildVerificationGoal = (goalText) => {
+    const items = getActiveUnresolvedGoals(goalText);
+    if (items.length === 0) return goalText;
+    const prior = items.map((g) => g.text).join('；');
+    return `${goalText}（注：前序未确认指令为「${prior}」，除非本轮明确改口或替代，否则一并核对是否已在当前画面达成）`;
+  };
   const feedItems = [];
   const pendingApprovals = new Map();
   const expireProposal = (id) => {
@@ -3048,11 +3109,12 @@ export const createSuperPilotRuntime = ({
             + '- 仅纯常识问答、算术、闲聊、打招呼或确认助手能力且完全不依赖屏幕画面时，返回 "answer" 并直接给出自然中文 reply；\n'
             + '- 用户说算了/停下/不用了/取消时，返回 "cancel"；\n'
             + '- 必须结合「最近多轮对话上下文」理解指代词与承接话语（如“它/这个/刚才那个/上面说的/接着写/改成…/再来一次”），不要遗忘用户上一轮刚交代的内容；\n'
+            + '- 如果存在「尚未确认完成的前序指令」，且用户本轮是在补充内容、继续未完步骤、纠正上一步或推进该任务，必须返回 "execute" 交由视觉闭环合并前序与本轮一起核对执行；\n'
             + '- 仅当 viaVoice=true 且明显是与旁人闲聊时返回 "ignore_ambient"。',
         },
         {
           role: 'user',
-          content: `viaVoice=${viaVoice ? 'true' : 'false'} | 最近应用=${lastTargetAppName || '无'}\n【最近多轮对话上下文】:\n${formatRecentConversationHistory(8, text)}\n【用户本轮说】：${text}`,
+          content: `viaVoice=${viaVoice ? 'true' : 'false'} | 最近应用=${lastTargetAppName || '无'}\n${formatUnresolvedGoalsBlock(text)}【最近多轮对话上下文】:\n${formatRecentConversationHistory(8, text)}\n【用户本轮说】：${text}`,
         },
       ],
     });
@@ -3776,6 +3838,7 @@ export const createSuperPilotRuntime = ({
             text:
               `[Frame #${frameId}] 历史截图和动作只供参考。操作仅可使用本帧编号，执行结果以当前反馈为准。\n`
               + `输入来源: ${viaVoice ? 'viaVoice=true' : 'viaVoice=false'} | 模式: ${currentMode}\n`
+              + formatUnresolvedGoalsBlock(goal)
               + `【最近多轮对话上下文（务必延续前文要求与上下文，不要遗忘用户前面交代的内容）】:\n${formatRecentConversationHistory(8, goal)}\n`
               + `最近操作应用: ${lastTargetAppName || '无'} | 跨步记忆便签: ${workingMemoryNotes.join(' | ') || '无'}\n`
               + `活跃窗口列表: ${winSummary || '无'}${imageSize ? ` | 截图分辨率: ${imageSize.width}x${imageSize.height}` : ''}\n`
@@ -4862,19 +4925,25 @@ export const createSuperPilotRuntime = ({
         if (reobserve || rawActions.length > 1) continue;
         if (plan.done === true) {
           if (currentMode === 'dry_run') {
+            reachedDone = true;
             finalSummary = '演练结束，未执行真实操作。';
             pushFeedItem({ kind: 'action', role: 'assistant', lane: LANE_LABELS.dry_run_simulated,
               ok: true, text: finalSummary });
             break;
           }
           // A first-turn grounded answer with no actions needs no UI mutation check
-          // as long as the user did not request a computer/editing mutation.
-          const hasMutationIntent = /(打开|启动|点击|点一下|点开|双击|右击|输入|打字|填写|填入|补充|追加|加上|添上|勾选|新建|创建|保存|删除|删掉|去掉|修改|改成|改为|换成|替换|切换|拖拽|拖动|发送|按键|确认|粘贴|上传|下载|提交|剪贴板|转发|回复|\b(?:open|launch|click|type|fill|append|create|delete|remove|save|switch|drag|send|press|paste|upload|download|submit|clipboard|reply)\b)/i.test(goal);
+          // as long as neither this goal nor any non-overridden unresolved goal requested a UI mutation.
+          const isMutationGoal = (txt) => /(打开|启动|点击|点一下|点开|双击|右击|输入|打字|填写|填入|补充|追加|加上|添上|勾选|新建|创建|保存|删除|删掉|去掉|修改|改成|改为|换成|替换|切换|拖拽|拖动|发送|按键|确认|粘贴|上传|下载|提交|剪贴板|转发|回复|\b(?:open|launch|click|type|fill|append|create|delete|remove|save|switch|drag|send|press|paste|upload|download|submit|clipboard|reply)\b)/i.test(String(txt || ''));
+          const hasMutationIntent = isMutationGoal(goal);
+          const hasUnresolvedMutation = !/^(?:不对|错了|算了|不是|不用|别管)/.test(goal)
+            && getActiveUnresolvedGoals(goal).some((g) => isMutationGoal(g.text));
           const answerOnly = step === 1 && plan.intent === 'answer'
             && rawActions.every((action) => action?.type === 'none')
             && !hasMutationIntent
+            && !hasUnresolvedMutation
             && !isCompoundOrReasoningGoal(goal);
           if (answerOnly && String(plan.reply || '').trim()) {
+            reachedDone = true;
             finalSummary = String(plan.reply).trim();
             pushFeedItem({ kind: 'recognition', role: 'assistant', lane: '问答', tierBadge: stepModelBadge,
               ok: true, text: finalSummary });
@@ -4888,7 +4957,7 @@ export const createSuperPilotRuntime = ({
           const freshPage = requiredTab ? await readPage(targetWin, requiredTab) : null;
           if (myRunToken !== activeLoopToken) break;
           const scoped = requiredTab ? freshPage?.tab === requiredTab : freshGoalFrame(snap, fresh);
-          const verified = scoped && await verifyObservedGoal(goal, fresh, freshPage, requiredTab);
+          const verified = scoped && await verifyObservedGoal(buildVerificationGoal(goal), fresh, freshPage, requiredTab);
           if (myRunToken !== activeLoopToken) break;
           if (!verified) {
             // If this turn ALSO executed a UI mutation (e.g. model bundled click + done:true in one step),
@@ -4920,7 +4989,14 @@ export const createSuperPilotRuntime = ({
 
       }
 
-      if (myRunToken !== activeLoopToken) return { handled: true, ignoredAmbient: false };
+      // Clear active loop busy flag BEFORE post-done TTS synthesis so follow-up voice
+      // commands spoken while listening to the summary are never dropped as `busy_undirected`.
+      if (myRunToken === activeLoopToken) {
+        activeLoopStepText = '';
+      }
+      if (myRunToken !== activeLoopToken) {
+        return { handled: true, completed: false, failureReason: '被新语音打断未执行完', ignoredAmbient: false };
+      }
       if (finalSummary) {
         recordConversationTurn('assistant', finalSummary);
         void maybeSpeakReply(finalSummary, { viaVoice });
@@ -4939,6 +5015,8 @@ export const createSuperPilotRuntime = ({
       }
       return {
         handled: executedHistory.length > 0 || Boolean(finalSummary),
+        completed: Boolean(reachedDone),
+        failureReason: reachedDone ? '' : (finalSummary || '尚未确认完成'),
         ignoredAmbient: false,
       };
     } finally {
@@ -5176,11 +5254,10 @@ export const createSuperPilotRuntime = ({
     const busy = Boolean(activeLoopStepText) || inFlightAborts.size > 0;
     const isFreshVoiceContinuation = Boolean(
       viaVoice
-      && busy
       && !INSTANT_STOP_RE.test(clean)
       && lastVoiceTurn
-      && lastVoiceTurn.generation === chatGeneration
-      && (Date.now() - lastVoiceTurn.at) <= 4_200
+      && !lastVoiceTurn.resolved
+      && (Date.now() - lastVoiceTurn.at) <= 6_000
       && !/^(?:不对|错了|算了|取消|不是|换|改成|停)/.test(clean),
     );
     if (viaVoice) {
@@ -5200,14 +5277,28 @@ export const createSuperPilotRuntime = ({
       }
     }
     if (isFreshVoiceContinuation && lastVoiceTurn?.text) {
-      const stitched = cleanSpokenCorrections(`${lastVoiceTurn.text}，${clean}`);
+      const prevText = lastVoiceTurn.text;
+      const stitched = cleanSpokenCorrections(`${prevText}，${clean}`);
       if (stitched.length <= 260) {
-        console.info(`[superpilot-chat] stitched_continuation prev_len=${lastVoiceTurn.text.length} add_len=${clean.length}`);
+        console.info(`[superpilot-chat] stitched_continuation prev_len=${prevText.length} add_len=${clean.length}`);
+        markGenerationStitched(lastVoiceTurn.generation);
+        const prevIdx = unresolvedGoals.findIndex((g) => g.text === prevText);
+        if (prevIdx >= 0) unresolvedGoals.splice(prevIdx, 1);
+        if (activeGoalContext?.generation === lastVoiceTurn.generation) {
+          activeGoalContext = null;
+        }
         clean = stitched;
       }
     }
 
     const stopping = INSTANT_STOP_RE.test(clean);
+    lastPreemptWasStop = stopping;
+    if (!stopping && activeGoalContext?.text && !stitchedVoiceGenerations.has(activeGoalContext.generation)) {
+      recordUnresolvedGoal(activeGoalContext.text, '上轮仍在执行中被新指令打断');
+      activeGoalContext = null;
+    } else if (stopping) {
+      activeGoalContext = null;
+    }
     const hadActiveLoopAtEntry = Boolean(activeLoopStepText);
     const hadActiveWorkAtEntry = busy || hadActiveLoopAtEntry || activeChatRuns > 0 || inFlightAborts.size > 0;
     // Unconditionally invalidate any prior in-flight chat turn, planner request, voice fragment
@@ -5262,9 +5353,13 @@ export const createSuperPilotRuntime = ({
     });
     recordConversationTurn('user', clean);
     if (viaVoice && !stopping) {
-      lastVoiceTurn = { text: clean, at: Date.now(), generation };
+      lastVoiceTurn = { text: clean, at: Date.now(), generation, resolved: false };
     } else if (stopping) {
+      resolveAllPendingGoals();
       lastVoiceTurn = null;
+    }
+    if (!stopping) {
+      activeGoalContext = { text: clean, generation };
     }
 
     if (viaVoice && !stopping) {
@@ -5676,6 +5771,7 @@ export const createSuperPilotRuntime = ({
           approvalState: 'pending',
           text: `检测到高风险系统动作「${clean}」（${approvalNote?.summary || '需人工确认'}），已被安全护栏拦截（票据有效期 30 秒）。请确认是否批准立即放行？`,
         });
+        if (activeGoalContext?.generation === generation) activeGoalContext = null;
         return getStatus();
       }
 
@@ -5718,6 +5814,12 @@ export const createSuperPilotRuntime = ({
           ? `已通过【${laneLabel}】完成指令「${clean}」${combinedDetails ? `（${combinedDetails}）` : ''}。`
           : `指令「${clean}」执行未成功：${combinedDetails || '未知驱动返回'}`;
         recordConversationTurn('assistant', replyMsg);
+        if (activeGoalContext?.generation === generation) activeGoalContext = null;
+        if (allOk) {
+          resolveAllPendingGoals();
+        } else {
+          recordUnresolvedGoal(clean, combinedDetails || '直接指令未执行成功');
+        }
         pushFeedItem({
           kind: 'action',
           role: 'assistant',
@@ -5741,14 +5843,21 @@ export const createSuperPilotRuntime = ({
               prefer_target_window: true,
             }).catch(() => null);
             const routed = await classifyIntentTextOnly({ text: clean, viaVoice });
-            if (generation !== chatGeneration) return;
+            if (generation !== chatGeneration) {
+              if (!lastPreemptWasStop && !stitchedVoiceGenerations.has(generation) && !INSTANT_STOP_RE.test(clean)) {
+                recordUnresolvedGoal(clean, '意图分流时被新指令打断');
+              }
+              return;
+            }
             if (routed?.intent) {
               console.info(`[superpilot-intent] gen=${generation} intent=${routed.intent} model=${routed.model}`);
             }
             if (routed?.intent === 'ignore_ambient' && viaVoice) {
+              if (activeGoalContext?.generation === generation) activeGoalContext = null;
               return;
             }
             if (routed?.intent === 'exit_voice') {
+              if (activeGoalContext?.generation === generation) activeGoalContext = null;
               const byeMsg = routed.reply || '好的，小傻犇先退下啦。';
               recordConversationTurn('assistant', byeMsg);
               pushFeedItem({
@@ -5765,6 +5874,8 @@ export const createSuperPilotRuntime = ({
               return;
             }
             if (routed?.intent === 'cancel') {
+              if (activeGoalContext?.generation === generation) activeGoalContext = null;
+              resolveAllPendingGoals();
               const cancelMsg = routed.reply || '好的，已取消。';
               recordConversationTurn('assistant', cancelMsg);
               pushFeedItem({
@@ -5779,6 +5890,8 @@ export const createSuperPilotRuntime = ({
               return;
             }
             if (routed?.intent === 'answer' && routed.reply) {
+              if (activeGoalContext?.generation === generation) activeGoalContext = null;
+              if (lastVoiceTurn) lastVoiceTurn.resolved = true;
               recordConversationTurn('assistant', routed.reply);
               pushFeedItem({
                 kind: 'action',
@@ -5792,7 +5905,12 @@ export const createSuperPilotRuntime = ({
               return;
             }
             await prewarm;
-            if (generation !== chatGeneration) return;
+            if (generation !== chatGeneration) {
+              if (!lastPreemptWasStop && !stitchedVoiceGenerations.has(generation) && !INSTANT_STOP_RE.test(clean)) {
+                recordUnresolvedGoal(clean, '尚未执行即被新指令打断');
+              }
+              return;
+            }
           }
 
           if (viaVoice && !INSTANT_STOP_RE.test(clean)) {
@@ -5800,9 +5918,22 @@ export const createSuperPilotRuntime = ({
             void maybeSpeakReply(ackText, { viaVoice: true, cacheKey: `ack:${mascotPersona}` });
           }
           const loopRes = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: budget });
-          if (generation !== chatGeneration || loopRes?.ignoredAmbient) {
-            // Keep `userFeedEntry` visible in the recognition chat stream so spoken words are always transcribed!
+          if (activeGoalContext?.generation === generation) {
+            activeGoalContext = null;
+          }
+          if (loopRes?.ignoredAmbient) {
             return;
+          }
+          if (generation !== chatGeneration) {
+            if (!lastPreemptWasStop && !stitchedVoiceGenerations.has(generation) && !INSTANT_STOP_RE.test(clean)) {
+              recordUnresolvedGoal(clean, '执行中被新指令打断');
+            }
+            return;
+          }
+          if (loopRes?.completed) {
+            resolveAllPendingGoals();
+          } else {
+            recordUnresolvedGoal(clean, loopRes?.failureReason || '上轮未确认完成');
           }
           if (!loopRes?.handled) {
             // If preempted/aborted by user barge-in or emergency stop, don't emit a bogus "暂未定位" error!
@@ -5869,7 +6000,9 @@ export const createSuperPilotRuntime = ({
         if (asyncExecution) {
           activeLoopStepText = '思考第 1 步（随时开口或点打断）…';
           void runLoopAndFinalize().catch((err) => {
+            if (activeGoalContext?.generation === generation) activeGoalContext = null;
             if (generation !== chatGeneration || isAbortError(err)) return;
+            recordUnresolvedGoal(clean, err?.message || '指令执行异常');
             pushFeedItem({
               kind: 'action',
               role: 'assistant',
@@ -5883,6 +6016,7 @@ export const createSuperPilotRuntime = ({
         await runLoopAndFinalize();
       }
     } catch (err) {
+      if (activeGoalContext?.generation === generation) activeGoalContext = null;
       if (generation !== chatGeneration || isAbortError(err)) return getStatus();
       if (attachScreen && !viaVoice && String(err?.message || '').includes('UniHub API key')) {
         return recognizeScreen({ prompt: clean, recordInFeed: true, generationGuard: generation });
@@ -6715,6 +6849,11 @@ export const createSuperPilotRuntime = ({
     expireProposals();
     feedItems.splice(0, feedItems.length);
     conversationTurns.splice(0, conversationTurns.length);
+    unresolvedGoals.length = 0;
+    activeGoalContext = null;
+    lastPreemptWasStop = false;
+    stitchedVoiceGenerations.clear();
+    lastVoiceTurn = null;
     lastGroundedTarget = null;
     void rpcCall('pilot.clear_memory').catch(() => null);
   };

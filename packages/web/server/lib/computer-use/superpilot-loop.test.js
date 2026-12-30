@@ -1185,3 +1185,52 @@ it('persists WP-13 governance settings, records redacted WP-14 diagnostics, and 
     },
   });
 });
+
+it('carries unresolved goals into the next turn and clears them once verified complete', async () => {
+  const seenPrompts = [];
+  const seenVerifyGoals = [];
+  let verdictOk = false;
+  let planCall = 0;
+  await simulate({
+    overrides: {
+      fetchImpl: async (_, opts) => {
+        if (opts.method === 'GET') return Response.json({ data: [] });
+        const body = JSON.parse(opts.body);
+        const sys = String(body.messages?.[0]?.content || '');
+        if (sys.startsWith('SuperPilot assertion')) {
+          const vPart = body.messages?.at(-1)?.content;
+          const vText = Array.isArray(vPart) ? String(vPart[0]?.text || '') : String(vPart || '');
+          seenVerifyGoals.push(vText);
+          return Response.json({ choices: [{ message: { content: JSON.stringify(verdictOk ? { satisfied: true, source: 'visual', evidence: 'requested changes visible on screen' } : { satisfied: false }) } }] });
+        }
+        const userPart = body.messages?.at(-1)?.content;
+        const promptText = Array.isArray(userPart) ? String(userPart[0]?.text || '') : String(userPart || '');
+        if (promptText.startsWith('[Frame #')) {
+          seenPrompts.push(promptText);
+        }
+        planCall += 1;
+        return Response.json({
+          choices: [{ message: { content: JSON.stringify({ intent: 'execute', done: true, actions: [{ type: 'none' }], reply: `turn-${planCall}` }) } }],
+        });
+      },
+    },
+    frames: [frame(1), frame(2), frame(3), frame(4), frame(5), frame(6), frame(7), frame(8)],
+    exercise: async (runtime) => {
+      // Turn 1 fails verification -> stays unresolved
+      verdictOk = false;
+      await runtime.sendChat({ text: '打开有道云笔记并写入标题测试', attachScreen: false });
+      // Turn 2 must receive Turn 1 inside the unresolved continuous context block (both planner & verifier), and succeeds
+      verdictOk = true;
+      await runtime.sendChat({ text: '点击正文区域并写入今天开会总结', attachScreen: false });
+      // Turn 3 must NOT carry Turn 1 or Turn 2 as unresolved because Turn 2 verified complete
+      await runtime.sendChat({ text: '点击右上角保存按钮并关闭弹窗', attachScreen: false });
+
+      expect(seenPrompts).toHaveLength(3);
+      expect(seenPrompts[1]).toContain('尚未确认完成的前序指令');
+      expect(seenPrompts[1]).toContain('打开有道云笔记并写入标题测试');
+      expect(seenVerifyGoals[1]).toContain('打开有道云笔记并写入标题测试');
+      expect(seenPrompts[2]).not.toContain('尚未确认完成的前序指令');
+      expect(seenVerifyGoals[2]).not.toContain('打开有道云笔记并写入标题测试');
+    },
+  });
+});
