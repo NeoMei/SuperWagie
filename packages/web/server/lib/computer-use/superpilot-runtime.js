@@ -1165,6 +1165,7 @@ export const createSuperPilotRuntime = ({
   let voiceSessionEpoch = 0;
   let activeDrainPromise = null;
   let lastSpeechEpoch = 0;
+  let minAcceptedSpeechEpoch = 0;
   let speechOwner = null;
   let speechStop = null;
   let speechTail = null;
@@ -6159,7 +6160,14 @@ export const createSuperPilotRuntime = ({
     }
     if (!pollCompleted) return;
     if (myEpoch !== voiceSessionEpoch || !voiceSessionStartedAt) return;
-    const rawList = batch.filter((utt) => !utt?.speech_epoch || !onset || utt.speech_epoch === onset);
+    const busyDuringPoll = Boolean(activeLoopStepText || inFlightAborts.size > 0);
+    const rawList = batch.filter((utt) => {
+      if (!utt?.speech_epoch) return true;
+      if (minAcceptedSpeechEpoch && utt.speech_epoch < minAcceptedSpeechEpoch) return false;
+      if (speechStop?.previewStop && utt.speech_epoch === speechStop.onset) return false;
+      if (busyDuringPoll && speechOwner === polledGeneration && onset && utt.speech_epoch < onset) return false;
+      return true;
+    });
     const localStop = rawList.find((utt) => {
       if (!utt?.local_transcript || !(Number(utt.duration_ms) >= 250 && Number(utt.snr_db) >= 5.8)) return false;
       const { text, isNonSpeechEvent } = cleanSenseVoiceTranscript(utt.local_transcript);
@@ -6172,6 +6180,12 @@ export const createSuperPilotRuntime = ({
       myEpoch = voiceSessionEpoch;
       const pending = { onset, generation: chatGeneration, previewStop };
       speechStop = pending;
+      if (Number.isSafeInteger(onset)) {
+        const floorEpoch = previewStop ? onset + 1 : onset;
+        if (floorEpoch > minAcceptedSpeechEpoch) {
+          minAcceptedSpeechEpoch = floorEpoch;
+        }
+      }
       // The final transcript can arrive in the same poll as the next onset.
       // Remember a qualified stop before that onset retires this epoch.
       if (previewStop) {
@@ -6630,6 +6644,7 @@ export const createSuperPilotRuntime = ({
       queuedSpeech.length = 0;
       const initial = await rpcCall('pilot.drain_utterances').catch(() => null);
       lastSpeechEpoch = initial?.speech_epoch || 0;
+      minAcceptedSpeechEpoch = lastSpeechEpoch;
       speechOwner = null;
       speechStop = null;
       speechTail = null;
