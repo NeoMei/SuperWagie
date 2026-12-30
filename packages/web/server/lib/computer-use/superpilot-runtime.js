@@ -1,5 +1,6 @@
 import { createTrajectory } from './superpilot-trajectory.js';
 import { confirmInputTarget, desktopActions, desktopCommand, matchesDeleteSelection, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
+import { createStreamingActionParser } from './superpilot-stream-parser.js';
 import { affirmativeClausesKeepQuotes, affirmativeGoal, createHybridRecovery, forbidsOverwrite, isAppendOnlyGoal, isRetrySafe, nativeCommand, resolveTargetRef, semanticTokenAction } from './superpilot-native.js';
 import { canRetryBrowserVisually, checkedBrowserCommand, readBrowserPage, requiresBrowserRef } from './superpilot-browser.js';
 import { requestedTool, runApprovedTool } from './superpilot-tools.js';
@@ -2383,6 +2384,7 @@ export const createSuperPilotRuntime = ({
     useThinkingPlanner = false,
     slot = null,
     textOnly = false,
+    onStreamAction = null,
   }) => {
     const resolvedSlot = slot || (useThinkingPlanner ? 'planner' : 'fast');
     const isThinkingSlot = resolvedSlot === 'planner' || useThinkingPlanner;
@@ -2454,6 +2456,7 @@ export const createSuperPilotRuntime = ({
           let buffer = '';
           let assembled = '';
           let ended = false;
+          const streamParser = createStreamingActionParser();
           const cancel = () => { void reader.cancel().catch(() => {}); };
           controller.signal.addEventListener('abort', cancel, { once: true });
           try {
@@ -2478,11 +2481,20 @@ export const createSuperPilotRuntime = ({
                   throw new Error('Planner stream error');
                 }
                 const piece = event.choices?.[0]?.delta?.content;
-                if (typeof piece === 'string') assembled += piece;
+                if (typeof piece === 'string') {
+                  assembled += piece;
+                  const emitted = streamParser.push(piece);
+                  if (emitted.length > 0 && typeof onStreamAction === 'function') {
+                    for (const item of emitted) {
+                      if (item.streamable) void onStreamAction(item.action);
+                    }
+                  }
+                }
               }
               if (done) break;
             }
           } finally {
+            streamParser.flush();
             controller.signal.removeEventListener('abort', cancel);
             cancel();
           }
@@ -2821,6 +2833,7 @@ export const createSuperPilotRuntime = ({
     useThinkingPlanner = false,
     slot = null,
     textOnly = false,
+    onStreamAction = null,
   }) => {
     const owner = activeLoopToken;
     const ownerGen = chatGeneration;
