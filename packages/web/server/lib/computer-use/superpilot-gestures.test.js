@@ -83,6 +83,9 @@ it('checks the requested window and focused field after settling without taking 
   const matchingInnerFocused = { editable: true, focused: true, x: 410, y: 120, w: 220, h: 36 };
   expect(await confirmInputTarget(rpc({ ax_elements: [] }), win, false, visualTarget)).toBe(true);
   expect(await confirmInputTarget(rpc({ ax_elements: [matchingInnerFocused] }), win, false, visualTarget)).toBe(true);
+  // Nested Electron rich-text container + inner focused paragraph is valid, while duplicate/distant inputs remain rejected.
+  const outerEditor = { editable: true, focused: true, x: 380, y: 100, w: 420, h: 320 };
+  expect(await confirmInputTarget(rpc({ ax_elements: [outerEditor, matchingInnerFocused] }), win, false, visualTarget)).toBe(true);
   expect(await confirmInputTarget(rpc({ ax_elements: [distantFocused] }), win, false, visualTarget)).toBe(false);
   // Pre-backspace selection check rejects empty or wrong-word AX selections before pressing Backspace.
   expect(await confirmInputTarget(rpc({ ax_elements: [{ ...focused, selected_len: 0, selected_text: '' }] }), win, false, field, { mode: 'word', expectedText: 'BRAVO' })).toBe(false);

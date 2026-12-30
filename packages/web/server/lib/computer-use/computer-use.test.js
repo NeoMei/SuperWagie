@@ -197,6 +197,7 @@ describe('computer-use runtime manager and MCP bridge', () => {
     // The two daemons start concurrently. Either can spawn first.
     const driver = spawnedChildren.find(({ cmd }) => cmd === cuaBin);
     expect(driver?.args).toContain('--embedded');
+    expect(driver?.args).toContain('--no-overlay');
     expect(driver?.args).toContain('com.quukk.superwagie');
     expect(mcp.entries.get(CUA_MCP_NAME)?.command).toContain('--embedded');
     expect(mcp.entries.get(CUA_MCP_NAME)?.environment?.CUA_DRIVER_RS_TELEMETRY_ENABLED).toBe('0');

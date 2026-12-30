@@ -109,6 +109,23 @@ export const matchesDeleteSelection = (focusedEl, selection) => {
   return false;
 };
 
+const pickSingleOrNestedFocused = (focused) => {
+  if (focused.length === 1) return focused[0];
+  if (focused.length < 2) return null;
+  if (!focused.every((el) => ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(el[k])))) return null;
+  const sorted = [...focused].sort((a, b) => (a.w * a.h) - (b.w * b.h));
+  const inner = sorted[0];
+  const innerArea = inner.w * inner.h;
+  const allStrictAncestors = sorted.slice(1).every((outer) => (
+    outer.w * outer.h > innerArea + 64
+    && outer.x <= inner.x + 8
+    && outer.y <= inner.y + 8
+    && (outer.x + outer.w) >= (inner.x + inner.w - 8)
+    && (outer.y + outer.h) >= (inner.y + inner.h - 8)
+  ));
+  return allStrictAncestors ? inner : null;
+};
+
 // A settled window can differ from the one that received the focus click.
 export const confirmInputTarget = async (rpc, win, background, field, selection = null) => {
   const expected = windowRef(win);
@@ -122,7 +139,10 @@ export const confirmInputTarget = async (rpc, win, background, field, selection 
   );
   const needAx = checkField || hasVisualPoint || Boolean(selection);
   const state = await rpc('pilot.inspect_screen', {
-    include_jpeg_b64: false, include_ax: needAx, prefer_target_window: background,
+    include_jpeg_b64: false,
+    include_ax: needAx,
+    force_fresh_ax: needAx,
+    prefer_target_window: background,
   }, needAx ? 2200 : 1200).catch(() => null);
   // Physical focus clicks on a background target window often promote that exact window to frontmost.
   const promotedToFront = Boolean(background && state?.using_background_target === false);
@@ -134,8 +154,8 @@ export const confirmInputTarget = async (rpc, win, background, field, selection 
     if (!Array.isArray(state.ax_elements)) return true;
     const focused = state.ax_elements.filter((el) => el?.focused && el.editable);
     if (focused.length === 0) return true;
-    if (focused.length > 1) return false;
-    const f = focused[0];
+    const f = pickSingleOrNestedFocused(focused);
+    if (!f) return false;
     if (!matchesDeleteSelection(f, selection)) return false;
     if (!hasVisualPoint || !['x', 'y', 'w', 'h'].every((k) => Number.isFinite(f[k]))) return true;
     const px = Number.isFinite(field.cx) ? field.cx : (field.x + field.w / 2);
@@ -147,8 +167,8 @@ export const confirmInputTarget = async (rpc, win, background, field, selection 
   }
   if (!Array.isArray(state.ax_elements)) return false;
   const focused = state.ax_elements.filter((el) => el?.focused && el.editable);
-  if (focused.length !== 1) return false;
-  const f = focused[0];
+  const f = pickSingleOrNestedFocused(focused);
+  if (!f) return false;
   if (!matchesDeleteSelection(f, selection)) return false;
   if (!['x', 'y', 'w', 'h'].every((k) => Number.isFinite(field[k]) && Number.isFinite(f[k]))) return false;
   const sameOriginAndWidth = Math.abs(field.x - f.x) <= 6 && Math.abs(field.y - f.y) <= 6 && Math.abs(field.w - f.w) <= 8;

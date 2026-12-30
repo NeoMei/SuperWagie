@@ -308,6 +308,7 @@ export const createCuaRuntime = ({
         'serve',
         ...(embedded ? ['--embedded', '--host-bundle-id', SUPERWAGIE_MACOS_BUNDLE_ID] : []),
         '--no-permissions-gate',
+        '--no-overlay',
         '--socket',
         endpoint.socketPath,
         '--pid-file',

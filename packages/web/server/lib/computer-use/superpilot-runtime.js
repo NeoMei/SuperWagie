@@ -3905,6 +3905,7 @@ export const createSuperPilotRuntime = ({
         const readyForInput = async (rep, field, focusWindow, selection = null) => {
           const settled = rep?.outcomes?.[0]?.ok && await settle(focusWindow ? 1800 : 850);
           if (settled && await sameDestination(field, focusWindow, selection)) return true;
+          console.info(`[superpilot-focus-guard] aborted step=${step} settled=${Boolean(settled)} editable=${Boolean(field?.editable)} pt=${field?.cx ?? '-'},${field?.cy ?? '-'}`);
           stoppedLoopEarly = true;
           finalSummary = '上一步未确认成功或界面尚未稳定，已暂停后续输入。';
           pushFeedItem({ kind: 'action', role: 'assistant', lane: '输入焦点保护', ok: false, text: finalSummary });
