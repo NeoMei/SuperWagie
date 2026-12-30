@@ -283,6 +283,75 @@ const PRONOUN_APP_TARGETS = new Set([
   'that app',
 ]);
 
+/**
+ * WP-10 Spoken Self-Correction cleaner (mirrors Rust `superpilot-brain/src/corrections.rs`):
+ * Strips mid-sentence revisions ("打开 Safari，不对，打开备忘录" -> "打开备忘录")
+ * without touching quoted literal text or destructive-action negation guards.
+ */
+export const cleanSpokenCorrections = (raw) => {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  const literals = [];
+  const masked = trimmed.replace(
+    /“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|'[^']*'/gu,
+    (m) => {
+      literals.push(m);
+      return `\u0000${literals.length - 1}\u0000`;
+    },
+  );
+  const zhVerb = /^(?:打开|启动|切到|切换到|点击|点一下|点|输入|写|搜|搜索|新建|保存|关闭|关掉|滚|向上|向下|撤销|删|删除|把|将|帮我|请|访问|跳转|去|选|勾选|取消勾选)/;
+  const enVerb = /^(?:open|launch|switch|click|tap|press|type|write|search|scroll|close|save|delete|go|select|check|uncheck)\b/i;
+  const markers = [
+    '不对不对', '哦不对', '不对', '我说错了', '说错了', '哦不是', '不是不是',
+    '算了算了', '算了', '我是说', '哦不',
+    'no wait', 'wait no', 'no, wait', 'no, actually', 'actually, no',
+    'no i meant', 'no i mean', 'scratch that', 'i meant', 'actually',
+  ];
+  let cur = masked;
+  for (let round = 0; round < 4; round += 1) {
+    const lower = cur.toLowerCase();
+    let best = null;
+    for (const marker of markers) {
+      let from = 0;
+      while (true) {
+        const start = lower.indexOf(marker, from);
+        if (start < 0) break;
+        const end = start + marker.length;
+        from = end;
+        const beforeRaw = cur.slice(0, start);
+        const before = beforeRaw.trimEnd();
+        if (!before) continue;
+        const paused = /[,，.。;；!！、\-—\s]$/.test(before);
+        const after = cur.slice(end).replace(/^[\s,，.。;；:：!！、\-—]+/, '');
+        if (!after) continue;
+        if (/^[a-z,\s]+$/.test(marker)) {
+          const prevChar = before.slice(-1);
+          const nextChar = cur.slice(end, end + 1);
+          if (/[a-z0-9]/i.test(prevChar) || /[a-z0-9]/i.test(nextChar)) continue;
+        }
+        const clear = marker !== 'actually' && marker !== '算了';
+        if ((zhVerb.test(after) || enVerb.test(after)) && (paused || clear)) {
+          if (!best || start > best.start) best = { start, end };
+        }
+      }
+    }
+    if (!best) break;
+    const beforeClean = cur.slice(0, best.start).replace(/[\s,，.。;；、\-—]+$/, '');
+    const afterClean = cur.slice(best.end).replace(/^[\s,，.。;；:：!！、\-—]+/, '');
+    const joiners = ['然后', '接着', '并且', '再', ' and then ', ' then ', ' and '];
+    let keptPrefix = '';
+    for (const j of joiners) {
+      const idx = beforeClean.lastIndexOf(j);
+      if (idx >= 0 && beforeClean.slice(0, idx + j.length).trim()) {
+        keptPrefix = beforeClean.slice(0, idx + j.length);
+        break;
+      }
+    }
+    cur = keptPrefix ? `${keptPrefix}${afterClean}` : afterClean;
+  }
+  return cur.replace(/\u0000(\d+)\u0000/g, (_, idx) => literals[Number(idx)] ?? '').trim();
+};
+
 export const extractContextualForegroundIntent = (rawText) => {
   let s = String(rawText || '')
     .trim()
@@ -4930,7 +4999,8 @@ export const createSuperPilotRuntime = ({
   };
 
   const sendChat = async ({ text = '', attachScreen = true, viaVoice = false, async: asyncExecution = false } = {}) => {
-    const clean = String(text || '').trim();
+    const rawClean = String(text || '').trim();
+    const clean = viaVoice ? cleanSpokenCorrections(rawClean) : rawClean;
     if (!clean) return getStatus();
 
     const targetFresh = Boolean(lastGroundedTarget && (Date.now() - lastGroundedTarget.at < 180_000));

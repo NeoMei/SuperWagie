@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it } from 'vitest';
 import { assertGoal } from './superpilot-assert.js';
-import { createSuperPilotRuntime, extractContextualForegroundIntent, extractPointingTargetProbe, hasComputerDirectedSignal, isUnrequestedDestructiveAction } from './superpilot-runtime.js';
+import { cleanSpokenCorrections, createSuperPilotRuntime, extractContextualForegroundIntent, extractPointingTargetProbe, hasComputerDirectedSignal, isUnrequestedDestructiveAction } from './superpilot-runtime.js';
 
 const win = { pid: 20, window_id: 3, owner_name: 'Editor', masked: false };
 const frame = (id, targets = []) => ({
@@ -1135,4 +1135,12 @@ it.each([
   });
   expect(actions).toEqual(['press return']);
   expect(calls).not.toContain('pilot.system2_verdict');
+});
+
+it('cleans Chinese and English spoken self-corrections while preserving quoted literals and negations', () => {
+  expect(cleanSpokenCorrections('打开 Safari，不对，打开备忘录')).toBe('打开备忘录');
+  expect(cleanSpokenCorrections('打开邮件然后点回复，不对，点转发')).toBe('打开邮件然后点转发');
+  expect(cleanSpokenCorrections('open Safari, no wait, open Notes')).toBe('open Notes');
+  expect(cleanSpokenCorrections('在输入框输入“不对，打开备忘录”')).toBe('在输入框输入“不对，打开备忘录”');
+  expect(cleanSpokenCorrections('不要删除正文，只改标题')).toBe('不要删除正文，只改标题');
 });
