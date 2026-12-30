@@ -1118,3 +1118,21 @@ it.each(['two words', 'first\nsecond'])('refuses character deletion over a preex
   });
   expect(actions).toEqual(['click 200 80 left']);
 });
+
+it.each([
+  'system_prompt_blocked: 检测到系统密码或权限确认窗（com.apple.securityagent）',
+  'secure_input_active: 目标进程（pid=20）处于系统安全密码输入保护态',
+  'screen_locked_paused: 系统处于锁屏或休眠状态（screen_locked）',
+])('stops the closed loop immediately without retrying when hard-blocked by %s', async (detail) => {
+  const { actions, calls } = await simulate({
+    goal: '点击确定按钮',
+    plans: [
+      { done: false, actions: [{ type: 'press', keys: 'return' }] },
+      done,
+    ],
+    frames: [frame(1), frame(2)],
+    onExecute: () => ({ ok: false, lane: 'noop', detail }),
+  });
+  expect(actions).toEqual(['press return']);
+  expect(calls).not.toContain('pilot.system2_verdict');
+});

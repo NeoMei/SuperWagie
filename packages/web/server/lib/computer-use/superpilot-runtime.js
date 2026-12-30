@@ -4460,7 +4460,31 @@ export const createSuperPilotRuntime = ({
                 return { handled: true, ignoredAmbient: false };
               }
               const out = rep?.outcomes?.[0];
-              console.info(`[superpilot-act] step=${step} type=${actType} ok=${Boolean(out?.ok)} pt=${px},${py} ref=${targetRefTag || '-'} detail=${String(out?.detail || '').slice(0, 80)}`);
+              const outDetail = String(out?.detail || '');
+              if (
+                !out?.ok
+                && (
+                  outDetail.startsWith('system_prompt_blocked')
+                  || outDetail.startsWith('secure_input_active')
+                  || outDetail.startsWith('screen_locked_paused')
+                )
+              ) {
+                const guardReply = outDetail.includes('：') || outDetail.includes(':')
+                  ? outDetail.replace(/^[a-z0-9_]+:\s*/i, '').trim()
+                  : '检测到系统密码/权限确认窗或锁屏状态，已暂停自动操作，请手动完成。';
+                recordConversationTurn('assistant', guardReply);
+                pushFeedItem({
+                  kind: 'action',
+                  role: 'assistant',
+                  lane: '系统安全护栏',
+                  tierBadge: '🔒 安全拦截',
+                  ok: false,
+                  text: guardReply,
+                });
+                await maybeSpeakReply('检测到系统安全提示或密码输入，我先暂停，请你手动完成。', { viaVoice });
+                return { handled: true, ignoredAmbient: false };
+              }
+              console.info(`[superpilot-act] step=${step} type=${actType} ok=${Boolean(out?.ok)} pt=${px},${py} ref=${targetRefTag || '-'} detail=${outDetail.slice(0, 80)}`);
               if (['click', 'double_click', 'triple_click', 'right_click'].includes(actType)) {
                 consecutiveClickSteps += 1;
               } else {
@@ -5372,9 +5396,15 @@ export const createSuperPilotRuntime = ({
 
       const outcomes = Array.isArray(report?.outcomes) ? report.outcomes : [];
       const allDeterministicOk = outcomes.length > 0 && outcomes.every((o) => Boolean(o?.ok));
-      const isExplicitDeterministicRefusal = outcomes.some((o) =>
-        String(o?.detail || '').startsWith('guide_mode_refusal'),
-      );
+      const isExplicitDeterministicRefusal = outcomes.some((o) => {
+        const d = String(o?.detail || '');
+        return (
+          d.startsWith('guide_mode_refusal')
+          || d.startsWith('system_prompt_blocked')
+          || d.startsWith('secure_input_active')
+          || d.startsWith('screen_locked_paused')
+        );
+      });
       if (outcomes.length > 0 && (isDslLine || isExplicitDeterministicRefusal || allDeterministicOk)) {
         const firstOutcome = outcomes[0];
         const laneKey = report?.instant_matched ? 'instant' : (firstOutcome?.lane || 'cua_background');
@@ -6215,6 +6245,19 @@ export const createSuperPilotRuntime = ({
           }
 
           const st = await rpcCall('pilot.status').catch(() => null);
+          if (st?.paused_reason && voiceSessionStartedAt) {
+            abortAllInFlightActivity();
+            voiceSessionStartedAt = 0;
+            activePartialTranscript = '';
+            pushFeedItem({
+              kind: 'action',
+              role: 'assistant',
+              lane: '系统安全护栏',
+              tierBadge: '🔒 锁屏自动停麦',
+              ok: true,
+              text: `检测到系统锁屏或休眠（${st.paused_reason}），已自动暂停语音监听与屏幕操作。`,
+            });
+          }
           const curIntEpoch = Number(st?.human_takeover?.interrupt_epoch || 0);
           if (curIntEpoch > lastSeenInterruptEpoch) {
             lastSeenInterruptEpoch = curIntEpoch;
