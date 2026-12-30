@@ -32,6 +32,14 @@ const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecu
       return { approved: true };
     }
     if (method === 'pilot.speak') calls.push('speech');
+    if (method === 'pilot.undo_last_action') {
+      calls.push('undo');
+      return { ok: true, undone: true, app_name: 'Editor', detail: '已向 Editor 发送撤销（Cmd+Z）' };
+    }
+    if (method === 'pilot.set_governance') {
+      calls.push('governance');
+      return { ok: true };
+    }
     if (method === 'pilot.shutdown') connected = false;
     if (method === 'pilot.request_tool') return { ticket_id: 'one' };
     if (method === 'pilot.consume_tool') return { approved: true };
@@ -1143,4 +1151,37 @@ it('cleans Chinese and English spoken self-corrections while preserving quoted l
   expect(cleanSpokenCorrections('open Safari, no wait, open Notes')).toBe('open Notes');
   expect(cleanSpokenCorrections('在输入框输入“不对，打开备忘录”')).toBe('在输入框输入“不对，打开备忘录”');
   expect(cleanSpokenCorrections('不要删除正文，只改标题')).toBe('不要删除正文，只改标题');
+});
+
+it('persists WP-13 governance settings, records redacted WP-14 diagnostics, and dispatches undo', async () => {
+  await simulate({
+    exercise: async (runtime, calls) => {
+      const s1 = await runtime.setGovernance({
+        addNeverTouch: 'Terminal',
+        sharedDisplayId: 'main',
+        mediumRiskCountdownSec: 3,
+      });
+      expect(s1.governance.neverTouchApps).toContain('Terminal');
+      expect(s1.governance.sharedDisplayId).toBe('main');
+      expect(s1.mediumRiskCountdownSec).toBe(3);
+
+      const s2 = await runtime.setGovernance({ removeNeverTouch: 'Terminal', sharedDisplayId: null });
+      expect(s2.governance.neverTouchApps).not.toContain('Terminal');
+      expect(s2.governance.sharedDisplayId).toBeNull();
+
+      await runtime.execute({ commands: ['type "secret-password-123"'] });
+      const diag = runtime.getDiagnostics();
+      expect(diag.length).toBeGreaterThanOrEqual(1);
+      expect(diag.at(-1).target).not.toContain('secret-password-123');
+      expect(diag.at(-1).target).toContain('[redacted]');
+
+      const undoRes = await runtime.undoLastAction();
+      expect(undoRes.undone).toBe(true);
+      expect(calls).toContain('governance');
+      expect(calls).toContain('undo');
+
+      runtime.clearDiagnostics();
+      expect(runtime.getDiagnostics()).toEqual([]);
+    },
+  });
 });

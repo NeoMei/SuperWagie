@@ -498,6 +498,21 @@ export const createComputerUseRuntime = ({
       superpilot.clearFeed();
       return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
     }
+    if (method === 'POST' && rawPath === '/api/superpilot/governance') {
+      const payload = parseJsonBody(body);
+      return { status: 200, body: JSON.stringify(await superpilot.setGovernance(payload)) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/undo') {
+      const result = await superpilot.undoLastAction();
+      return { status: 200, body: JSON.stringify({ ...result, runtime: await superpilot.getStatus() }) };
+    }
+    if (method === 'GET' && rawPath === '/api/superpilot/diagnostics') {
+      return { status: 200, body: JSON.stringify({ diagnostics: superpilot.getDiagnostics() }) };
+    }
+    if (method === 'POST' && rawPath === '/api/superpilot/diagnostics/clear') {
+      superpilot.clearDiagnostics();
+      return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
+    }
     if (method === 'POST' && rawPath === '/api/superpilot/hud') {
       await superpilot.startDaemon();
       return { status: 200, body: JSON.stringify(await superpilot.drawHud(parseJsonBody(body))) };

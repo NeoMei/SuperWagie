@@ -1216,7 +1216,127 @@ export const createSuperPilotRuntime = ({
       // Ignore read-only/ephemeral test directory write errors
     }
   };
-  let mascotPersona = readStoredPrefs().mascotPersona === 'female' ? 'female' : 'male';
+  const storedPrefsInit = readStoredPrefs();
+  let mascotPersona = storedPrefsInit.mascotPersona === 'female' ? 'female' : 'male';
+  let neverTouchApps = Array.isArray(storedPrefsInit.neverTouchApps)
+    ? [...new Set(storedPrefsInit.neverTouchApps.map((s) => String(s || '').trim()).filter(Boolean))]
+    : ['1Password', 'Keychain Access'];
+  let appPolicies = storedPrefsInit.appPolicies && !Array.isArray(storedPrefsInit.appPolicies)
+    ? { ...storedPrefsInit.appPolicies }
+    : {};
+  let sharedDisplayId = storedPrefsInit.sharedDisplayId === 'main'
+    || (Number.isInteger(storedPrefsInit.sharedDisplayId) && storedPrefsInit.sharedDisplayId > 0)
+    ? storedPrefsInit.sharedDisplayId
+    : null;
+  let mediumRiskCountdownSec = Number.isFinite(Number(storedPrefsInit.mediumRiskCountdownSec))
+    ? Math.max(0, Math.min(10, Math.round(Number(storedPrefsInit.mediumRiskCountdownSec))))
+    : 3;
+  const recentDiagnostics = [];
+  const sanitizeDiagnosticTarget = (raw) => {
+    const clean = String(raw || '').trim();
+    if (!clean) return '';
+    return clean
+      .replace(/^(?:type|web_fill|clipboard_set)\s+.+$/i, '$&'.slice(0, 12) + ' [redacted]')
+      .replace(/(?:type|web_fill|clipboard_set)\s+["'][^"']*["']/gi, '[redacted]')
+      .slice(0, 64);
+  };
+  const recordDiagnostic = ({
+    lane = 'unknown',
+    target = '',
+    frameAgeMs = null,
+    durationMs = 0,
+    ok = true,
+    code = '',
+  } = {}) => {
+    recentDiagnostics.push({
+      id: `diag-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      at: new Date().toISOString(),
+      lane: String(lane || 'unknown'),
+      target: sanitizeDiagnosticTarget(target),
+      frameAgeMs: Number.isFinite(Number(frameAgeMs)) ? Math.round(Number(frameAgeMs)) : null,
+      durationMs: Math.max(0, Math.round(Number(durationMs) || 0)),
+      ok: Boolean(ok),
+      code: String(code || (ok ? 'ok' : 'error')),
+    });
+    while (recentDiagnostics.length > 20) {
+      recentDiagnostics.shift();
+    }
+  };
+  const syncGovernanceToDaemon = async () => {
+    const { socketPath } = resolveEndpoint();
+    if (!(await canConnectEndpoint(socketPath, 120))) return null;
+    return rpcCall('pilot.set_governance', {
+      never_touch_apps: neverTouchApps,
+      policies: appPolicies,
+      shared_display_id: sharedDisplayId,
+    }, 1_500).catch(() => null);
+  };
+  const setGovernance = async (patch = {}) => {
+    if (Array.isArray(patch.neverTouchApps)) {
+      neverTouchApps = [...new Set(patch.neverTouchApps.map((s) => String(s || '').trim()).filter(Boolean))];
+    }
+    if (patch.addNeverTouch && String(patch.addNeverTouch).trim()) {
+      const name = String(patch.addNeverTouch).trim();
+      if (!neverTouchApps.some((x) => x.toLowerCase() === name.toLowerCase())) {
+        neverTouchApps = [...neverTouchApps, name];
+      }
+    }
+    if (patch.removeNeverTouch && String(patch.removeNeverTouch).trim()) {
+      const drop = String(patch.removeNeverTouch).trim().toLowerCase();
+      neverTouchApps = neverTouchApps.filter((x) => x.toLowerCase() !== drop);
+    }
+    if (patch.appPolicies && !Array.isArray(patch.appPolicies)) {
+      appPolicies = { ...appPolicies, ...patch.appPolicies };
+    }
+    if ('sharedDisplayId' in patch) {
+      const v = patch.sharedDisplayId;
+      sharedDisplayId = v === 'main' || (Number.isInteger(v) && v > 0) ? v : null;
+    }
+    if ('mediumRiskCountdownSec' in patch) {
+      const n = Number(patch.mediumRiskCountdownSec);
+      mediumRiskCountdownSec = Number.isFinite(n) ? Math.max(0, Math.min(10, Math.round(n))) : 0;
+    }
+    writeStoredPrefs({
+      neverTouchApps,
+      appPolicies,
+      sharedDisplayId,
+      mediumRiskCountdownSec,
+    });
+    await syncGovernanceToDaemon();
+    return getStatus();
+  };
+  const getDiagnostics = () => recentDiagnostics.slice(-20);
+  const clearDiagnostics = () => {
+    recentDiagnostics.length = 0;
+  };
+  const undoLastAction = async () => {
+    const t0 = Date.now();
+    await startDaemon();
+    const res = await rpcCall('pilot.undo_last_action', {}, 3_000).catch((err) => ({
+      ok: false,
+      undone: false,
+      code: 'rpc_error',
+      detail: err?.message || 'undo failed',
+    }));
+    recordDiagnostic({
+      lane: 'undo',
+      target: res?.app_name || res?.summary || 'last_action',
+      durationMs: Date.now() - t0,
+      ok: Boolean(res?.ok),
+      code: res?.code || (res?.ok ? 'ok' : 'failed'),
+    });
+    if (res?.detail) {
+      pushFeedItem({
+        kind: 'action',
+        role: 'assistant',
+        lane: '一键撤销 (Undo)',
+        tierBadge: res?.ok ? '已撤销' : '未撤销',
+        ok: Boolean(res?.ok),
+        text: String(res.detail),
+      });
+    }
+    return res;
+  };
   const getPersonaProfile = () => PERSONA_PROFILES[mascotPersona] || PERSONA_PROFILES.male;
   let lastStickyUserLine = '';
   let lastStickyReplyLine = '';
@@ -1726,6 +1846,7 @@ export const createSuperPilotRuntime = ({
     cachedDoctorReport = null;
     cachedDoctorAt = 0;
     await pushActiveUniHubBinding();
+    await syncGovernanceToDaemon();
     if (preserveState?.mode && preserveState.mode !== readyStatus.mode) {
       await rpcCall('pilot.set_mode', { mode: preserveState.mode }, 1_500).catch(() => null);
     }
@@ -1891,14 +2012,30 @@ export const createSuperPilotRuntime = ({
     return JSON.parse(stdout);
   };
 
-  const executeNormalized = (params = {}) => {
+  const executeNormalized = async (params = {}) => {
+    const t0 = Date.now();
     const normalized = { ...params };
     if (normalized.delegate_workspace && normalized.instruction && !Array.isArray(normalized.commands)) {
       normalized.commands = [`delegate_workspace ${JSON.stringify(String(normalized.instruction))}`];
     } else if (normalized.instruction && !normalized.utterance) {
       normalized.utterance = String(normalized.instruction);
     }
-    return rpcCall('pilot.execute', normalized);
+    const res = await rpcCall('pilot.execute', normalized);
+    const firstOutcome = Array.isArray(res?.outcomes) ? res.outcomes[0] : null;
+    const rawTarget = Array.isArray(normalized.commands) && normalized.commands[0]
+      ? normalized.commands[0]
+      : normalized.utterance || '';
+    const detail = String(firstOutcome?.detail || '');
+    const codeMatch = detail.match(/^([a-z0-9_]+):/i);
+    recordDiagnostic({
+      lane: firstOutcome?.lane || 'execute',
+      target: rawTarget,
+      frameAgeMs: normalized.frame_age_ms ?? null,
+      durationMs: Date.now() - t0,
+      ok: firstOutcome ? Boolean(firstOutcome.ok) : true,
+      code: codeMatch ? codeMatch[1] : (firstOutcome?.ok === false ? 'failed' : 'ok'),
+    });
+    return res;
   };
 
   // Polite Mouse Coexistence in `SmartHybrid`: if the human happens to be moving their pointer at the
@@ -4576,6 +4713,9 @@ export const createSuperPilotRuntime = ({
                   outDetail.startsWith('system_prompt_blocked')
                   || outDetail.startsWith('secure_input_active')
                   || outDetail.startsWith('screen_locked_paused')
+                  || outDetail.startsWith('app_never_touch_blocked')
+                  || outDetail.startsWith('app_just_show_me')
+                  || outDetail.startsWith('display_scope_blocked')
                 )
               ) {
                 const guardReply = outDetail.includes('：') || outDetail.includes(':')
@@ -5513,6 +5653,9 @@ export const createSuperPilotRuntime = ({
           || d.startsWith('system_prompt_blocked')
           || d.startsWith('secure_input_active')
           || d.startsWith('screen_locked_paused')
+          || d.startsWith('app_never_touch_blocked')
+          || d.startsWith('app_just_show_me')
+          || d.startsWith('display_scope_blocked')
         );
       });
       if (outcomes.length > 0 && (isDslLine || isExplicitDeterministicRefusal || allDeterministicOk)) {
@@ -6604,6 +6747,18 @@ export const createSuperPilotRuntime = ({
       display: doctorReport?.display || null,
       probes: doctorReport?.probes || [],
       mcp: mcpBridge?.superPilotStatus?.() || null,
+      governance: {
+        neverTouchApps,
+        appPolicies,
+        sharedDisplayId,
+        displayCount: Array.isArray(liveStatus?.governance?.displays)
+          ? liveStatus.governance.displays.length
+          : 1,
+      },
+      mediumRiskCountdownSec,
+      canUndo: Boolean(liveStatus?.last_reversible_action),
+      lastReversibleAction: liveStatus?.last_reversible_action || null,
+      diagnostics: getDiagnostics(),
       perception: latestPerception,
       feed: feedItems,
       lastError,
@@ -6663,6 +6818,10 @@ export const createSuperPilotRuntime = ({
     restoreHostMainWindow,
     resolveApproval,
     clearFeed,
+    setGovernance,
+    undoLastAction,
+    getDiagnostics,
+    clearDiagnostics,
     drawHud: (params = {}) => rpcCall('pilot.hud_draw', {
       ...params,
       ...(params.action && !params.op ? { op: params.action } : {}),

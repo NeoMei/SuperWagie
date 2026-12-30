@@ -1389,6 +1389,7 @@ function render(forceScrollBottom = false): void {
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:5px;flex:none">
+          <button type="button" id="sp-undo-pill" class="float-pill hidden" data-act="undo"></button>
           <button type="button" id="sp-interrupt-pill" class="float-pill interrupt hidden" data-act="estop"></button>
           <button type="button" id="sp-persona-pill" class="float-pill" data-act="toggle-persona"></button>
           <button type="button" id="sp-tts-pill" class="float-pill" data-act="toggle-tts"></button>
@@ -1418,6 +1419,16 @@ function render(forceScrollBottom = false): void {
       </div>
       <button type="button" id="sp-hero-voice-btn" class="hero-voice-btn start" data-act="voice-start"></button>
     `;
+  }
+
+  const undoPill = document.getElementById('sp-undo-pill') as HTMLButtonElement | null;
+  if (undoPill) {
+    undoPill.classList.toggle('hidden', !view.canUndo);
+    undoPill.disabled = disabled;
+    undoPill.title = view.lastUndoSummary
+      ? `${t('undoTitle')} (${view.lastUndoSummary})`
+      : t('undoTitle');
+    undoPill.textContent = t('undoShort');
   }
 
   const interruptPill = document.getElementById('sp-interrupt-pill') as HTMLButtonElement | null;
@@ -1543,6 +1554,9 @@ function render(forceScrollBottom = false): void {
     view.memoryBudget,
     view.storedFrames,
     view.maskedWindows,
+    view.governance,
+    view.mediumRiskCountdownSec,
+    view.diagnostics,
     view.probes,
   ]);
   if (settingsKey !== lastRenderedSettingsKey) {
@@ -1693,6 +1707,53 @@ function render(forceScrollBottom = false): void {
       </div>
 
       <div class="card">
+        <div class="sec-title">${escapeHtml(t('governanceTitle'))}</div>
+        <div class="row between">
+          <span class="meta">${escapeHtml(t('singleDisplayLabel'))}</span>
+          <input type="checkbox" class="sw" data-toggle="single-display" ${view.governance.sharedDisplayId !== null ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
+        </div>
+        <div class="row between">
+          <span class="meta">${escapeHtml(t('countdownLabel'))}</span>
+          <input type="checkbox" class="sw" data-toggle="med-countdown" ${view.mediumRiskCountdownSec > 0 ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
+        </div>
+        <div class="meta" style="margin-top:6px">${escapeHtml(t('neverTouchLabel'))}</div>
+        <div class="acts" style="margin-top:4px">
+          ${view.governance.neverTouchApps
+            .map(
+              (app) => `<button type="button" class="btn" data-remove-block="${escapeHtml(app)}" ${disabled ? 'disabled' : ''}>${escapeHtml(app)} ×</button>`,
+            )
+            .join('')}
+        </div>
+        <div class="row" style="gap:6px;margin-top:6px">
+          <input type="text" id="sp-block-app-input" class="input" style="flex:1;min-width:0;padding:5px 8px;font-size:11px" placeholder="${escapeHtml(t('neverTouchPlaceholder'))}" />
+          <button type="button" class="btn" data-act="add-block-app" ${disabled ? 'disabled' : ''}>${escapeHtml(t('addBlockBtn'))}</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row between">
+          <span class="sec-title">${escapeHtml(t('diagnosticsTitle'))} (${view.diagnostics.length}/20)</span>
+          ${view.diagnostics.length > 0 ? `<button type="button" class="btn" data-act="clear-diagnostics" ${disabled ? 'disabled' : ''}>${escapeHtml(t('clearDiagnosticsBtn'))}</button>` : ''}
+        </div>
+        ${
+          view.diagnostics.length === 0
+            ? `<div class="meta">${escapeHtml(t('diagnosticsEmpty'))}</div>`
+            : view.diagnostics
+                .slice()
+                .reverse()
+                .map(
+                  (d) => `<div class="probe">
+              <div class="row between">
+                <span class="meta">${escapeHtml(d.lane)} · ${escapeHtml(d.target || '-')}</span>
+                <span class="bubble-sub">${d.ok ? '✓' : '✕'} ${d.durationMs}ms${d.frameAgeMs !== null ? ` · age ${d.frameAgeMs}ms` : ''}</span>
+              </div>
+            </div>`,
+                )
+                .join('')
+        }
+      </div>
+
+      <div class="card">
         <div class="sec-title">${escapeHtml(t('driversTitle'))}</div>
         ${probesHtml}
       </div>
@@ -1804,6 +1865,14 @@ root.addEventListener('click', (event) => {
     return;
   }
 
+  const removeBlockBtn = target.closest<HTMLButtonElement>('button[data-remove-block]');
+  if (removeBlockBtn && removeBlockBtn.dataset.removeBlock && !removeBlockBtn.disabled) {
+    void runAction('governance', '/api/superpilot/governance', {
+      removeNeverTouch: removeBlockBtn.dataset.removeBlock,
+    });
+    return;
+  }
+
   const personaBtn = target.closest<HTMLButtonElement>('button[data-persona]');
   if (personaBtn && !personaBtn.disabled) {
     const persona: PilotMascotPersona = personaBtn.dataset.persona === 'female' ? 'female' : 'male';
@@ -1871,6 +1940,19 @@ root.addEventListener('click', (event) => {
     );
   } else if (act === 'stop') {
     void runAction('stop', '/api/superpilot/daemon/stop');
+  } else if (act === 'undo') {
+    void runAction('undo', '/api/superpilot/undo', {}, true).then(() => {
+      void host.toast({ kind: 'success', message: t('toastUndone') }).catch(() => {});
+    });
+  } else if (act === 'add-block-app') {
+    const inp = document.getElementById('sp-block-app-input') as HTMLInputElement | null;
+    const name = inp?.value.trim() || '';
+    if (name) {
+      if (inp) inp.value = '';
+      void runAction('governance', '/api/superpilot/governance', { addNeverTouch: name });
+    }
+  } else if (act === 'clear-diagnostics') {
+    void runAction('clear-diagnostics', '/api/superpilot/diagnostics/clear');
   } else if (act === 'estop') {
     void runAction('estop', '/api/superpilot/emergency-stop');
   } else if (act === 'prepare-local') {
@@ -1904,6 +1986,14 @@ root.addEventListener('change', (event) => {
     void runAction('mascot-pref', '/api/superpilot/mascot', {
       visible: Boolean(statusView?.mascotVisible),
       autoHide: autoHidePref,
+    });
+  } else if (toggle === 'single-display') {
+    void runAction('governance', '/api/superpilot/governance', {
+      sharedDisplayId: target.checked ? 'main' : null,
+    });
+  } else if (toggle === 'med-countdown') {
+    void runAction('governance', '/api/superpilot/governance', {
+      mediumRiskCountdownSec: target.checked ? 3 : 0,
     });
   }
 });

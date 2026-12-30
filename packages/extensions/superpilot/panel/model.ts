@@ -87,6 +87,24 @@ export interface PilotFeedItem {
 
 export type PilotMascotPersona = 'male' | 'female';
 
+export interface PilotDiagnosticEntry {
+  id: string;
+  at: string;
+  lane: string;
+  target: string;
+  frameAgeMs: number | null;
+  durationMs: number;
+  ok: boolean;
+  code: string;
+}
+
+export interface PilotGovernanceView {
+  neverTouchApps: string[];
+  appPolicies: Record<string, string>;
+  sharedDisplayId: string | number | null;
+  displayCount: number;
+}
+
 export interface PilotStatusView {
   readiness: PilotReadiness;
   running: boolean;
@@ -120,6 +138,11 @@ export interface PilotStatusView {
   perception: PilotPerceptionView | null;
   voiceTelemetry: PilotVoiceTelemetry;
   voiceSessionStartedAt: string | null;
+  governance: PilotGovernanceView;
+  mediumRiskCountdownSec: number;
+  canUndo: boolean;
+  lastUndoSummary: string | null;
+  diagnostics: PilotDiagnosticEntry[];
   feed: PilotFeedItem[];
 }
 
@@ -234,6 +257,34 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
   const le = (obj.localEngines as Record<string, unknown> | undefined) ?? {};
   const routingPolicy: PilotRoutingPolicy =
     obj.routingPolicy === 'cloud_only' ? 'cloud_only' : 'local_first';
+  const gov = (obj.governance as Record<string, unknown> | undefined) ?? {};
+  const rawDiag = Array.isArray(obj.diagnostics) ? obj.diagnostics : [];
+  const diagnostics: PilotDiagnosticEntry[] = rawDiag
+    .filter((d): d is Record<string, unknown> => Boolean(d && typeof d === 'object'))
+    .slice(-20)
+    .map((d, idx) => ({
+      id: String(d.id ?? `diag-${idx}`),
+      at: String(d.at ?? ''),
+      lane: String(d.lane ?? 'unknown'),
+      target: String(d.target ?? ''),
+      frameAgeMs: typeof d.frameAgeMs === 'number' ? d.frameAgeMs : null,
+      durationMs: Number(d.durationMs ?? 0),
+      ok: Boolean(d.ok),
+      code: String(d.code ?? (d.ok ? 'ok' : 'error')),
+    }));
+  const neverTouchApps = Array.isArray(gov.neverTouchApps)
+    ? gov.neverTouchApps.map((x) => String(x)).filter(Boolean)
+    : [];
+  const rawPolicies = (gov.appPolicies as Record<string, unknown> | undefined) ?? {};
+  const appPolicies: Record<string, string> = {};
+  for (const [k, v] of Object.entries(rawPolicies)) {
+    if (k && typeof v === 'string') appPolicies[k] = v;
+  }
+  const sharedDisplayId =
+    gov.sharedDisplayId === 'main' || typeof gov.sharedDisplayId === 'number'
+      ? gov.sharedDisplayId
+      : null;
+  const lastRev = (obj.lastReversibleAction as Record<string, unknown> | undefined) ?? null;
 
   return {
     readiness,
@@ -296,6 +347,16 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
     },
     voiceSessionStartedAt:
       typeof obj.voiceSessionStartedAt === 'string' ? obj.voiceSessionStartedAt : null,
+    governance: {
+      neverTouchApps,
+      appPolicies,
+      sharedDisplayId,
+      displayCount: Number(gov.displayCount ?? 1),
+    },
+    mediumRiskCountdownSec: Number(obj.mediumRiskCountdownSec ?? 3),
+    canUndo: Boolean(obj.canUndo),
+    lastUndoSummary: typeof lastRev?.summary === 'string' ? lastRev.summary : null,
+    diagnostics,
     feed,
   };
 };
