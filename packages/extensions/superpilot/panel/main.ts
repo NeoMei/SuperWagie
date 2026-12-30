@@ -869,6 +869,21 @@ let lastRenderedFeedKey = '';
 let lastRenderedMonitorKey = '';
 let lastRenderedSettingsKey = '';
 let lastRenderedPersona: PilotMascotPersona | null = null;
+let statusSyncEpoch = 0;
+const readCachedPersona = (): PilotMascotPersona => {
+  try {
+    return window.localStorage.getItem('superpilot.mascotPersona') === 'female' ? 'female' : 'male';
+  } catch {
+    return 'male';
+  }
+};
+const writeCachedPersona = (p: PilotMascotPersona): void => {
+  try {
+    window.localStorage.setItem('superpilot.mascotPersona', p);
+  } catch {
+    // Ignore storage quota or sandbox restrictions
+  }
+};
 let lastFeedCount = 0;
 let isImeComposing = false;
 let localVoiceStartMs: number | null = null;
@@ -1047,12 +1062,15 @@ const isNetworkDisconnectError = (msg: string): boolean =>
   /request failed|failed to fetch|load failed|networkerror/i.test(msg);
 
 const loadStatus = async (): Promise<void> => {
+  const seq = statusSyncEpoch;
   try {
     const res = await host.request({ method: 'GET', path: '/api/superpilot/status' });
+    if (seq !== statusSyncEpoch) return;
     if (res.status < 400) {
       const parsed = parsePilotStatus(res.body);
       if (parsed) {
         statusView = parsed;
+        writeCachedPersona(parsed.mascotPersona === 'female' ? 'female' : 'male');
         if (parsed.micActive && !localVoiceStartMs) {
           localVoiceStartMs = parsed.voiceSessionStartedAt ? Date.parse(parsed.voiceSessionStartedAt) : Date.now();
         } else if (!parsed.micActive) {
@@ -1070,6 +1088,7 @@ const loadStatus = async (): Promise<void> => {
     }
     lastError = `HTTP ${res.status}`;
   } catch (err) {
+    if (seq !== statusSyncEpoch) return;
     const msg = err instanceof Error ? err.message : String(err);
     if (isNetworkDisconnectError(msg)) {
       connectionLost = true;
@@ -1089,6 +1108,7 @@ const runAction = async (
 ): Promise<void> => {
   const isPreemptive = name === 'estop' || name === 'voice-stop' || name === 'chat';
   if (busyAction && !isPreemptive) return;
+  statusSyncEpoch += 1;
   busyAction = name;
   lastError = null;
   render();
@@ -1104,7 +1124,9 @@ const runAction = async (
     connectionLost = false;
     const updated = parsePilotStatus(res.body);
     if (updated) {
+      statusSyncEpoch += 1;
       statusView = updated;
+      writeCachedPersona(updated.mascotPersona === 'female' ? 'female' : 'male');
       if (updated.micActive && !localVoiceStartMs) {
         localVoiceStartMs = updated.voiceSessionStartedAt ? Date.parse(updated.voiceSessionStartedAt) : Date.now();
       } else if (!updated.micActive) {
@@ -1377,14 +1399,20 @@ function render(forceScrollBottom = false): void {
   const transcribing = voiceLive && Boolean(view.voiceTelemetry.transcribing);
   const speaking = voiceLive && (Boolean(view.voiceTelemetry.speechActive) || transcribing);
 
+  const activePersona: PilotMascotPersona = view.mascotPersona === 'female' || view.mascotPersona === 'male'
+    ? view.mascotPersona
+    : readCachedPersona();
+
   if (!voiceStageMounted) {
     voiceStageMounted = true;
+    lastRenderedPersona = activePersona;
+    const initFemale = activePersona === 'female';
     voiceStageEl.innerHTML = `
       <div class="mascot-bar">
-        <div class="mascot-left" data-act="poke-mascot" title="戳一戳小傻犇换个动作！">
-          <div id="sp-mascot-av" class="mascot-avatar">${buildMascotCharacterSvg('spd')}</div>
+        <div class="mascot-left" data-act="poke-mascot" title="${initFemale ? '戳一戳小美犇换个动作！' : '戳一戳小傻犇换个动作！'}">
+          <div id="sp-mascot-av" class="mascot-avatar${initFemale ? ' female' : ''}">${initFemale ? buildFemaleMascotCharacterSvg('spf') : buildMascotCharacterSvg('spd')}</div>
           <div class="mascot-meta">
-            <div id="sp-mascot-name" class="mascot-name">小傻犇领航员</div>
+            <div id="sp-mascot-name" class="mascot-name">${initFemale ? '小美犇领航员' : '小傻犇领航员'}</div>
             <div id="sp-mascot-mood" class="mascot-mood"></div>
           </div>
         </div>
@@ -1438,7 +1466,6 @@ function render(forceScrollBottom = false): void {
     interruptPill.textContent = t('interruptNow');
   }
 
-  const activePersona: PilotMascotPersona = view.mascotPersona === 'female' ? 'female' : 'male';
   if (lastRenderedPersona !== activePersona) {
     lastRenderedPersona = activePersona;
     const avNode = document.getElementById('sp-mascot-av');
@@ -1449,6 +1476,10 @@ function render(forceScrollBottom = false): void {
     const nameNode = document.getElementById('sp-mascot-name');
     if (nameNode) {
       nameNode.textContent = activePersona === 'female' ? '小美犇领航员' : '小傻犇领航员';
+    }
+    const leftNode = voiceStageEl.querySelector<HTMLElement>('.mascot-left');
+    if (leftNode) {
+      leftNode.title = activePersona === 'female' ? '戳一戳小美犇换个动作！' : '戳一戳小傻犇换个动作！';
     }
   }
   const personaPillEl = document.getElementById('sp-persona-pill');
@@ -1876,6 +1907,8 @@ root.addEventListener('click', (event) => {
   const personaBtn = target.closest<HTMLButtonElement>('button[data-persona]');
   if (personaBtn && !personaBtn.disabled) {
     const persona: PilotMascotPersona = personaBtn.dataset.persona === 'female' ? 'female' : 'male';
+    writeCachedPersona(persona);
+    if (statusView) statusView = { ...statusView, mascotPersona: persona };
     void runAction(`persona:${persona}`, '/api/superpilot/mascot', { persona, visible: Boolean(statusView?.mascotVisible) });
     return;
   }
@@ -1903,6 +1936,8 @@ root.addEventListener('click', (event) => {
     }, 3000);
   } else if (act === 'toggle-persona') {
     const nextPersona: PilotMascotPersona = statusView?.mascotPersona === 'female' ? 'male' : 'female';
+    writeCachedPersona(nextPersona);
+    if (statusView) statusView = { ...statusView, mascotPersona: nextPersona };
     void runAction(`persona:${nextPersona}`, '/api/superpilot/mascot', {
       persona: nextPersona,
       visible: Boolean(statusView?.mascotVisible),
