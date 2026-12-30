@@ -194,7 +194,7 @@ export const hasComputerDirectedSignal = (
     return true;
   }
   const before = lower.slice(0, signal.index).trim();
-  if (!/^(?:请|麻烦|现在|先|再|继续|直接|马上|立刻|赶紧|帮忙|please\s*)*(?:在|对|把|将)?$/.test(before)) {
+  if (!/^(?:请|麻烦|现在|先|再|继续|直接|马上|立刻|赶紧|帮忙|然后|接着|顺便|并且|而且|还要|另外|最后|我想|我要|帮我|please\s*)*(?:在|对|把|将|给)?$/.test(before)) {
     return false;
   }
   // A bare subject can precede the verb ("在屏幕上画个圆").
@@ -1181,7 +1181,7 @@ export const createSuperPilotRuntime = ({
     }
     pendingVoiceFragments = [];
   };
-  const INCOMPLETE_VOICE_RE = /(?:[，,、…\-—]|(?:帮我|给我|请帮|你帮|麻烦|请你|先在|先帮|在|把|将|给|和|跟|或|或者|然后|接着|还有|就是|那个|这个|上面|下面|左边|右边|前面|后面|里面|外面|旁边|中间|里面那|的))$/;
+  const INCOMPLETE_VOICE_RE = /(?:[，,、…\-—]|(?:帮我|给我|请帮|你帮|麻烦|请你|先在|先帮|先|再|在|把|将|给|和|跟|或|或者|然后|接着|还有|就是|就是说|那个|这个|上面|下面|左边|右边|前面|后面|里面|外面|旁边|中间|里面那|如果|因为|所以|但是|不过|而且|并且|顺便|比如|比如说|其实|我想|我要|你可以|能不能|帮我把|把它|把这|把那|写一段|写个|改成|换成|打开|点击|删除|去掉|的))$/;
   const isLikelyIncompleteVoiceFragment = (text) => {
     const clean = String(text || '').trim();
     if (!clean || INSTANT_STOP_RE.test(clean) || /[。！!？?]$/.test(clean)) return false;
@@ -1341,6 +1341,7 @@ export const createSuperPilotRuntime = ({
   let lastStickyUserLine = '';
   let lastStickyReplyLine = '';
   let lastStickyBubblePush = '';
+  let lastVoiceTurn = null;
   let activeChatRuns = 0;
   let mascotEmotion = '';
   let mascotEmotionUntil = 0;
@@ -1502,10 +1503,20 @@ export const createSuperPilotRuntime = ({
   const recordConversationTurn = (role, text) => {
     const clean = String(text || '').trim();
     if (!clean) return;
-    conversationTurns.push({ role, text: clean.slice(0, 320), at: Date.now() });
-    while (conversationTurns.length > 10) {
+    conversationTurns.push({ role, text: clean.slice(0, 500), at: Date.now() });
+    while (conversationTurns.length > 20) {
       conversationTurns.shift();
     }
+  };
+  const formatRecentConversationHistory = (maxPriorTurns = 8, currentText = '') => {
+    const trimmedCurrent = String(currentText || '').trim();
+    const last = conversationTurns.at(-1);
+    const excludeTail = Boolean(trimmedCurrent && last?.role === 'user' && last.text === trimmedCurrent.slice(0, 500));
+    const slice = excludeTail
+      ? conversationTurns.slice(-(maxPriorTurns + 1), -1)
+      : conversationTurns.slice(-maxPriorTurns);
+    if (slice.length === 0) return '无';
+    return slice.map((t) => `${t.role === 'user' ? '用户' : '助手'}: ${t.text}`).join('\n');
   };
 
   const pushFeedItem = (item) => {
@@ -3035,11 +3046,12 @@ export const createSuperPilotRuntime = ({
             + '- 凡是涉及操作电脑、打开/切换应用、点击/输入/修改/删除/回复/滚动/确认/继续/重试，或者提及当前屏幕/页面/窗口/邮件/文档/报错/按钮/列表内容（含“这封写了啥”“刚才那个是什么”“读一下”“念一下”“再试一次”）时，一律返回 "execute"（不要在看不到截图时盲答！）；\n'
             + '- 仅纯常识问答、算术、闲聊、打招呼或确认助手能力且完全不依赖屏幕画面时，返回 "answer" 并直接给出自然中文 reply；\n'
             + '- 用户说算了/停下/不用了/取消时，返回 "cancel"；\n'
+            + '- 必须结合「最近多轮对话上下文」理解指代词与承接话语（如“它/这个/刚才那个/上面说的/接着写/改成…/再来一次”），不要遗忘用户上一轮刚交代的内容；\n'
             + '- 仅当 viaVoice=true 且明显是与旁人闲聊时返回 "ignore_ambient"。',
         },
         {
           role: 'user',
-          content: `viaVoice=${viaVoice ? 'true' : 'false'} | 最近对话=${conversationTurns.slice(-2).map((t) => `${t.role}:${t.text}`).join(' | ') || '无'} | 最近应用=${lastTargetAppName || '无'}\n用户说：${text}`,
+          content: `viaVoice=${viaVoice ? 'true' : 'false'} | 最近应用=${lastTargetAppName || '无'}\n【最近多轮对话上下文】:\n${formatRecentConversationHistory(8, text)}\n【用户本轮说】：${text}`,
         },
       ],
     });
@@ -3763,7 +3775,7 @@ export const createSuperPilotRuntime = ({
             text:
               `[Frame #${frameId}] 历史截图和动作只供参考。操作仅可使用本帧编号，执行结果以当前反馈为准。\n`
               + `输入来源: ${viaVoice ? 'viaVoice=true' : 'viaVoice=false'} | 模式: ${currentMode}\n`
-              + `最近对话: ${conversationTurns.slice(-4).map((t) => `${t.role}:${t.text}`).join(' | ') || '无'}\n`
+              + `【最近多轮对话上下文（务必延续前文要求与上下文，不要遗忘用户前面交代的内容）】:\n${formatRecentConversationHistory(8, goal)}\n`
               + `最近操作应用: ${lastTargetAppName || '无'} | 跨步记忆便签: ${workingMemoryNotes.join(' | ') || '无'}\n`
               + `活跃窗口列表: ${winSummary || '无'}${imageSize ? ` | 截图分辨率: ${imageSize.width}x${imageSize.height}` : ''}\n`
               + (usingBgTarget && targetWin ? `【当前后台目标窗口】: ${targetWin.owner_name}${targetWin.window_title ? `("${targetWin.window_title}")` : ''} [${capX},${capY} ${capW}x${capH}]\n` : '')
@@ -5154,13 +5166,22 @@ export const createSuperPilotRuntime = ({
 
   const sendChat = async ({ text = '', attachScreen = true, viaVoice = false, async: asyncExecution = false } = {}) => {
     const rawClean = String(text || '').trim();
-    const clean = viaVoice ? cleanSpokenCorrections(rawClean) : rawClean;
+    let clean = viaVoice ? cleanSpokenCorrections(rawClean) : rawClean;
     if (!clean) return getStatus();
 
     const targetFresh = Boolean(lastGroundedTarget && (Date.now() - lastGroundedTarget.at < 180_000));
     const dictationActive = Date.now() < dictationArmedUntil;
 
     const busy = Boolean(activeLoopStepText) || inFlightAborts.size > 0;
+    const isFreshVoiceContinuation = Boolean(
+      viaVoice
+      && busy
+      && !INSTANT_STOP_RE.test(clean)
+      && lastVoiceTurn
+      && lastVoiceTurn.generation === chatGeneration
+      && (Date.now() - lastVoiceTurn.at) <= 4_200
+      && !/^(?:不对|错了|算了|取消|不是|换|改成|停)/.test(clean),
+    );
     if (viaVoice) {
       if (isNoiseOrBackchannelUtterance(clean)) {
         console.info(`[superpilot-chat] drop reason=noise len=${clean.length}`);
@@ -5170,11 +5191,18 @@ export const createSuperPilotRuntime = ({
         console.info(`[superpilot-chat] drop reason=echo len=${clean.length}`);
         return getStatus();
       }
-      if (!hasComputerDirectedSignal(clean, {
+      if (!isFreshVoiceContinuation && !hasComputerDirectedSignal(clean, {
         hasFreshTarget: targetFresh, dictationArmed: dictationActive, interrupting: busy,
       }) && (busy || isLikelyThirdPartyGossip(clean))) {
         console.info(`[superpilot-chat] drop reason=${busy ? 'busy_undirected' : 'gossip'} len=${clean.length}`);
         return getStatus();
+      }
+    }
+    if (isFreshVoiceContinuation && lastVoiceTurn?.text) {
+      const stitched = cleanSpokenCorrections(`${lastVoiceTurn.text}，${clean}`);
+      if (stitched.length <= 260) {
+        console.info(`[superpilot-chat] stitched_continuation prev_len=${lastVoiceTurn.text.length} add_len=${clean.length}`);
+        clean = stitched;
       }
     }
 
@@ -5232,6 +5260,11 @@ export const createSuperPilotRuntime = ({
       attachedScreen: Boolean(attachScreen),
     });
     recordConversationTurn('user', clean);
+    if (viaVoice && !stopping) {
+      lastVoiceTurn = { text: clean, at: Date.now(), generation };
+    } else if (stopping) {
+      lastVoiceTurn = null;
+    }
 
     if (viaVoice && !stopping) {
       lastStickyUserLine = clean.slice(0, 110);
@@ -6050,13 +6083,35 @@ export const createSuperPilotRuntime = ({
     const polledGeneration = chatGeneration;
     let batch;
     let onset;
+    let speechActiveNow = false;
+    let eotReadyNow = true;
+    let tinyasrReadyNow = false;
     let qualified = false;
     let previewStop = '';
     const pollPromise = (async () => {
       const drained = await rpcCall('pilot.drain_utterances');
       if (myEpoch !== voiceSessionEpoch || !voiceSessionStartedAt) return false;
       onset = drained?.speech_epoch;
+      speechActiveNow = Boolean(drained?.speech_active);
+      eotReadyNow = drained?.eot_ready !== false;
+      tinyasrReadyNow = Boolean(drained?.tinyasr_ready);
       batch = Array.isArray(drained?.utterances) ? drained.utterances : [];
+      // If the user is actively speaking the next clause, keep extending the fragment merge timer
+      // so long multi-clause sentences are never cut in half!
+      if (speechActiveNow && pendingVoiceEpoch === myEpoch && pendingVoiceFragments.length > 0 && pendingVoiceTimer) {
+        clearTimeout(pendingVoiceTimer);
+        pendingVoiceTimer = setTimeout(() => {
+          if (pendingVoiceEpoch !== myEpoch || !voiceSessionStartedAt) {
+            clearPendingVoiceFragments();
+            return;
+          }
+          const readyText = pendingVoiceFragments.join('，');
+          clearPendingVoiceFragments();
+          if (readyText) {
+            void sendChat({ text: readyText, attachScreen: false, viaVoice: true }).catch(() => null);
+          }
+        }, 950);
+      }
       // A slow decode can consume the entire preview window. Use the
       // previous final before a simultaneous onset replaces its owner.
       const prior = lastSpeechEpoch > 0 && batch.find((utt) => utt?.speech_epoch === lastSpeechEpoch);
@@ -6154,7 +6209,7 @@ export const createSuperPilotRuntime = ({
       void sendChat({ text, attachScreen: false, viaVoice: true }).catch(() => null);
       return;
     }
-    // The VAD ends a word after a 13.5 dB drop. The quieter speaker may
+    // The VAD ends a word after a drop. The quieter speaker may
     // immediately start another segment. Still accept a direct follow-up.
     for (const utt of rawList) {
       if (speechTail && speechTail.generation === chatGeneration && utt.speech_epoch === speechTail.next
@@ -6209,8 +6264,14 @@ export const createSuperPilotRuntime = ({
             } else {
               continue;
             }
-          } else if (evalRes.decision === 'accept_local' && INSTANT_STOP_RE.test(evalRes.text)) {
+          } else if (
+            evalRes.decision === 'accept_local'
+            && (INSTANT_STOP_RE.test(evalRes.text) || (tinyasrReadyNow && durationMs <= 12_000))
+          ) {
             transcript = evalRes.text;
+            if (!INSTANT_STOP_RE.test(evalRes.text)) {
+              console.info(`[superpilot-asr] tinyasr ok dur=${Math.round(durationMs)}ms snr=${snrDb.toFixed(1)} len=${evalRes.text.length}`);
+            }
           } else if (evalRes.text && evalRes.reason !== 'garbled_tokens') {
             localFallbackTranscript = evalRes.text;
           }
@@ -6261,11 +6322,15 @@ export const createSuperPilotRuntime = ({
               clearTimeout(pendingVoiceTimer);
               pendingVoiceTimer = null;
             }
-            if (merged.length < 48 && isLikelyIncompleteVoiceFragment(combinedTranscript)) {
+            const shouldWaitForMore = merged.length < 240 && (
+              speechActiveNow
+              || (tinyasrReadyNow && !eotReadyNow)
+              || isLikelyIncompleteVoiceFragment(combinedTranscript)
+            );
+            if (shouldWaitForMore) {
               pendingVoiceEpoch = myEpoch;
               pendingVoiceFragments = [merged];
-              // Cloud ASR already incurred ~0.8-1.4s of silence while transcribing; use a tight
-              // 380ms tail wait instead of 950ms so voice conversations feel snappy and responsive.
+              const tailWaitMs = speechActiveNow ? 1_100 : 820;
               pendingVoiceTimer = setTimeout(() => {
                 if (pendingVoiceEpoch !== myEpoch || !voiceSessionStartedAt) {
                   clearPendingVoiceFragments();
@@ -6276,7 +6341,7 @@ export const createSuperPilotRuntime = ({
                 if (readyText) {
                   void sendChat({ text: readyText, attachScreen: false, viaVoice: true }).catch(() => null);
                 }
-              }, 380);
+              }, tailWaitMs);
             } else {
               clearPendingVoiceFragments();
               void sendChat({ text: merged, attachScreen: false, viaVoice: true }).catch(() => null);
