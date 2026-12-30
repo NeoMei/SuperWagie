@@ -84,6 +84,34 @@ export const nativeCommand = (act, target, win, goal) => {
 const sameWindow = (a, b) => Boolean(a?.pid > 0 && a.window_id > 0 && b &&
   !a.masked && !b.masked && a.pid === b.pid && a.window_id === b.window_id);
 
+const SEMANTIC_TOKEN_OPS = new Set(['click', 'check', 'uncheck', 'scroll_into_view', 'set_value', 'focus']);
+
+/**
+ * Builds a direct in-process `pilot.semantic_action` RPC payload when the target carries a
+ * durable macOS AX remote token (`WP-06`/`WP-07`). Enforces overwrite protection on `set_value`.
+ */
+export const semanticTokenAction = (act, target, win, goal) => {
+  const op = String(act?.type || '').trim().toLowerCase();
+  if (!SEMANTIC_TOKEN_OPS.has(op)) return null;
+  const remoteToken = String(target?.remote_token || '').trim();
+  if (!remoteToken || target?.enabled === false || target?.masked) return null;
+  if (!win?.pid || win.masked) return null;
+  if (op === 'set_value') {
+    const val = input.safeParse(act.value ?? act.text);
+    if (!val.success || !target.editable) return null;
+    const existing = String(target.value || '').trim();
+    const request = affirmativeGoal(goal);
+    const mayReplace = !existing || (!isAppendOnlyGoal(goal) && !forbidsOverwrite(goal)
+      && (target.role === 'SearchInput' || /(?:改成|替换|覆盖|重写|replace|overwrite)/i.test(request)));
+    if (!mayReplace) return null;
+    return { target_pid: win.pid, remote_token: remoteToken, op, value: val.data };
+  }
+  return { target_pid: win.pid, remote_token: remoteToken, op };
+};
+
+/** Honest retry contract (`WP-07`): only pre-dispatch `retry: "safe"` receipts may retry. */
+export const isRetrySafe = (receipt) => Boolean(receipt && receipt.retry === 'safe');
+
 // A verdict belongs to one window and expires after the next planning turn.
 export const createHybridRecovery = (mode, rpc, runId, active = () => true) => {
   let frame = 0;

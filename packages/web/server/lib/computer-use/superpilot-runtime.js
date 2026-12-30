@@ -1,6 +1,6 @@
 import { createTrajectory } from './superpilot-trajectory.js';
 import { confirmInputTarget, desktopActions, desktopCommand, matchesDeleteSelection, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
-import { affirmativeClausesKeepQuotes, affirmativeGoal, createHybridRecovery, forbidsOverwrite, isAppendOnlyGoal, nativeCommand, resolveTargetRef } from './superpilot-native.js';
+import { affirmativeClausesKeepQuotes, affirmativeGoal, createHybridRecovery, forbidsOverwrite, isAppendOnlyGoal, isRetrySafe, nativeCommand, resolveTargetRef, semanticTokenAction } from './superpilot-native.js';
 import { canRetryBrowserVisually, checkedBrowserCommand, readBrowserPage, requiresBrowserRef } from './superpilot-browser.js';
 import { requestedTool, runApprovedTool } from './superpilot-tools.js';
 import { speculate } from './superpilot-batch.js';
@@ -3497,7 +3497,7 @@ export const createSuperPilotRuntime = ({
           '你是犇马领航伴侣（SuperPilot）的通用桌面与浏览器视觉规划智能体（Set-of-Mark Multimodal ReAct Agent）。\n'
           + '截图仅对无文字或重名控件作稀疏标注，完整编号见控件表。优先处理 modal 弹窗，再看 main 主区、toolbar 工具栏和 sidebar 侧栏。\n'
           + '请结合用户意图自主推理、拆解动作并在正确位置执行正确操作，只输出严格合法单行或多行 JSON（不要 Markdown 代码块；JSON 字符串内部若需引用词语请一律用单引号 \'\' 或中文书名号/引号「」，严禁在 JSON 字符串值内部裸写未转义的英文双引号 "）：\n'
-          + '{"intent":"execute|answer|ignore_ambient","thought":"简明观察与推理（80字内）","expected_change":"本步执行后预期的界面/数值变化（30字内）","plan_steps":["仅第1步输出完整拆解步骤，第2步起留空数组[]"],"memory_note":"需跨窗口记住的已读信息（无则留空）","done":false,"step_label":"本步简述","actions":[{"type":"click_menu|click|double_click|right_click|type_into|type|append_line|delete_line|delete_text|press|scroll|drag|hover|modifier_click|clipboard_get|clipboard_set|focus_window|open_app|activate_app|open_url|web_click|web_fill|web_select|web_press|set_value|select|point|overlay_circle|overlay_clear|wait|none","menu":"","ref_id":"","value":"","window_id":0,"modifiers":[],"to_point":[],"to_target_id":0,"target_id":0,"target_desc":"","point":[],"name":"","url":"","text":"","mode":"chars","count":1,"replace":false,"press_enter":false,"keys":"","direction":"down","amount":5}],"reply":"完成后给用户的自然口语汇报"}\n'
+          + '{"intent":"execute|answer|ignore_ambient","thought":"简明观察与推理（80字内）","expected_change":"本步执行后预期的界面/数值变化（30字内）","plan_steps":["仅第1步输出完整拆解步骤，第2步起留空数组[]"],"memory_note":"需跨窗口记住的已读信息（无则留空）","done":false,"step_label":"本步简述","actions":[{"type":"click_menu|click|check|uncheck|scroll_into_view|double_click|right_click|type_into|type|append_line|delete_line|delete_text|press|scroll|drag|hover|modifier_click|clipboard_get|clipboard_set|focus_window|open_app|activate_app|open_url|web_click|web_fill|web_select|web_press|set_value|select|point|overlay_circle|overlay_clear|wait|none","menu":"","ref_id":"","value":"","window_id":0,"modifiers":[],"to_point":[],"to_target_id":0,"target_id":0,"target_desc":"","point":[],"name":"","url":"","text":"","mode":"chars","count":1,"replace":false,"press_enter":false,"keys":"","direction":"down","amount":5}],"reply":"完成后给用户的自然口语汇报"}\n'
           + (allowLocalTool ? '常规操作无法完成时可单独申请一次人工审批，type 为 local_tool，tool 仅允许 {"kind":"jxa_focus 或 applescript_focus","owner":"用户点名的应用","pid":可见进程号}、{"kind":"shortcut","name":"用户用引号指定的快捷指令名"}、{"kind":"browser_open","url":"用户明确给出的 HTTPS 网址"}。严禁提交代码。\n' : '')
           + 'drag 起点用 target_id 或 point，终点用 to_target_id 或 to_point，均限同一窗口。hover 悬停展开菜单后重新观察。modifier_click 用 modifiers 数组选择 cmd 或 shift。scroll 方向支持 left/right/up/down。切换应用到前台优先用 activate_app(name)；focus_window 仅用于同应用多窗口精确前置（填可见 window_id）。仅用户明确要求时用 clipboard_get 在本机显示，或 clipboard_set(text) 写入。每次只安排一个这类动作。\n'
           + '带 AX 标志的控件优先用 target_id 操作。set_value 仅设置空输入框或按要求替换，select 通过 value 选择下拉项。追加文字用 type_into。\n'
@@ -3551,6 +3551,9 @@ export const createSuperPilotRuntime = ({
               + (snap.ocr_deferred ? '当前帧文字识别未及时返回，按截图检查自绘弹窗。\n' : '')
               + (page ? `网页 DOM 引用表（后台标签页可能与桌面截图不同）\n${page.table}\n` : '')
               + (menuSummary ? `【当前应用可用原生顶栏菜单（click_menu 100%零误差直达，优先于猜小图标）】:\n${menuSummary}\n` : '')
+              + (Array.isArray(snap?.surfaces) && snap.surfaces.length > 0
+                ? `【⚠️ 检测到前置弹窗/Sheet/菜单表面（请先处理顶层表面，避免误点背后窗口）】: ${snap.surfaces.slice(0, 4).map((s) => `${s.role}${s.title ? `(${s.title})` : ''}`).join('、')}\n`
+                : '')
               + (diffNotes.length > 0 ? `【上一步执行后的界面客观变化反馈】:\n${diffNotes.join('\n')}\n` : '')
               + (somTable ? `【当前画面 Set-of-Mark 控件编号表（含未标注项）】:\n${somTable}\n` : '')
               + `已执行步骤: ${executedHistory.slice(-3).join(' -> ') || '无（第1步）'}\n`
@@ -3984,7 +3987,7 @@ export const createSuperPilotRuntime = ({
 
           // Hard guard: never autonomously click, type, or press keys inside Antigravity / SuperWagie unless explicitly named!
           if (
-            ['drag', 'hover', 'modifier_click', 'scroll', 'click_menu', 'click', 'double_click', 'triple_click', 'right_click', 'type', 'type_into', 'append_line', 'set_value', 'select', 'delete_line', 'delete_text', 'press'].includes(actType)
+            ['drag', 'hover', 'modifier_click', 'scroll', 'click_menu', 'click', 'check', 'uncheck', 'scroll_into_view', 'double_click', 'triple_click', 'right_click', 'type', 'type_into', 'append_line', 'set_value', 'select', 'delete_line', 'delete_text', 'press'].includes(actType)
             && isSelfOrProtectedIDE(activeTargetOwner, goal)
           ) {
             finalSummary = `检测到当前目标窗口位于开发环境「${activeTargetOwner}」，为防止误注入消息已停止自动键入；如需在此窗口输入请明确点名。`;
@@ -4034,6 +4037,30 @@ export const createSuperPilotRuntime = ({
           const protectedAddress = /Chrome|Safari|Arc|Edge|Firefox|Brave/i.test(activeTargetOwner)
             && /地址|网址|address|omnibox|url/i.test(somTarget?.label || somTarget?.placeholder || '')
             && /127\.0\.0\.1:4789|localhost:4789/.test(somTarget?.value || '');
+          const semanticReq = !protectedAddress
+            && ['check', 'uncheck', 'scroll_into_view'].includes(actType)
+            && semanticTokenAction({ ...act, type: actType }, somTarget, targetWin, goal);
+          if (semanticReq) {
+            const semRep = await rpcCall('pilot.semantic_action', semanticReq).catch((e) => ({
+              ok: false,
+              code: 'rpc_error',
+              retry: 'unsafe',
+              detail: e?.message || String(e),
+            }));
+            const semOk = Boolean(semRep?.ok);
+            console.info(`[superpilot-act] step=${step} type=${actType} via=remote_token ok=${semOk} code=${semRep?.code || '-'} retry=${semRep?.retry || '-'}`);
+            reobserve = true;
+            if (semOk) {
+              mutatedUiThisTurn = !semRep?.idempotent_noop;
+            } else if (!isRetrySafe(semRep)) {
+              finalSummary = '无法确认语义控件操作结果，已暂停以避免重复执行。';
+              stoppedLoopEarly = true;
+            }
+            executedHistory.push(`${step}.${actType}#${somTarget.id}(${semOk ? (semRep?.idempotent_noop ? 'already_set' : 'ok') : semRep?.code || 'err'})`);
+            pushFeedItem({ kind: 'action', role: 'assistant', lane: 'AX 持久句柄语义直达', ok: semOk, text: stepLabel });
+            break;
+          }
+
           const native = !protectedAddress && nativeCommand({ ...act, type: actType }, somTarget, targetWin, goal);
           if (native) {
             const rep = await recovery.execute(executeWithPoliteMouseYield,

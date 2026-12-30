@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { affirmativeClausesKeepQuotes, affirmativeGoal, createHybridRecovery, isAppendOnlyGoal, nativeCommand, resolveTargetRef } from './superpilot-native.js';
+import { affirmativeClausesKeepQuotes, affirmativeGoal, createHybridRecovery, isAppendOnlyGoal, isRetrySafe, nativeCommand, resolveTargetRef, semanticTokenAction } from './superpilot-native.js';
 
 const window = { pid: 42, window_id: 15 };
 const target = { element_token: 's0000002a:11', driver_role: 'AXTextField', driver_label: 'Title', single_line: true, editable: true };
@@ -138,4 +138,29 @@ it('preserves double-negative imperatives, quoted UI click targets, and affirmat
   expect(affirmativeClausesKeepQuotes('把单词 "DRAFT" 删掉，不要删除单词 "FINAL"')).toContain('"DRAFT"');
   expect(affirmativeClausesKeepQuotes('把单词 "DRAFT" 删掉，不要删除单词 "FINAL"')).not.toContain('FINAL');
   expect(isAppendOnlyGoal('在输入框后面加上 V2')).toBe(true);
+});
+
+it('builds durable remote-token semantic actions for check/uncheck/scroll_into_view and enforces honest retry safety', () => {
+  const tokTarget = { id: 9, remote_token: 'deadbeef01020304', editable: true, role: 'CheckBox', value: '' };
+  expect(semanticTokenAction({ type: 'check' }, tokTarget, window, '勾选自动保存')).toEqual({
+    target_pid: 42,
+    remote_token: 'deadbeef01020304',
+    op: 'check',
+  });
+  expect(semanticTokenAction({ type: 'scroll_into_view' }, tokTarget, window, '滚动到选项')).toEqual({
+    target_pid: 42,
+    remote_token: 'deadbeef01020304',
+    op: 'scroll_into_view',
+  });
+  const populated = { ...tokTarget, role: 'TextField', value: 'existing note' };
+  expect(semanticTokenAction({ type: 'set_value', value: 'overwrite' }, populated, window, '补充一行')).toBeNull();
+  expect(semanticTokenAction({ type: 'set_value', value: 'new' }, populated, window, '把标题替换成 new')).toEqual({
+    target_pid: 42,
+    remote_token: 'deadbeef01020304',
+    op: 'set_value',
+    value: 'new',
+  });
+  expect(isRetrySafe({ ok: false, retry: 'safe' })).toBe(true);
+  expect(isRetrySafe({ ok: false, retry: 'unsafe' })).toBe(false);
+  expect(isRetrySafe({ ok: true, retry: 'unsafe' })).toBe(false);
 });
