@@ -32,6 +32,7 @@ const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecu
       return { approved: true };
     }
     if (method === 'pilot.speak') calls.push('speech');
+    if (method === 'pilot.hud_draw') calls.push(['hud_draw', params]);
     if (method === 'pilot.undo_last_action') {
       calls.push('undo');
       return { ok: true, undone: true, app_name: 'Editor', detail: '已向 Editor 发送撤销（Cmd+Z）' };
@@ -1231,6 +1232,60 @@ it('carries unresolved goals into the next turn and clears them once verified co
       expect(seenVerifyGoals[1]).toContain('打开有道云笔记并写入标题测试');
       expect(seenPrompts[2]).not.toContain('尚未确认完成的前序指令');
       expect(seenVerifyGoals[2]).not.toContain('打开有道云笔记并写入标题测试');
+    },
+  });
+});
+
+it('draws expressive heart/path overlays without browser-ref veto and reopens prior task on user failure feedback', async () => {
+  const seenPrompts = [];
+  await simulate({
+    overrides: {
+      env: { SUPERPILOT_HUD_DISABLED: '0' },
+      fetchImpl: async (_, opts) => {
+        if (opts.method === 'GET') return Response.json({ data: [] });
+        const body = JSON.parse(opts.body);
+        const sys = String(body.messages?.[0]?.content || '');
+        if (sys.startsWith('SuperPilot assertion')) {
+          return Response.json({ choices: [{ message: { content: JSON.stringify({ satisfied: true, source: 'visual', evidence: 'verified' }) } }] });
+        }
+        const userPart = body.messages?.at(-1)?.content;
+        const promptText = Array.isArray(userPart) ? String(userPart[0]?.text || '') : String(userPart || '');
+        if (promptText.startsWith('[Frame #')) {
+          seenPrompts.push(promptText);
+        }
+        return Response.json({
+          choices: [{
+            message: {
+              content: JSON.stringify({
+                intent: 'execute',
+                prior_check: 'merged',
+                done: false,
+                actions: [
+                  { type: 'overlay_draw', shape: 'path', points: [[300, 300], [500, 200], [700, 300]], color: 'pink', smooth: true },
+                  { type: 'overlay_subtitle', text: '已经帮你画好啦', tone: 'heart' },
+                ],
+                reply: '已经画好并展示字幕啦',
+              }),
+            },
+          }],
+        });
+      },
+    },
+    frames: [frame(1), frame(2), frame(3), frame(4)],
+    exercise: async (runtime, calls) => {
+      // 1. Instant direct heart draw
+      await runtime.sendChat({ text: '在屏幕上画一个爱心', attachScreen: false });
+      const hudDraws = () => calls.filter((c) => Array.isArray(c) && c[0] === 'hud_draw').map((c) => c[1]);
+      expect(hudDraws().some((d) => d.op === 'heart' && d.color === 'red')).toBe(true);
+
+      // 2. User reports previous task failed -> reopens into unresolvedGoals & task ledger, then VLM draws custom path + subtitle
+      await runtime.sendChat({ text: '刚才那个没画出来，再画个笑脸弧线', attachScreen: false });
+      expect(seenPrompts.length).toBeGreaterThanOrEqual(1);
+      expect(seenPrompts[0]).toContain('最近任务执行账本');
+      expect(seenPrompts[0]).toContain('用户反馈上轮未成功');
+      expect(seenPrompts[0]).toContain('在屏幕上画一个爱心');
+      expect(hudDraws().some((d) => d.op === 'path' && Array.isArray(d.points) && d.points.length === 3)).toBe(true);
+      expect(hudDraws().some((d) => d.op === 'subtitle' && d.text.includes('已经帮你画好啦'))).toBe(true);
     },
   });
 });

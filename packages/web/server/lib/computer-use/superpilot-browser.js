@@ -122,7 +122,10 @@ export const checkedBrowserCommand = async (act, page, reread) => {
 // The desktop capture can belong to another app while the agent tab is in the background.
 export const requiresBrowserRef = (type) =>
   !webActions.has(type) && !['open_app', 'activate_app', 'focus_app', 'focus_window', 'open_url',
-    'wait', 'none', 'clipboard_get', 'clipboard_set', 'overlay_clear'].includes(type);
+    'wait', 'none', 'clipboard_get', 'clipboard_set', 'point',
+    'overlay_clear', 'overlay_circle', 'overlay_arrow', 'overlay_draw',
+    'overlay_heart', 'overlay_star', 'overlay_rect', 'overlay_path',
+    'overlay_text', 'overlay_subtitle'].includes(type);
 
 // Only an explicit no-effect refusal can be retried against visible pixels.
 export const canRetryBrowserVisually = (outcome, snapshot) => {

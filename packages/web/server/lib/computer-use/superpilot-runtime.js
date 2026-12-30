@@ -184,7 +184,7 @@ export const hasComputerDirectedSignal = (
   }
 
   // 3. Explicit OS / App / Browser / HUD / Screen Vision / Memory / Reasoning / Deletion / Daily Task commands & questions
-  const signal = /(打开|启动|运行|唤起|关闭|退出|最小化|最大化|全屏|前台|后台|置顶|最前|最前面|前面|拿出来|调出来|弹出来|显示出来|切过来|拉出来|放出来|切到|换到|调到|放到(?:前台|最前|最前面|上面|前面|桌面|屏幕|废纸篓|回收站)|点击|点一下|点开|双击|右击|右键|滚动|往下|往上|向下|向上|下滑|上滑|翻页|下一页|上一页|下一个标签|上一个标签|新标签页|新建标签|刷新|后退|返回上一页|网址|网站|地址栏|访问|跳转|百度|必应|谷歌|知乎|b站|github|拖拽|拖动|输入|打字|写字|听写|填写|填入|写上|写一篇|写一段|写一句|再写|接着写|继续写|补充一句|写笔记|写标题|写正文|标题|正文|记一下|记下来|抄下来|添一条|加一条|列一下|整理|翻译|复制|粘贴|剪切|全选|选中|选择|选一下|勾选|回车|换行|退格|回退|撤销|保存|删除|删掉|删了|删一|删这|删那|去掉|抹掉|移除|废纸篓|回收站|第一行|第二行|第三行|第四行|最后一行|这一行|那一行|当前行|某一行|文件|文件夹|搜索|搜一下|查找|查一下|看看|算一下|计算|乘以|除以|加上|减去|等于多少|结果告诉|告诉我|汇报一下|计算器|备忘录|日历|提醒事项|终端|访达|系统设置|音量|亮度|蓝牙|wifi|天气|新建|创建|先建|建一个|建个|来一篇|整一篇|普通笔记|空白笔记|新笔记|建个笔记|写篇笔记|记个笔记|切换|放大|缩小|画个|画一|画圆|画圈|画箭头|圈出|圈点|圈一下|标出|标一下|高亮|擦掉|清除|清空|看屏|识屏|识别|屏幕|画面|桌面|窗口|页面|网页|界面|浏览器|编辑区|按钮|图标|菜单|输入框|搜索框|开关|弹窗|报错|刚才.*(?:画面|屏幕|窗口|页面|内容|软件|应用|标题)|回看|读一下|念一下|总结一下|在哪|在哪里|哪个位置|怎么点|怎么开|怎么找|这是什么|听不懂|听得懂|听到吗|听见吗|在听吗|完成了吗|新建了吗|建好了吗|打开了吗|出来了吗|好了吗|没反应|没动静|没打开|看不到|看不见|没输入|输错|写错|写代码|改代码|跑单测|git\b|open |launch |activate |focus |bring .*front|draw |scroll |click |type |delete |remove |backspace|save\b|calculate |where is|what is on)/i.exec(lower);
+  const signal = /(打开|启动|运行|唤起|关闭|退出|最小化|最大化|全屏|前台|后台|置顶|最前|最前面|前面|拿出来|调出来|弹出来|显示出来|切过来|拉出来|放出来|切到|换到|调到|放到(?:前台|最前|最前面|上面|前面|桌面|屏幕|废纸篓|回收站)|点击|点一下|点开|双击|右击|右键|滚动|往下|往上|向下|向上|下滑|上滑|翻页|下一页|上一页|下一个标签|上一个标签|新标签页|新建标签|刷新|后退|返回上一页|网址|网站|地址栏|访问|跳转|百度|必应|谷歌|知乎|b站|github|拖拽|拖动|输入|打字|写字|听写|填写|填入|写上|写一篇|写一段|写一句|再写|接着写|继续写|补充一句|写笔记|写标题|写正文|标题|正文|记一下|记下来|抄下来|添一条|加一条|列一下|整理|翻译|复制|粘贴|剪切|全选|选中|选择|选一下|勾选|回车|换行|退格|回退|撤销|保存|删除|删掉|删了|删一|删这|删那|去掉|抹掉|移除|废纸篓|回收站|第一行|第二行|第三行|第四行|最后一行|这一行|那一行|当前行|某一行|文件|文件夹|搜索|搜一下|查找|查一下|看看|算一下|计算|乘以|除以|加上|减去|等于多少|结果告诉|告诉我|汇报一下|计算器|备忘录|日历|提醒事项|终端|访达|系统设置|音量|亮度|蓝牙|wifi|天气|新建|创建|先建|建一个|建个|来一篇|整一篇|普通笔记|空白笔记|新笔记|建个笔记|写篇笔记|记个笔记|切换|放大|缩小|画个|画一|画颗|画只|画朵|画圆|画圈|画箭头|爱心|星星|字幕|圈出|圈点|圈一下|标出|标一下|高亮|擦掉|清除|清空|看屏|识屏|识别|屏幕|画面|桌面|窗口|页面|网页|界面|浏览器|编辑区|按钮|图标|菜单|输入框|搜索框|开关|弹窗|报错|刚才.*(?:画面|屏幕|窗口|页面|内容|软件|应用|标题)|回看|读一下|念一下|总结一下|在哪|在哪里|哪个位置|怎么点|怎么开|怎么找|这是什么|听不懂|听得懂|听到吗|听见吗|在听吗|完成了吗|新建了吗|建好了吗|打开了吗|出来了吗|好了吗|没成功|没画出来|没反应|没动静|没打开|看不到|看不见|没输入|输错|写错|写代码|改代码|跑单测|git\b|open |launch |activate |focus |bring .*front|draw |scroll |click |type |delete |remove |backspace|save\b|calculate |where is|what is on)/i.exec(lower);
   if (!signal) return false;
   if (!interrupting) return true;
 
@@ -1387,6 +1387,7 @@ export const createSuperPilotRuntime = ({
   const recentTtsOutputs = [];
   const conversationTurns = [];
   const unresolvedGoals = [];
+  const recentTaskLedger = [];
   let activeGoalContext = null;
   let lastPreemptWasStop = false;
   const stitchedVoiceGenerations = new Set();
@@ -1407,7 +1408,29 @@ export const createSuperPilotRuntime = ({
       unresolvedGoals.shift();
     }
   };
-  const recordUnresolvedGoal = (text, reason = '尚未确认完成') => {
+  const pruneTaskLedger = () => {
+    const cutoff = Date.now() - 120_000;
+    while (recentTaskLedger.length > 0 && recentTaskLedger[0].at < cutoff) {
+      recentTaskLedger.shift();
+    }
+    while (recentTaskLedger.length > 5) {
+      recentTaskLedger.shift();
+    }
+  };
+  const recordTaskLedgerEntry = ({ goal: taskGoal, status, actionsSummary = '', reason = '' }) => {
+    const clean = String(taskGoal || '').trim().slice(0, 260);
+    if (!clean) return;
+    pruneTaskLedger();
+    recentTaskLedger.push({
+      goal: clean,
+      status: status || 'unverified',
+      actionsSummary: String(actionsSummary || '').trim().slice(0, 180),
+      reason: String(reason || '').trim().slice(0, 120),
+      at: Date.now(),
+    });
+    pruneTaskLedger();
+  };
+  const recordUnresolvedGoal = (text, reason = '尚未确认完成', actionsSummary = '') => {
     const clean = String(text || '').trim().slice(0, 320);
     if (!clean) return;
     pruneUnresolvedGoals();
@@ -1415,30 +1438,65 @@ export const createSuperPilotRuntime = ({
     if (existing) {
       existing.at = Date.now();
       existing.reason = String(reason || existing.reason).slice(0, 120);
+      if (actionsSummary) existing.actionsSummary = String(actionsSummary).slice(0, 160);
       return;
     }
-    unresolvedGoals.push({ text: clean, at: Date.now(), reason: String(reason || '尚未确认完成').slice(0, 120) });
+    unresolvedGoals.push({
+      text: clean,
+      at: Date.now(),
+      reason: String(reason || '尚未确认完成').slice(0, 120),
+      actionsSummary: String(actionsSummary || '').slice(0, 160),
+    });
     pruneUnresolvedGoals();
   };
   const resolveAllPendingGoals = () => {
     unresolvedGoals.length = 0;
     if (lastVoiceTurn) lastVoiceTurn.resolved = true;
   };
+  const USER_REPORTED_FAILURE_RE = /(?:没成功|没有成功|没做到|没做完|没画出来|画不出来|画错了|没显示|看不到|看不见|没出来|没打开|没点上|没点到|没写上|写错了|输错了|没反应|没动静|没变化|重来|重新来|再试一次|再画一次|刚才那个没|上一步没)/;
+  const reopenLastTaskIfUserReportsFailure = (text) => {
+    if (!USER_REPORTED_FAILURE_RE.test(String(text || ''))) return;
+    pruneTaskLedger();
+    const latest = [...recentTaskLedger].reverse().find((entry) => entry.goal && entry.goal !== text);
+    if (latest) {
+      recordUnresolvedGoal(latest.goal, '用户反馈上轮未成功，需对照当前屏幕复核重做', latest.actionsSummary);
+    }
+  };
   const getActiveUnresolvedGoals = (currentText = '') => {
     pruneUnresolvedGoals();
     const trimmed = String(currentText || '').trim();
     return unresolvedGoals.filter((g) => g.text && g.text !== trimmed);
   };
+  const formatRecentTaskLedgerBlock = (currentText = '') => {
+    pruneTaskLedger();
+    const trimmed = String(currentText || '').trim();
+    const items = recentTaskLedger.filter((e) => e.goal && e.goal !== trimmed).slice(-3);
+    if (items.length === 0) return '';
+    const iconFor = (s) => (
+      s === 'verified_done' ? '✅已校验完成'
+        : s === 'failed' ? '❌执行失败'
+          : s === 'interrupted' ? '⏸执行被打断'
+            : '⚠️未确认完成'
+    );
+    const lines = items.map((e, idx) => (
+      `${idx + 1}. [${iconFor(e.status)}] 「${e.goal}」`
+      + (e.actionsSummary ? ` | 已执行：${e.actionsSummary}` : '')
+      + (e.reason ? ` | 结果：${e.reason}` : '')
+    )).join('\n');
+    return `【最近任务执行账本（供对照当前屏幕核验前序任务是否真正成功）】:\n${lines}\n`;
+  };
   const formatUnresolvedGoalsBlock = (currentText = '') => {
     const items = getActiveUnresolvedGoals(currentText);
     if (items.length === 0) return '';
-    const lines = items.map((g, idx) => `${idx + 1}. 「${g.text}」（上轮状态：${g.reason}）`).join('\n');
+    const lines = items.map((g, idx) => (
+      `${idx + 1}. 「${g.text}」（上轮状态：${g.reason}${g.actionsSummary ? `；已尝试：${g.actionsSummary}` : ''}）`
+    )).join('\n');
     return (
       '【⚠️ 连续任务上下文：尚未确认完成的前序指令】\n'
       + `${lines}\n`
-      + '处理铁律：请先对照当前屏幕客观状态判断上述前序指令是否已经正确完成——\n'
-      + '- 若当前屏幕显示前序指令已经正确完成，直接忽略前序，只处理本轮新指令；\n'
-      + '- 若前序指令尚未执行、未执行完或执行有误，必须把前序未完成的要求与本轮指令合并分析、一起执行到位！\n'
+      + '处理铁律：请先对照当前屏幕客观状态逐条判断上述前序指令是否已经真正成功——\n'
+      + '- 若当前屏幕清楚显示前序指令已经正确完成，将 prior_check 设为 "already_done"，直接忽略前序，只处理本轮新指令；\n'
+      + '- 若前序指令尚未执行、未执行完、执行有误或画面未见预期结果，将 prior_check 设为 "merged"（或 "needs_retry"），必须把前序未完成的要求与本轮指令合并分析、一起执行到位！\n'
     );
   };
   const buildVerificationGoal = (goalText) => {
@@ -2463,7 +2521,7 @@ export const createSuperPilotRuntime = ({
           text: cleanText,
           audio_b64: synth.audioB64,
           audio_mime: synth.mimeType,
-          caption: true,
+          caption: false,
         }).catch(() => null);
         console.info(`[superpilot-tts] tier=cloud model=${synth.model || 'tts'} ms=${Date.now() - t0} chars=${cleanText.length}`);
         rememberSpokenTts(cleanText);
@@ -2475,7 +2533,7 @@ export const createSuperPilotRuntime = ({
       await rpcCall('pilot.speak', {
         text: cleanText,
         voice: getPersonaProfile().macSayVoice,
-        caption: true,
+        caption: false,
       }).catch(() => null);
       console.info(`[superpilot-tts] tier=say ms=${Date.now() - t0} chars=${cleanText.length}`);
       rememberSpokenTts(cleanText);
@@ -2485,12 +2543,35 @@ export const createSuperPilotRuntime = ({
     }
   };
 
-  const maybeSpeakReply = async (text, { viaVoice = false, force = false, cacheKey = '' } = {}) => {
+  const showAgentSubtitle = (text, { tone = 'info', subtext = '', ttlMs = 0 } = {}) => {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+    if (!clean || env.SUPERPILOT_HUD_DISABLED === '1') return;
+    const speaker = mascotPersona === 'female' ? '✨ 小美犇' : '🐂 小傻犇';
+    const computedTtl = ttlMs > 0
+      ? ttlMs
+      : Math.min(11_500, Math.max(4_400, 3_200 + clean.length * 105));
+    void rpcCall('pilot.hud_draw', {
+      op: 'subtitle',
+      text: clean,
+      speaker,
+      subtext: String(subtext || '').trim().slice(0, 96),
+      tone,
+      ttl_ms: computedTtl,
+    }).catch(() => null);
+  };
+
+  const maybeSpeakReply = async (text, { viaVoice = false, force = false, cacheKey = '', tone = 'info', subtext = '' } = {}) => {
     const clean = String(text || '')
       .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
       .replace(/\s+/g, ' ')
       .trim();
-    if (!clean || !ttsEnabledPref || env.VITEST || env.NODE_ENV === 'test') return;
+    if (!clean) return;
+    if (!env.VITEST && env.NODE_ENV !== 'test') {
+      const effectiveTone = cacheKey.startsWith('ack:') ? 'thinking' : tone;
+      const effectiveTtl = cacheKey.startsWith('ack:') ? 3_800 : 0;
+      showAgentSubtitle(clean, { tone: effectiveTone, subtext, ttlMs: effectiveTtl });
+    }
+    if (!ttsEnabledPref || env.VITEST || env.NODE_ENV === 'test') return;
     if (force || viaVoice || Boolean(voiceSessionStartedAt)) {
       const myTtsEpoch = ++ttsSpeechEpoch;
       rememberSpokenTts(clean);
@@ -3114,7 +3195,7 @@ export const createSuperPilotRuntime = ({
         },
         {
           role: 'user',
-          content: `viaVoice=${viaVoice ? 'true' : 'false'} | 最近应用=${lastTargetAppName || '无'}\n${formatUnresolvedGoalsBlock(text)}【最近多轮对话上下文】:\n${formatRecentConversationHistory(8, text)}\n【用户本轮说】：${text}`,
+          content: `viaVoice=${viaVoice ? 'true' : 'false'} | 最近应用=${lastTargetAppName || '无'}\n${formatUnresolvedGoalsBlock(text)}${formatRecentTaskLedgerBlock(text)}【最近多轮对话上下文】:\n${formatRecentConversationHistory(8, text)}\n【用户本轮说】：${text}`,
         },
       ],
     });
@@ -3791,7 +3872,10 @@ export const createSuperPilotRuntime = ({
           '你是犇马领航伴侣（SuperPilot）的通用桌面与浏览器视觉规划智能体（Set-of-Mark Multimodal ReAct Agent）。\n'
           + '截图仅对无文字或重名控件作稀疏标注，完整编号见控件表。优先处理 modal 弹窗，再看 main 主区、toolbar 工具栏和 sidebar 侧栏。\n'
           + '请结合用户意图自主推理、拆解动作并在正确位置执行正确操作，只输出严格合法单行或多行 JSON（不要 Markdown 代码块；JSON 字符串内部若需引用词语请一律用单引号 \'\' 或中文书名号/引号「」，严禁在 JSON 字符串值内部裸写未转义的英文双引号 "）：\n'
-          + '{"intent":"execute|answer|ignore_ambient","thought":"简明观察与推理（80字内）","expected_change":"本步执行后预期的界面/数值变化（30字内）","plan_steps":["仅第1步输出完整拆解步骤，第2步起留空数组[]"],"memory_note":"需跨窗口记住的已读信息（无则留空）","done":false,"step_label":"本步简述","actions":[{"type":"click_menu|click|check|uncheck|scroll_into_view|double_click|right_click|type_into|type|append_line|delete_line|delete_text|press|scroll|drag|hover|modifier_click|clipboard_get|clipboard_set|focus_window|open_app|activate_app|open_url|web_click|web_fill|web_select|web_press|set_value|select|point|overlay_circle|overlay_clear|wait|none","menu":"","ref_id":"","value":"","window_id":0,"modifiers":[],"to_point":[],"to_target_id":0,"target_id":0,"target_desc":"","point":[],"name":"","url":"","text":"","mode":"chars","count":1,"replace":false,"press_enter":false,"keys":"","direction":"down","amount":5}],"reply":"完成后给用户的自然口语汇报"}\n'
+          + '{"intent":"execute|answer|ignore_ambient","prior_check":"none|already_done|needs_retry|merged","thought":"简明观察与推理（先判断前序任务是否已在屏幕上成功，80字内）","expected_change":"本步执行后预期的界面/数值变化（30字内）","plan_steps":["仅第1步输出完整拆解步骤，第2步起留空数组[]"],"memory_note":"需跨窗口记住的已读信息（无则留空）","done":false,"step_label":"本步简述","actions":[{"type":"click_menu|click|check|uncheck|scroll_into_view|double_click|right_click|type_into|type|append_line|delete_line|delete_text|press|scroll|drag|hover|modifier_click|clipboard_get|clipboard_set|focus_window|open_app|activate_app|open_url|web_click|web_fill|web_select|web_press|set_value|select|point|overlay_draw|overlay_circle|overlay_arrow|overlay_subtitle|overlay_clear|wait|none","shape":"","color":"","fill":true,"closed":false,"smooth":true,"radius":0,"width":0,"height":0,"points":[],"tone":"","menu":"","ref_id":"","value":"","window_id":0,"modifiers":[],"to_point":[],"to_target_id":0,"target_id":0,"target_desc":"","point":[],"name":"","url":"","text":"","mode":"chars","count":1,"replace":false,"press_enter":false,"keys":"","direction":"down","amount":5}],"reply":"完成后给用户的自然口语汇报"}\n'
+          + '屏幕透明画笔与字幕（纯视觉呈现，鼠标穿透，不改动任何窗口，不受网页 DOM 引用表限制，可一次输出多个绘制动作组合图形）：\n'
+          + '- 画任意图形用 overlay_draw：支持 shape="heart"(爱心)|"star"(星星)|"circle"(圆)|"rect"(方框)|"arrow"(箭头，用 point+to_point)|"path"(任意折线/曲线/笑脸/自定义图案，points 填 [[x,y],...] 0..1000 归一化坐标，smooth:true, closed:true/false)|"text"(屏幕文字标签)，可配 color("red"|"pink"|"orange"|"gold"|"green"|"cyan"|"blue"|"purple"|"white"|"#RRGGBB")、point([x,y] 0..1000 坐标，省略则居中)、radius、text(标注文字)。\n'
+          + '- 向操作者展示屏幕字幕提示用 overlay_subtitle（text 填字幕内容，tone 可选 "info"|"thinking"|"success"|"warn"|"heart"）；清除屏幕画笔用 overlay_clear。\n'
           + (allowLocalTool ? '常规操作无法完成时可单独申请一次人工审批，type 为 local_tool，tool 仅允许 {"kind":"jxa_focus 或 applescript_focus","owner":"用户点名的应用","pid":可见进程号}、{"kind":"shortcut","name":"用户用引号指定的快捷指令名"}、{"kind":"browser_open","url":"用户明确给出的 HTTPS 网址"}。严禁提交代码。\n' : '')
           + 'drag 起点用 target_id 或 point，终点用 to_target_id 或 to_point，均限同一窗口。hover 悬停展开菜单后重新观察。modifier_click 用 modifiers 数组选择 cmd 或 shift。scroll 方向支持 left/right/up/down。切换应用到前台优先用 activate_app(name)；focus_window 仅用于同应用多窗口精确前置（填可见 window_id）。仅用户明确要求时用 clipboard_get 在本机显示，或 clipboard_set(text) 写入。每次只安排一个这类动作。\n'
           + '带 AX 标志的控件优先用 target_id 操作。set_value 仅设置空输入框或按要求替换，select 通过 value 选择下拉项。追加文字用 type_into。\n'
@@ -3839,6 +3923,7 @@ export const createSuperPilotRuntime = ({
               `[Frame #${frameId}] 历史截图和动作只供参考。操作仅可使用本帧编号，执行结果以当前反馈为准。\n`
               + `输入来源: ${viaVoice ? 'viaVoice=true' : 'viaVoice=false'} | 模式: ${currentMode}\n`
               + formatUnresolvedGoalsBlock(goal)
+              + formatRecentTaskLedgerBlock(goal)
               + `【最近多轮对话上下文（务必延续前文要求与上下文，不要遗忘用户前面交代的内容）】:\n${formatRecentConversationHistory(8, goal)}\n`
               + `最近操作应用: ${lastTargetAppName || '无'} | 跨步记忆便签: ${workingMemoryNotes.join(' | ') || '无'}\n`
               + `活跃窗口列表: ${winSummary || '无'}${imageSize ? ` | 截图分辨率: ${imageSize.width}x${imageSize.height}` : ''}\n`
@@ -4011,7 +4096,128 @@ export const createSuperPilotRuntime = ({
           return rep;
         };
 
-        for (const candidate of rawActions.slice(0, 1)) {
+        const OVERLAY_ACTION_TYPES = new Set([
+          'overlay_draw', 'overlay_heart', 'overlay_star', 'overlay_rect',
+          'overlay_circle', 'overlay_arrow', 'overlay_path', 'overlay_text',
+          'overlay_subtitle', 'overlay_clear',
+        ]);
+        const allOverlayActions = rawActions.length > 0
+          && rawActions.every((a) => OVERLAY_ACTION_TYPES.has(String(a?.type || '').toLowerCase()));
+        if (plan.prior_check === 'already_done') {
+          resolveAllPendingGoals();
+        }
+        const actionsToRun = allOverlayActions ? rawActions.slice(0, 8) : rawActions.slice(0, 1);
+        let ranOverlayDrawThisTurn = false;
+        let lastOverlaySummary = '';
+
+        const toScreenCoord = (rawPt) => {
+          if (!Array.isArray(rawPt) || rawPt.length < 2) return null;
+          const rx = Number(rawPt[0]);
+          const ry = Number(rawPt[1]);
+          if (!Number.isFinite(rx) || !Number.isFinite(ry)) return null;
+          if (rx <= 1000 && ry <= 1000) {
+            return [Math.round(capX + (rx / 1000) * capW), Math.round(capY + (ry / 1000) * capH)];
+          }
+          return [Math.round(rx), Math.round(ry)];
+        };
+
+        const dispatchOverlayAction = async (act, actType) => {
+          if (actType === 'overlay_clear') {
+            await rpcCall('pilot.hud_draw', { op: 'clear', keep_subtitle: true }).catch(() => null);
+            return '已清除屏幕上的透明画笔标注。';
+          }
+          if (actType === 'overlay_subtitle') {
+            const subMsg = String(act.text || act.label || plan.reply || '').trim();
+            if (subMsg) {
+              showAgentSubtitle(subMsg, { tone: act.tone || 'info', ttlMs: Number(act.ttl_ms) || 0 });
+            }
+            return subMsg || '已在屏幕上显示智能体字幕提示。';
+          }
+          keepHudAnnotationVisible = true;
+          const rawShape = actType === 'overlay_draw'
+            ? String(act.shape || (Array.isArray(act.points) && act.points.length >= 2 ? 'path' : 'circle')).toLowerCase()
+            : actType.replace(/^overlay_/, '');
+          const ttlMs = Number(act.ttl_ms) >= 1500 ? Number(act.ttl_ms) : 12_000;
+          const pt = toScreenCoord(act.point);
+          const toPt = toScreenCoord(act.to_point);
+          if (rawShape === 'circle' && !pt && !act.radius && actType === 'overlay_circle') {
+            const { cx, cy, radius, label } = await highlightTargetOnHud({ queryText: act.text || goal });
+            return `已在桌面坐标 (${cx}, ${cy}) 绘制半径 ${radius}px 的透明圆环「${label}」。`;
+          }
+          if (rawShape === 'path' || rawShape === 'polyline' || rawShape === 'polygon') {
+            const rawPts = Array.isArray(act.points) ? act.points : [];
+            const mappedPts = rawPts.map((p) => (Array.isArray(p) ? toScreenCoord(p) : (p && Number.isFinite(Number(p.x)) ? toScreenCoord([p.x, p.y]) : null))).filter(Boolean);
+            if (mappedPts.length >= 2) {
+              await rpcCall('pilot.hud_draw', {
+                op: 'path',
+                points: mappedPts,
+                closed: Boolean(act.closed || rawShape === 'polygon'),
+                smooth: act.smooth !== false,
+                fill: Boolean(act.fill ?? act.closed),
+                color: act.color || '',
+                line_width: Number(act.line_width) || 5,
+                label: act.label || act.text || '',
+                ttl_ms: ttlMs,
+              }).catch(() => null);
+              return `已在屏幕上绘制透明矢量图形（${mappedPts.length} 个路径点）。`;
+            }
+          }
+          if (rawShape === 'arrow') {
+            const [x1, y1] = pt || [Math.round(capX + capW * 0.35), Math.round(capY + capH * 0.5)];
+            const [x2, y2] = toPt || [Math.round(capX + capW * 0.65), Math.round(capY + capH * 0.5)];
+            await rpcCall('pilot.hud_draw', {
+              op: 'arrow', x1, y1, x2, y2, color: act.color || '', label: act.label || act.text || '', ttl_ms: ttlMs,
+            }).catch(() => null);
+            return `已在屏幕绘制指引箭头。`;
+          }
+          if (rawShape === 'rect') {
+            const w = Number(act.width) > 10 ? (Number(act.width) <= 1000 ? Math.round((Number(act.width) / 1000) * capW) : Math.round(Number(act.width))) : 280;
+            const h = Number(act.height) > 10 ? (Number(act.height) <= 1000 ? Math.round((Number(act.height) / 1000) * capH) : Math.round(Number(act.height))) : 180;
+            const [cx, cy] = pt || [Math.round(capX + capW * 0.5), Math.round(capY + capH * 0.5)];
+            await rpcCall('pilot.hud_draw', {
+              op: 'rect',
+              x: Math.round(cx - w / 2),
+              y: Math.round(cy - h / 2),
+              width: w,
+              height: h,
+              color: act.color || '',
+              fill: act.fill !== false,
+              label: act.label || act.text || '',
+              ttl_ms: ttlMs,
+            }).catch(() => null);
+            return `已在屏幕绘制高亮方框。`;
+          }
+          if (rawShape === 'text') {
+            const [cx, cy] = pt || [Math.round(capX + capW * 0.5), Math.round(capY + capH * 0.25)];
+            await rpcCall('pilot.hud_draw', {
+              op: 'text',
+              x: cx,
+              y: cy,
+              text: act.text || act.label || goal,
+              color: act.color || '',
+              font_size: Number(act.font_size) || 22,
+              ttl_ms: ttlMs,
+            }).catch(() => null);
+            return `已在屏幕显示标注文字。`;
+          }
+          const [cx, cy] = pt || [Math.round(capX + capW * 0.5), Math.round(capY + capH * 0.46)];
+          const opName = ['heart', 'star', 'circle'].includes(rawShape) ? rawShape : 'circle';
+          const defaultR = opName === 'heart' ? 132 : (opName === 'star' ? 112 : 88);
+          await rpcCall('pilot.hud_draw', {
+            op: opName,
+            x: cx,
+            y: cy,
+            radius: Number(act.radius) > 12 ? Number(act.radius) : defaultR,
+            color: act.color || (opName === 'heart' ? 'red' : opName === 'star' ? 'gold' : ''),
+            fill: act.fill !== false,
+            label: act.label || act.text || '',
+            ttl_ms: ttlMs,
+          }).catch(() => null);
+          const cnName = opName === 'heart' ? '发光爱心' : opName === 'star' ? '发光星星' : '透明圆环';
+          return `已在屏幕 (${cx}, ${cy}) 绘制${cnName}。`;
+        };
+
+        for (const candidate of actionsToRun) {
           await waitIfUserSpeakingBargeIn();
           if (myRunToken !== activeLoopToken) {
             stoppedLoopEarly = true;
@@ -4116,6 +4322,18 @@ export const createSuperPilotRuntime = ({
             executedHistory.push(`${step}.${actType}(${out.ok ? 'ok' : 'guard failed, inspect visually'})`);
             pushFeedItem({ kind: 'action', role: 'assistant', lane: LANE_LABELS.browser_skill_dom, ok: out.ok, text: stepLabel });
             break;
+          }
+          if (OVERLAY_ACTION_TYPES.has(actType)) {
+            const msg = await dispatchOverlayAction(act, actType);
+            ranOverlayDrawThisTurn = true;
+            lastOverlaySummary = msg;
+            executedHistory.push(`${step}.${actType}(ok)`);
+            continue;
+          }
+          if (!env.VITEST && env.NODE_ENV !== 'test' && stepLabel) {
+            const pendingList = getActiveUnresolvedGoals(goal);
+            const subHint = pendingList.length > 0 ? `并核对前序未完成任务：${pendingList[0].text.slice(0, 36)}` : '';
+            showAgentSubtitle(`第 ${step} 步：${stepLabel}`, { tone: 'thinking', subtext: subHint, ttlMs: 4200 });
           }
           if (page && requiresBrowserRef(actType)) {
             const isForegroundSameBrowserWindow =
@@ -4629,19 +4847,8 @@ export const createSuperPilotRuntime = ({
               ok: Boolean(out?.ok ?? true),
               text: `${stepLabel}（已执行文字删除 · 模式: ${delMode}）`,
             });
-          } else if (actType === 'overlay_circle') {
-            keepHudAnnotationVisible = true;
-            const { cx, cy, radius, label } = await highlightTargetOnHud({ queryText: act.text || goal });
-            finalSummary = plan.reply || `已在桌面坐标 (${cx}, ${cy}) 绘制半径 ${radius}px 的透明圆环「${label}」。`;
-            pushFeedItem({ kind: 'action', role: 'assistant', lane: 'AppKit 屏幕透明画笔', ok: true, text: finalSummary });
-            stoppedLoopEarly = true;
-            break;
-          } else if (actType === 'overlay_clear') {
-            await rpcCall('pilot.hud_draw', { op: 'clear' }).catch(() => null);
-            finalSummary = plan.reply || '已清除屏幕上的透明画笔标注。';
-            pushFeedItem({ kind: 'action', role: 'assistant', lane: 'AppKit 屏幕透明画笔', ok: true, text: finalSummary });
-            stoppedLoopEarly = true;
-            break;
+          } else if (actType === 'overlay_circle' || actType === 'overlay_clear') {
+            continue;
           } else {
             let dslCmd = null;
             const clipboard = actType.startsWith('clipboard_');
@@ -4911,6 +5118,14 @@ export const createSuperPilotRuntime = ({
           }
         }
 
+        if (ranOverlayDrawThisTurn) {
+          reachedDone = true;
+          finalSummary = String(plan.reply || lastOverlaySummary || '已在屏幕上完成绘制。').trim();
+          pushFeedItem({ kind: 'action', role: 'assistant', lane: 'AppKit 屏幕透明画笔', ok: true, text: finalSummary });
+          stoppedLoopEarly = true;
+          break;
+        }
+
         if (stoppedLoopEarly || myRunToken !== activeLoopToken) {
           break;
         }
@@ -4995,11 +5210,17 @@ export const createSuperPilotRuntime = ({
         activeLoopStepText = '';
       }
       if (myRunToken !== activeLoopToken) {
-        return { handled: true, completed: false, failureReason: '被新语音打断未执行完', ignoredAmbient: false };
+        return {
+          handled: true,
+          completed: false,
+          failureReason: '被新语音打断未执行完',
+          actionsSummary: executedHistory.slice(-4).join(' -> '),
+          ignoredAmbient: false,
+        };
       }
       if (finalSummary) {
         recordConversationTurn('assistant', finalSummary);
-        void maybeSpeakReply(finalSummary, { viaVoice });
+        void maybeSpeakReply(finalSummary, { viaVoice, tone: reachedDone ? 'success' : 'warn' });
       } else if (executedHistory.length > 0) {
         const fallbackDone = reachedDone
           ? `已完成 ${executedHistory.length} 步桌面操控。`
@@ -5010,13 +5231,14 @@ export const createSuperPilotRuntime = ({
         recordConversationTurn('assistant', fallbackDone);
         void maybeSpeakReply(
           reachedDone ? fallbackDone : '已尝试执行操作，请看下当前界面是否已就绪。',
-          { viaVoice },
+          { viaVoice, tone: reachedDone ? 'success' : 'warn' },
         );
       }
       return {
         handled: executedHistory.length > 0 || Boolean(finalSummary),
         completed: Boolean(reachedDone),
         failureReason: reachedDone ? '' : (finalSummary || '尚未确认完成'),
+        actionsSummary: executedHistory.slice(-4).join(' -> '),
         ignoredAmbient: false,
       };
     } finally {
@@ -5025,7 +5247,7 @@ export const createSuperPilotRuntime = ({
         if (!keepHudAnnotationVisible && loopMode !== 'guide') {
           setTimeout(() => {
             if (myRunToken === activeLoopToken) {
-              void rpcCall('pilot.hud_draw', { op: 'clear' }).catch(() => null);
+              void rpcCall('pilot.hud_draw', { op: 'clear', keep_subtitle: true }).catch(() => null);
             }
           }, 800);
         }
@@ -5352,6 +5574,9 @@ export const createSuperPilotRuntime = ({
       attachedScreen: Boolean(attachScreen),
     });
     recordConversationTurn('user', clean);
+    if (!stopping) {
+      reopenLastTaskIfUserReportsFailure(clean);
+    }
     if (viaVoice && !stopping) {
       lastVoiceTurn = { text: clean, at: Date.now(), generation, resolved: false };
     } else if (stopping) {
@@ -5629,13 +5854,66 @@ export const createSuperPilotRuntime = ({
         return getStatus();
       }
 
-      // 0b. Clear HUD ink intent ("把圆擦掉", "清除画笔", "清除标注")
-      if (/(?:清除|清空|擦掉|关掉|去掉).*(?:圆|圈|画笔|标注|箭头|光标)/.test(lower)) {
-        await rpcCall('pilot.hud_draw', { op: 'clear' });
-        const msg = '已清除屏幕上的透明画笔标注。';
+      // 0b. Clear HUD ink intent ("把圆擦掉", "清除画笔", "清除标注", "把爱心擦掉")
+      if (/(?:清除|清空|擦掉|关掉|去掉).*(?:圆|圈|爱心|心形|星星|五角星|方框|图形|画笔|标注|箭头|光标|字幕)/.test(lower)) {
+        const onlySub = /字幕/.test(lower) && !/(?:圆|圈|爱心|心形|星星|画笔|标注|图形)/.test(lower);
+        await rpcCall('pilot.hud_draw', { op: onlySub ? 'clear_subtitle' : 'clear' });
+        resolveAllPendingGoals();
+        if (activeGoalContext?.generation === generation) activeGoalContext = null;
+        const msg = onlySub ? '已隐藏屏幕字幕。' : '已清除屏幕上的透明画笔标注。';
+        recordTaskLedgerEntry({ goal: clean, status: 'verified_done', actionsSummary: 'overlay_clear(ok)', reason: msg });
         recordConversationTurn('assistant', msg);
         pushFeedItem({ kind: 'action', role: 'assistant', lane: 'AppKit 屏幕透明画笔', ok: true, text: msg });
-        await maybeSpeakReply(msg, { viaVoice });
+        await maybeSpeakReply(msg, { viaVoice, tone: 'success' });
+        return getStatus();
+      }
+
+      // 0c. Direct instant expressive HUD shapes ("在屏幕上画一个爱心", "画个大红心", "画个星星", "画个方框")
+      const directShapeMatch = !/(?:然后|再|并|点击|打开|输入|搜索|删除|写)/.test(lower)
+        && /(?:画|来|显示|放)(?:一个|个|颗|朵|只)?(?:大大|大|小|红|红色|粉|粉色|蓝|蓝色|绿|绿色|金|金色|黄|黄色|紫|紫色|白|白色|橙|橙色|发光)*(爱心|桃心|心形|红心|星星|五角星|方框|矩形|heart|star)/i.exec(clean);
+      if (directShapeMatch) {
+        const shapeToken = directShapeMatch[1].toLowerCase();
+        const op = /(?:爱心|桃心|心形|红心|heart)/.test(shapeToken)
+          ? 'heart'
+          : (/(?:星星|五角星|star)/.test(shapeToken) ? 'star' : 'rect');
+        const color = /粉/.test(lower) ? 'pink'
+          : /红/.test(lower) ? 'red'
+            : /蓝/.test(lower) ? 'blue'
+              : /绿/.test(lower) ? 'green'
+                : /(?:金|黄)/.test(lower) ? 'gold'
+                  : /紫/.test(lower) ? 'purple'
+                    : /白/.test(lower) ? 'white'
+                      : /橙/.test(lower) ? 'orange'
+                        : (op === 'heart' ? 'red' : op === 'star' ? 'gold' : 'orange');
+        const radius = /大/.test(lower) ? 168 : (/小/.test(lower) ? 76 : (op === 'heart' ? 132 : 112));
+        const inspected = await rpcCall('pilot.inspect_screen', {
+          force: false, include_jpeg_b64: false, include_ax: false, include_som: false, include_ocr: false,
+        }).catch(() => null);
+        if (generation !== chatGeneration) return getStatus();
+        const sw = Number(inspected?.screen_bounds?.width) || 1440;
+        const sh = Number(inspected?.screen_bounds?.height) || 900;
+        let cx = Math.round(sw * 0.5);
+        let cy = Math.round(sh * 0.46);
+        if (/左上/.test(lower)) { cx = Math.round(sw * 0.25); cy = Math.round(sh * 0.26); }
+        else if (/右上/.test(lower)) { cx = Math.round(sw * 0.75); cy = Math.round(sh * 0.26); }
+        else if (/左下/.test(lower)) { cx = Math.round(sw * 0.25); cy = Math.round(sh * 0.70); }
+        else if (/右下/.test(lower)) { cx = Math.round(sw * 0.75); cy = Math.round(sh * 0.70); }
+        else if (/左/.test(lower)) { cx = Math.round(sw * 0.28); }
+        else if (/右/.test(lower)) { cx = Math.round(sw * 0.72); }
+        else if (/上/.test(lower)) { cy = Math.round(sh * 0.26); }
+        else if (/下/.test(lower)) { cy = Math.round(sh * 0.68); }
+        const drawPayload = op === 'rect'
+          ? { op: 'rect', x: Math.round(cx - radius * 1.4), y: Math.round(cy - radius), width: Math.round(radius * 2.8), height: Math.round(radius * 2), color, fill: true, ttl_ms: 12_000 }
+          : { op, x: cx, y: cy, radius, color, fill: true, ttl_ms: 12_000 };
+        await rpcCall('pilot.hud_draw', drawPayload);
+        resolveAllPendingGoals();
+        if (activeGoalContext?.generation === generation) activeGoalContext = null;
+        const cn = op === 'heart' ? '发光爱心' : (op === 'star' ? '发光星星' : '发光方框');
+        const msg = `已经在屏幕上为你画好一个${cn}啦（鼠标可直接穿透，说“清除画笔”即可收起）。`;
+        recordTaskLedgerEntry({ goal: clean, status: 'verified_done', actionsSummary: `overlay_${op}(ok)`, reason: msg });
+        recordConversationTurn('assistant', msg);
+        pushFeedItem({ kind: 'action', role: 'assistant', lane: 'AppKit 屏幕透明画笔', ok: true, text: msg });
+        await maybeSpeakReply(msg, { viaVoice, tone: op === 'heart' ? 'heart' : 'success' });
         return getStatus();
       }
 
@@ -5676,11 +5954,14 @@ export const createSuperPilotRuntime = ({
       if (isGenericShapeDraw) {
         const { cx, cy, radius, label } = await highlightTargetOnHud({ queryText: clean });
         if (generation !== chatGeneration) return getStatus();
+        resolveAllPendingGoals();
+        if (activeGoalContext?.generation === generation) activeGoalContext = null;
         await syncMascotHudState({ bubble: `已在屏幕画圆：${label}` }).catch(() => null);
         const msg = `已在桌面坐标 (${cx}, ${cy}) 绘制半径 ${radius}px 的双层发光透明圆环「${label}」（持续 6.5 秒自动淡出，鼠标点击可直接穿透）。`;
+        recordTaskLedgerEntry({ goal: clean, status: 'verified_done', actionsSummary: 'overlay_circle(ok)', reason: msg });
         recordConversationTurn('assistant', msg);
         pushFeedItem({ kind: 'action', role: 'assistant', lane: 'AppKit 屏幕透明画笔', ok: true, text: msg });
-        await maybeSpeakReply('已经在屏幕上给你画好发光圆环啦。', { viaVoice });
+        await maybeSpeakReply('已经在屏幕上给你画好发光圆环啦。', { viaVoice, tone: 'success' });
         return getStatus();
       }
 
@@ -5926,14 +6207,32 @@ export const createSuperPilotRuntime = ({
           }
           if (generation !== chatGeneration) {
             if (!lastPreemptWasStop && !stitchedVoiceGenerations.has(generation) && !INSTANT_STOP_RE.test(clean)) {
-              recordUnresolvedGoal(clean, '执行中被新指令打断');
+              recordTaskLedgerEntry({
+                goal: clean,
+                status: 'interrupted',
+                actionsSummary: loopRes?.actionsSummary || '',
+                reason: '执行中被新指令打断',
+              });
+              recordUnresolvedGoal(clean, '执行中被新指令打断', loopRes?.actionsSummary || '');
             }
             return;
           }
           if (loopRes?.completed) {
+            recordTaskLedgerEntry({
+              goal: clean,
+              status: 'verified_done',
+              actionsSummary: loopRes?.actionsSummary || '',
+              reason: '已对照画面确认完成',
+            });
             resolveAllPendingGoals();
           } else {
-            recordUnresolvedGoal(clean, loopRes?.failureReason || '上轮未确认完成');
+            recordTaskLedgerEntry({
+              goal: clean,
+              status: 'unverified',
+              actionsSummary: loopRes?.actionsSummary || '',
+              reason: loopRes?.failureReason || '上轮未确认完成',
+            });
+            recordUnresolvedGoal(clean, loopRes?.failureReason || '上轮未确认完成', loopRes?.actionsSummary || '');
           }
           if (!loopRes?.handled) {
             // If preempted/aborted by user barge-in or emergency stop, don't emit a bogus "暂未定位" error!
@@ -6850,6 +7149,7 @@ export const createSuperPilotRuntime = ({
     feedItems.splice(0, feedItems.length);
     conversationTurns.splice(0, conversationTurns.length);
     unresolvedGoals.length = 0;
+    recentTaskLedger.length = 0;
     activeGoalContext = null;
     lastPreemptWasStop = false;
     stitchedVoiceGenerations.clear();
