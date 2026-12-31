@@ -3753,6 +3753,7 @@ export const createSuperPilotRuntime = ({
 
         const tInspect0 = Date.now();
         const textOnlyPlannerActive = Boolean(cachedAuthorizedPlanner && !cachedAuthorizedPlanner.supportsImage);
+        let inspectErr = '';
         const snap = await inspectForPlan({
           force: true,
           use_prewarmed: viaVoice && step === 1 && !textOnlyPlannerActive,
@@ -3767,9 +3768,17 @@ export const createSuperPilotRuntime = ({
           include_som: true,
           include_driver: currentMode !== 'guide' && currentMode !== 'dry_run' && !agentTab,
           prefer_target_window: currentMode !== 'guide',
-        }).catch(() => null);
+        }).catch((err) => {
+          inspectErr = String(err?.message || err || 'inspect_failed');
+          return null;
+        });
         const inspectMs = Date.now() - tInspect0;
-        if (!snap?.jpeg_b64 || myRunToken !== activeLoopToken) break;
+        if (!snap?.jpeg_b64 || myRunToken !== activeLoopToken) {
+          if (myRunToken === activeLoopToken) {
+            console.warn(`[superpilot-loop] step=${step} inspect_empty ms=${inspectMs} err=${inspectErr || 'missing_jpeg_b64'}`);
+          }
+          break;
+        }
 
         const screenW = Number(snap?.display?.width || 1440);
         const screenH = Number(snap?.display?.height || 900);
