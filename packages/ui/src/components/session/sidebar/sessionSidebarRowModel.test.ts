@@ -1041,6 +1041,27 @@ describe('Xuangene sidebar group', () => {
     expect(header.pending).toBe(5);
   });
 
+  test('the header adds workspace invites to the waiting tasks', () => {
+    const input = args([project([group([node('chat')])])]);
+    input.xuangene = {
+      kind: 'groups',
+      total: 1,
+      groups: [
+        { id: 'pending', count: 1, projects: [{ projectId: null, projectTitle: null, tasks: [
+          xgTask({ taskId: 'p1', title: '一', bucket: 'pending' }),
+        ], directories: [] }] },
+        { id: 'running', count: 0, projects: [] },
+        { id: 'completed', count: 0, projects: [] },
+      ],
+    };
+    input.xuangeneGroupInvites = 1;
+    input.xuangeneWorkspaceInvites = 2;
+
+    const header = buildSessionSidebarRowModel(input).rows.find((row) => row.kind === 'xuangene-header');
+    if (header?.kind !== 'xuangene-header') throw new Error('expected header');
+    expect(header.pending).toBe(4);
+  });
+
   test('workspace suffix appears only when the section lists more than one workspace', () => {
     const taskRow = (taskId: string, workspaceId: string, workspaceName: string): XgSidebarTask => ({
       taskId, issueId: null, workspaceId, workspaceName, title: taskId, sessionId: null, directory: '/repo',
