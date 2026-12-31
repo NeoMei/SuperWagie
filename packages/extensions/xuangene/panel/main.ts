@@ -323,8 +323,14 @@ let wizardOpen = false;
 // The current setup signs in with the host handoff instead of a browser.
 let setupByHandoff = false;
 let wizardNode: HTMLElement | null = null;
-// The job the user closed the wizard on: /status.busy must not reopen it.
-let wizardClosedId: string | null = null;
+// A finished manual install/setup closes the wizard after this brief pause so
+// the done screen can be read; failures and cancellations stay on screen.
+const WIZARD_AUTO_CLOSE_MS = 2_000;
+let wizardAutoCloseTimer = 0;
+const clearWizardAutoClose = (): void => {
+  clearTimeout(wizardAutoCloseTimer);
+  wizardAutoCloseTimer = 0;
+};
 let cancelArmed = false;
 // Filled by the task data layer; until then the sections stay out of the panel.
 type TaskState = { list: TaskBuckets | null };
@@ -463,6 +469,11 @@ const tasksProblem = (): string | null => {
   if (tasksCode === 'daemon-unavailable') return t('tasks.errorDaemon');
   // A missing binary is the status card's story, not a second copy of it.
   if (tasksCode === 'cli-not-installed') return null;
+  // A daemon that just started briefly returns 404 (`not-found`) before the
+  // platform side sees its record; the 5s retry heals it, so do not show it as
+  // a failure banner. Returning null leaves no `.error` node; the next ok read
+  // renders the task view normally.
+  if (tasksCode === 'not-found') return null;
   return t('tasks.errorLoad');
 };
 
@@ -777,11 +788,10 @@ const refresh = async (): Promise<void> => {
     const localTerminal = busyId !== null && job?.id === busyId && job.state !== 'running';
     if (busyId && !localTerminal) {
       startJobPolling(busyId);
-      // Reattach: a wizard closed on this job stays closed, an update never has one.
-      if (jsonText(jsonRow(busyJob)?.kind) !== 'update' && busyId !== wizardClosedId) {
-        if (!job || job.id !== busyId) job = normalizeJob(busyJob);
-        openWizard();
-      }
+      // The wizard for a locally started job is opened by startJob; an external
+      // or not-yet-started job only shows progress on the status card, where a
+      // click reopens the wizard.
+      if (!job || job.id !== busyId) job = normalizeJob(busyJob);
     } else if (!busyId && job && job.state !== 'running' && !wizardOpen) job = null;
   } catch {
     starting = true;
@@ -878,6 +888,16 @@ const startJobPolling = (jobId: string): void => {
         await startSetupWithIdentity();
         return;
       }
+    }
+    if (wizardOpen && job?.state === 'done' && job.kind !== 'update') {
+      // The install script and any follow-up setup are both done; close after
+      // a short pause unless the wizard was reopened or replaced meanwhile.
+      const expectedJobId = job.id;
+      clearWizardAutoClose();
+      wizardAutoCloseTimer = window.setTimeout(() => {
+        wizardAutoCloseTimer = 0;
+        if (wizardOpen && job?.state === 'done' && job.id === expectedJobId) closeWizard();
+      }, WIZARD_AUTO_CLOSE_MS);
     }
     // The wizard shows the ending; a toast would be the same news twice.
     if (wizardOpen) return;
@@ -1017,7 +1037,6 @@ const startJob = async ({ path, kind, body }: JobStart): Promise<void> => {
     if (payload.ok === true && jobId) {
       if (path === '/install' || path === '/reinstall') pendingSetupAfterScript = true;
       job = normalizeJob({ id: jobId, kind, state: 'running', phase: kind === 'setup' ? 'setup' : kind === 'update' ? 'update' : 'script' });
-      wizardClosedId = null;
       if (kind !== 'update') openWizard();
       startJobPolling(jobId);
     } else {
@@ -2826,6 +2845,7 @@ const wizardDone = (view: StatusView | null): HTMLElement => {
   // new login is not live yet.
   if (job?.note === 'daemon-busy') summary.append(el('div', 'k', t('installwiz.busy')));
   else if (job?.note === 'autostart-failed') summary.append(el('div', 'k', t('installwiz.autostartFailed')));
+  summary.append(el('div', 'hint', t('installwiz.done.autoClose')));
   return summary;
 };
 
@@ -2865,17 +2885,18 @@ const cancelJob = async (): Promise<void> => {
 };
 
 const closeWizard = (): void => {
+  clearWizardAutoClose();
   wizardOpen = false;
   setupByHandoff = false;
   cancelArmed = false;
-  if (job?.state === 'running') wizardClosedId = job.id;
-  else job = null;
+  if (job?.state !== 'running') job = null;
   wizardNode?.remove();
   wizardNode = null;
   void refresh();
 };
 
 const openWizard = (): void => {
+  clearWizardAutoClose();
   cancelArmed = false;
   wizardOpen = true;
   // The status poll would rebuild the tree under the dialog.
@@ -3420,6 +3441,7 @@ window.addEventListener('pagehide', () => {
   clearTimeout(tasksTimer);
   clearTimeout(confirmTimer);
   clearTimeout(jobTimer);
+  clearWizardAutoClose();
   stopTaskEvents();
   stopSessionActivities();
   host.dispose();

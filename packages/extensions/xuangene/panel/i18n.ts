@@ -50,6 +50,7 @@ const messages = {
   'installwiz.done.running': { 'zh-CN': '运行中', en: 'running' },
   'installwiz.done.autostart': { 'zh-CN': '开机自启已开启', en: 'starts at login' },
   'installwiz.done.autostartOff': { 'zh-CN': '开机自启没开成', en: 'starts at login: off' },
+  'installwiz.done.autoClose': { 'zh-CN': '2 秒后自动关闭', en: 'Closing automatically in 2 seconds' },
   'installwiz.busy': {
     'zh-CN': '配置已保存，任务结束后需重启守护进程才会生效',
     en: 'Configuration saved; restart the daemon after the running work finishes',

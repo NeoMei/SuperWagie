@@ -31,7 +31,7 @@ describe('composeStatus', () => {
       detectManagedBy: async () => 'download',
       runCli: async (_file, args) => ({
         code: 0,
-        stdout: args[0] === 'version' ? VERSION : JSON.stringify({ ok: true, status: 'running', binary: { build: 'release' }, cli_version: '0.4.37.1', pid: 42, started_at: '2026-11-30T01:02:03Z', running_task_count: 3, autostart: { state: 'enabled', method: 'run-key', detail: 'HKCU' } }),
+        stdout: args[0] === 'version' ? VERSION : JSON.stringify({ ok: true, status: 'running', binary: { build: 'release' }, cli_version: '0.4.37.1', pid: 42, started_at: '2026-11-30T01:02:03Z', running_task_count: 3, active_task_count: 2, autostart: { state: 'enabled', method: 'run-key', detail: 'HKCU' } }),
         stderr: '',
         timedOut: false,
       }),
@@ -47,6 +47,7 @@ describe('composeStatus', () => {
     expect(status.running?.pid).toBe(42);
     expect(status.running?.startedAt).toBe('2026-11-30T01:02:03Z');
     expect(status.running?.tasks).toBe(3);
+    expect(status.running?.activeTasks).toBe(2);
     expect(status.autostart.state).toBe('enabled');
   });
 
@@ -65,6 +66,8 @@ describe('composeStatus', () => {
     expect(status.running?.version).toBe(null);
     // A daemon that reports no running_task_count has no task to protect.
     expect(status.running?.tasks).toBe(0);
+    // A missing active_task_count is unknown, never "zero active tasks".
+    expect(status.running?.activeTasks).toBe(null);
   });
 
   test('daemon 超时：ok:false + daemon-timeout，仍带 binary', async () => {
@@ -81,6 +84,7 @@ describe('composeStatus', () => {
     expect(status.code).toBe('daemon-timeout');
     expect(status.binary?.path).toBe('/usr/local/bin/xuangene');
     expect(status.running?.state).toBe('unresponsive');
+    expect(status.running?.activeTasks).toBe(null);
   });
 
   test('二进制跑不起来：ok:false + binary-not-runnable', async () => {

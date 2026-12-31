@@ -2109,7 +2109,7 @@ describe('服务卡', () => {
     expect(mustFind<HTMLElement>(panel.document, '.svc').textContent).not.toContain('可更新到');
   });
 
-  test('安装进行中打开向导；关掉后卡片显示安装中，点卡片回到向导', async () => {
+  test('外部安装进行中不弹向导，卡片接管进度，点卡片可开向导且关闭后不自动重开', async () => {
     const panel = await mountPanel({
       state: 'ready',
       projects: [],
@@ -2118,23 +2118,32 @@ describe('服务卡', () => {
     });
     const document = panel.document;
 
-    // A running job found in /status.busy reattaches to its screen.
-    expect(mustFind<HTMLElement>(document, '[data-role="install-wizard"]').textContent).toContain('安装璇玑 CLI');
-    expect(document.body.textContent).toContain('Downloading xuangene-cli.zip');
+    // A background busy job is tracked silently: the card shows progress, no wizard pops up.
+    expect(document.querySelector('[data-role="install-wizard"]')).toBeNull();
+    const card = mustFind<HTMLElement>(document, '.svc');
+    expect(card.textContent).toContain('安装中');
+    expect(card.querySelector('.progress')).not.toBeNull();
+
+    card.click();
+    for (let index = 0; index < 4; index++) await tick();
+    expect(wizardOf(document).textContent).toContain('Downloading xuangene-cli.zip');
 
     document.dispatchEvent(new panel.window.KeyboardEvent('keydown', { key: 'Escape' }));
     for (let index = 0; index < 8; index++) await tick();
     expect(document.querySelector('[data-role="install-wizard"]')).toBeNull();
 
-    const card = mustFind<HTMLElement>(document, '.svc');
-    expect(card.textContent).toContain('安装中');
-    expect(card.querySelectorAll('button')).toHaveLength(0);
-    expect(card.querySelector('.divider')).toBeNull();
-    expect(card.querySelector('.progress')).not.toBeNull();
+    // Refreshes and job polls while the same job is still running must not reopen it.
+    panel.document.dispatchEvent(new panel.window.Event('visibilitychange'));
+    for (let index = 0; index < 8; index++) await tick();
+    await nextPoll();
+    panel.setStatus({ ...notInstalledStatus, installAvailable: true, busy: { id: 'job_1', kind: 'install', state: 'running', phase: 'script' } });
+    panel.document.dispatchEvent(new panel.window.Event('visibilitychange'));
+    for (let index = 0; index < 8; index++) await tick();
+    expect(document.querySelector('[data-role="install-wizard"]')).toBeNull();
 
-    card.click();
-    for (let index = 0; index < 4; index++) await tick();
-    expect(document.querySelector('[data-role="install-wizard"]')).not.toBeNull();
+    const after = mustFind<HTMLElement>(document, '.svc');
+    expect(after.textContent).toContain('安装中');
+    expect(after.querySelector('.progress')).not.toBeNull();
   });
 
   test('更新进行中：状态变「升级中」，隐藏行内按钮，只留带语义的进度', async () => {
@@ -2297,6 +2306,8 @@ describe('安装向导', () => {
       status: { ...notInstalledStatus, installAvailable: true, busy: { id: 'job_1', kind: 'install', state: 'running', phase: 'workspace' } },
       job: { ok: true, id: 'job_1', kind: 'install', state: 'running', phase: 'workspace', loginUrl: 'https://app/workspaces/new' },
     });
+    mustFind<HTMLElement>(panel.document, '.svc').click();
+    await settle();
     const text = wizardOf(panel.document).textContent ?? '';
     expect(text).toContain('账号下还没有工作区');
     expect(text).toContain('重新打开登录页');
@@ -2310,6 +2321,8 @@ describe('安装向导', () => {
       status: { ...notInstalledStatus, installAvailable: true, busy: { id: 'job_1', kind: 'install', state: 'running', phase: 'login' } },
       job: { ok: true, id: 'job_1', kind: 'install', state: 'running', phase: 'login', loginUrl: null },
     });
+    mustFind<HTMLElement>(panel.document, '.svc').click();
+    await settle();
     const text = wizardOf(panel.document).textContent ?? '';
     expect(text).toContain('已在浏览器中打开');
     expect(text).not.toContain('重新打开登录页');
@@ -2325,8 +2338,12 @@ describe('安装向导', () => {
         state: 'ready',
         projects: [],
         status: { ...notInstalledStatus, installAvailable: true, busy: { id: 'job_1', kind: 'install', state: 'running', phase: item.phase } },
-        job: { ok: true, id: 'job_1', kind: 'install', state: 'failed', phase: item.phase, error: { code: item.phase === 'script' ? 'installer-script-failed' : 'setup-failed', message: 'x' }, tail: ['boom'] },
+        job: { ok: true, id: 'job_1', kind: 'install', state: 'running', phase: item.phase },
       });
+      mustFind<HTMLElement>(panel.document, '.svc').click();
+      await settle();
+      panel.setJob({ ok: true, id: 'job_1', kind: 'install', state: 'failed', phase: item.phase, error: { code: item.phase === 'script' ? 'installer-script-failed' : 'setup-failed', message: 'x' }, tail: ['boom'] });
+      await nextPoll();
       const text = wizardOf(panel.document).textContent ?? '';
       expect(text).toContain(item.copy);
       expect(text).toContain('查看安装输出');
@@ -2335,15 +2352,19 @@ describe('安装向导', () => {
       await settle();
       expect(panel.posts).toContain(item.expected);
     }
-  });
+  }, 20_000);
 
   test('取消后显示「已取消安装」，不谎报失败', async () => {
     const panel = await mountPanel({
       state: 'ready',
       projects: [],
       status: { ...notInstalledStatus, installAvailable: true, busy: { id: 'job_1', kind: 'install', state: 'running', phase: 'login' } },
-      job: { ok: true, id: 'job_1', kind: 'install', state: 'cancelled', phase: 'login' },
+      job: { ok: true, id: 'job_1', kind: 'install', state: 'running', phase: 'login' },
     });
+    mustFind<HTMLElement>(panel.document, '.svc').click();
+    await settle();
+    panel.setJob({ ok: true, id: 'job_1', kind: 'install', state: 'cancelled', phase: 'login' });
+    await nextPoll();
     const text = wizardOf(panel.document).textContent ?? '';
     expect(text).toContain('已取消安装');
     expect(text).not.toContain('安装失败');
@@ -2354,8 +2375,12 @@ describe('安装向导', () => {
       state: 'ready',
       projects: [],
       status: { ...notInstalledStatus, installAvailable: true, busy: { id: 'job_1', kind: 'install', state: 'running', phase: 'done' } },
-      job: { ok: true, id: 'job_1', kind: 'install', state: 'done', phase: 'done', account: 'A (a@b)', note: 'daemon-busy' },
+      job: { ok: true, id: 'job_1', kind: 'install', state: 'running', phase: 'done' },
     });
+    mustFind<HTMLElement>(panel.document, '.svc').click();
+    await settle();
+    panel.setJob({ ok: true, id: 'job_1', kind: 'install', state: 'done', phase: 'done', account: 'A (a@b)', note: 'daemon-busy' });
+    await nextPoll();
     const text = wizardOf(panel.document).textContent ?? '';
     expect(text).toContain('A (a@b)');
     expect(text).toContain('配置已保存，任务结束后需重启守护进程才会生效');
@@ -2366,11 +2391,15 @@ describe('安装向导', () => {
       state: 'ready',
       projects: [],
       status: { ...notInstalledStatus, installAvailable: true, busy: { id: 'job_1', kind: 'install', state: 'running', phase: 'script' } },
-      job: {
-        ok: true, id: 'job_1', kind: 'install', state: 'failed', phase: 'script',
-        error: { code: 'install-failed', message: "EPERM: operation not permitted, uv_spawn 'powershell.exe'" },
-      },
+      job: { ok: true, id: 'job_1', kind: 'install', state: 'running', phase: 'script' },
     });
+    mustFind<HTMLElement>(panel.document, '.svc').click();
+    await settle();
+    panel.setJob({
+      ok: true, id: 'job_1', kind: 'install', state: 'failed', phase: 'script',
+      error: { code: 'install-failed', message: "EPERM: operation not permitted, uv_spawn 'powershell.exe'" },
+    });
+    await nextPoll();
     const text = wizardOf(panel.document).textContent ?? '';
     expect(text).toContain('EPERM');
     expect(text).not.toContain('璇玑返回错误：install-failed');
@@ -2384,6 +2413,8 @@ describe('安装向导', () => {
       job: { ok: true, id: 'job_1', kind: 'install', state: 'running', phase: 'login', account: 'A (a@b)' },
     });
     const document = panel.document;
+    mustFind<HTMLElement>(document, '.svc').click();
+    await settle();
 
     clickButton(wizardOf(document), '取消');
     await settle();
@@ -2402,6 +2433,8 @@ describe('安装向导', () => {
       status: { ...notInstalledStatus, installAvailable: true, busy: { id: 'job_1', kind: 'install', state: 'running', phase: 'daemon' } },
       job: { ok: true, id: 'job_1', kind: 'install', state: 'running', phase: 'daemon' },
     });
+    mustFind<HTMLElement>(panel.document, '.svc').click();
+    await settle();
     const labels = [...wizardOf(panel.document).querySelectorAll('button')].map((button) => button.textContent);
     expect(labels).toContain('关闭');
     expect(labels).not.toContain('取消');
@@ -2457,6 +2490,109 @@ describe('安装向导', () => {
     await settle();
     expect(document.querySelector('[data-role="relogin-confirm"]')).toBeNull();
     expect(panel.posts).not.toContain('/setup');
+  });
+
+  test('手动安装与配置全部完成后，完成屏提示 2 秒后自动关闭并真的关闭', async () => {
+    let setupJob: JsonRow = { ok: true, id: 'job_setup', kind: 'setup', state: 'running', phase: 'setup' };
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: { ...notInstalledStatus, installAvailable: true },
+      job: { ok: true, id: 'job_new', kind: 'install', state: 'running', phase: 'script', marker: 'Downloading xuangene-cli.zip' },
+      setupJobId: 'job_setup',
+      jobFor: (id) => (id === 'job_setup' ? setupJob : null),
+    });
+    const document = panel.document;
+
+    clickButton(document, '一键安装');
+    await settle();
+    expect(wizardOf(document).textContent).toContain('安装璇玑 CLI');
+
+    panel.setJob({ ok: true, id: 'job_new', kind: 'install', state: 'done', phase: 'done' });
+    await nextPoll();
+    expect(panel.posts).toContain('/setup');
+
+    setupJob = { ok: true, id: 'job_setup', kind: 'setup', state: 'done', phase: 'done', account: '崔强 (cq@example.com)' };
+    await nextPoll();
+    const done = wizardOf(document).textContent ?? '';
+    expect((done.match(/✓/g) ?? []).length).toBe(3);
+    expect(done).toContain('崔强 (cq@example.com)');
+    expect(done).toContain('2 秒后自动关闭');
+
+    await new Promise((resolve) => setTimeout(resolve, 2300));
+    await settle();
+    expect(document.querySelector('[data-role="install-wizard"]')).toBeNull();
+  }, 20_000);
+
+  test('失败或取消的安装不会自动关闭向导弹窗', async () => {
+    // Setup failure after a manual install.
+    let setupJob: JsonRow = { ok: true, id: 'job_setup', kind: 'setup', state: 'running', phase: 'setup' };
+    const failedPanel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: { ...notInstalledStatus, installAvailable: true },
+      job: { ok: true, id: 'job_new', kind: 'install', state: 'running', phase: 'script', marker: 'Downloading xuangene-cli.zip' },
+      setupJobId: 'job_setup',
+      jobFor: (id) => (id === 'job_setup' ? setupJob : null),
+    });
+    const failedDocument = failedPanel.document;
+
+    clickButton(failedDocument, '一键安装');
+    await settle();
+    failedPanel.setJob({ ok: true, id: 'job_new', kind: 'install', state: 'done', phase: 'done' });
+    await nextPoll();
+    setupJob = { ok: true, id: 'job_setup', kind: 'setup', state: 'failed', phase: 'setup', error: { code: 'setup-failed', message: 'x' } };
+    await nextPoll();
+    expect(wizardOf(failedDocument).textContent).toContain('登录没有完成');
+
+    await new Promise((resolve) => setTimeout(resolve, 2300));
+    await settle();
+    expect(failedDocument.querySelector('[data-role="install-wizard"]')).not.toBeNull();
+
+    // Cancelled install stays on screen too.
+    const cancelledPanel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: { ...notInstalledStatus, installAvailable: true },
+      job: { ok: true, id: 'job_new', kind: 'install', state: 'running', phase: 'script', marker: 'Downloading xuangene-cli.zip' },
+    });
+    const cancelledDocument = cancelledPanel.document;
+    clickButton(cancelledDocument, '一键安装');
+    await settle();
+    cancelledPanel.setJob({ ok: true, id: 'job_new', kind: 'install', state: 'cancelled', phase: 'script' });
+    await nextPoll();
+    expect(wizardOf(cancelledDocument).textContent).toContain('已取消安装');
+
+    await new Promise((resolve) => setTimeout(resolve, 2300));
+    await settle();
+    expect(cancelledDocument.querySelector('[data-role="install-wizard"]')).not.toBeNull();
+  }, 30_000);
+});
+
+describe('新装初期任务列表 not-found', () => {
+  test('「not-found」不显示错误横幅，恢复后正常渲染任务', async () => {
+    let notFound = true;
+    const panel = await mountPanel({
+      state: 'ready',
+      projects: [],
+      status: runningStatus,
+      respondService: (_method, path) => {
+        if (path !== '/tasks' || !notFound) return null;
+        return { ok: false, code: 'not-found', message: 'not found' };
+      },
+    });
+    const document = panel.document;
+    await settle();
+    expect(panel.requests).toContain('/tasks');
+    expect(document.querySelector('.error')).toBeNull();
+    expect(document.body.textContent).not.toContain('任务列表没读到');
+    expect(document.body.textContent).not.toContain('not found');
+
+    notFound = false;
+    panel.document.dispatchEvent(new panel.window.Event('visibilitychange'));
+    for (let index = 0; index < 12; index++) await tick();
+    expect(document.querySelector('.error')).toBeNull();
+    expect(document.body.textContent).toContain('目录测试');
   });
 });
 

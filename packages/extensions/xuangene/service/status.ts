@@ -26,6 +26,11 @@ export type RunningInfo = {
   startedAt: string | null;
   /** Tasks in flight. A restart would fail them, so an update waits for zero. */
   tasks: number;
+  /**
+   * Tasks the daemon is actively working on, including preparing/waiting
+   * phases; null when the CLI did not report it. Never treat null as zero.
+   */
+  activeTasks?: number | null;
 };
 
 export type AutostartState = 'enabled' | 'disabled' | 'unsupported' | 'unknown';
@@ -226,7 +231,7 @@ export const composeStatus = async (overrides: Partial<StatusDeps> = {}): Promis
       code: jsonText(probed?.code) ?? (daemon.timedOut ? 'daemon-timeout' : 'daemon-error'),
       detail: probeDetail(probed, daemon),
       binary: info,
-      running: { running: false, state: 'unresponsive', version: null, pid: null, startedAt: null, tasks: 0 },
+      running: { running: false, state: 'unresponsive', version: null, pid: null, startedAt: null, tasks: 0, activeTasks: null },
       autostart: normalizeAutostart(probed?.autostart),
       update: null,
       platform,
@@ -247,6 +252,7 @@ export const composeStatus = async (overrides: Partial<StatusDeps> = {}): Promis
       pid: jsonNumber(probed.pid),
       startedAt: jsonText(probed.started_at),
       tasks: jsonNumber(probed.running_task_count) ?? 0,
+      activeTasks: jsonNumber(probed.active_task_count),
     },
     autostart: normalizeAutostart(probed.autostart),
     update: null,
