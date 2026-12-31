@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>更新说明</h1>
-    <p class="lead">当前正式版本 2.8.28 · 2026年12月31日</p>
+    <p class="lead">当前正式版本 2.8.29 · 2026年12月31日</p>
+    <h2>2.8.29 · 内置虾说面板登录与账号切换稳定性优化、界面技能列表精简</h2>
+    <ul>
+      <li>优化内置虾说面板登录流程：每次挂载面板重新签发一次性登录链接，避免切换标签页或重新打开时重复使用已消费凭据导致失败；未登录时留在虾说页面而不错误跳转 UniHub 登录页；后台服务绑定当前宿主实例端口，避免多实例并行时探测错误端口。</li>
+      <li>补齐早退登与切号时的内嵌会话清理：在初始登录请求在途期间发生退出或切换平台账号时，自动清理内嵌持久分区的虾说会话存储后再加载落地页或重新登录，防止旧账号会话残留。</li>
+      <li>精简界面技能列表：在草稿快捷入口、<code>$</code> 技能补全、设置技能页和命令侧边栏中隐藏底层引擎自带的非用户内置技能项，同时完整保留用户与项目本地目录中的同名自定义技能。</li>
+      <li>Apple 芯片版 macOS 安装包已使用 Developer ID 证书（<code>QUUKK LLC.</code>，<code>UJ9QW86MZ3</code>）签名并通过 Apple 公证。Windows x64 安装包与主程序已通过 Certum SimplySign 正式签名并附带 RFC 3161 时间戳。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.29">查看 2.8.29 的完整发布信息</a>（历史版本 2.8.28 见 <a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.28">v2.8.28</a>）</p>
     <h2>2.8.28 · 玄机桌面端静默初始化、UniHub 账号自动对齐与工作台空间邀请提醒</h2>
     <ul>
       <li>已登录 UniHub 且尚未安装本地玄机 CLI 的桌面用户，现在会在后台自动静默下载安装 CLI、通过一次性 UniHub 交接凭据完成登录（不弹出浏览器）、启动后台服务并开启自启。</li>

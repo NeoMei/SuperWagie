@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.8.28 · 31 December 2026</p>
+    <p class="lead">Current stable release 2.8.29 · 31 December 2026</p>
+    <h2>2.8.29 · Embedded Xiashuo login stability and cleaner UI skill lists</h2>
+    <ul>
+      <li>Stabilized embedded Xiashuo sign-in: mints a fresh one-shot login URL on every mount so switching tabs or remounting never replays a consumed assertion, stays on the Xiashuo page instead of falling back to the UniHub login page when signed out, and pins the guest service to the owning host API port when multiple instances run side by side.</li>
+      <li>Cleared persisted embedded origin storage before loading the fallback page or re-authenticating when the platform account signs out or switches while the initial login URL request is still in flight, preventing stale cookies from reopening the previous account.</li>
+      <li>Cleaned up UI skill lists by hiding non-user engine built-in skills from draft starters, <code>$</code> autocomplete, Settings → Skills, and the Commands sidebar while keeping local user and project disk skills with the same names visible.</li>
+      <li>The Apple silicon macOS package is signed with a Developer ID certificate (<code>QUUKK LLC.</code>, <code>UJ9QW86MZ3</code>) and notarized by Apple. The Windows x64 installer and app executable are formally signed via Certum SimplySign with an RFC 3161 timestamp.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.29">View the full 2.8.29 release information</a> (previous release <a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.28">v2.8.28</a>)</p>
     <h2>2.8.28 · Silent Xuangene setup, continuous UniHub identity sync, and workspace invite reminders</h2>
     <ul>
       <li>Signed-in UniHub desktop users without a local Xuangene CLI now get silent background installation, one-time UniHub handoff sign-in without opening a browser, daemon startup, and autostart enabled automatically.</li>
