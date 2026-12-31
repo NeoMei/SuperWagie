@@ -1176,3 +1176,12 @@ Main passes `OPENCHAMBER_BUNDLED_CUA_DRIVER_DIR`,
 attribute to `com.quukk.superwagie` (`犇马.app`), and native permission helpers
 query or prompt `systemPreferences` and `desktopCapturer` before restarting the
 embedded driver to refresh cached TCC grants.
+
+### SuperPilot resource staging
+
+On macOS, `prepare:superpilot` checks the complete cached manifest and the
+QUUKK Developer ID Application signature. Set `SUPERPILOT_SOURCE_BIN` to
+choose an explicit release executable. A missing explicit file stops the
+build. Preparation signs and verifies a separate directory before swapping
+it into `resources/superpilot`. If signing fails, the previous directory
+and its model files remain available.

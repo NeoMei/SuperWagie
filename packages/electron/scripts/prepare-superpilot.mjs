@@ -37,13 +37,28 @@ const tinyAsrModelFiles = [
 const validModelFile = (file, sha) =>
   fs.existsSync(file) && fs.lstatSync(file).isFile() && sha256File(file) === sha;
 
+const identity = 'Developer ID Application: QUUKK LLC. (UJ9QW86MZ3)';
+const identifier = 'com.quukk.superwagie.superpilot';
+const requirement = `identifier "${identifier}" and anchor apple generic and certificate leaf[subject.OU] = "UJ9QW86MZ3" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists`;
+
+const codesign = (args) => {
+  const result = spawnSync('/usr/bin/codesign', args, { encoding: 'utf8', timeout: 120_000 });
+  if (result.status !== 0) {
+    throw new Error(`SuperPilot Developer ID signing or verification failed: ${result.error?.message || result.stderr?.trim() || result.status}`);
+  }
+};
+const verifySignature = (file) => {
+  if (process.platform === 'darwin') codesign(['--verify', '--strict', '-R=' + requirement, file]);
+};
+
 const listFiles = (dir) =>
   fs.readdirSync(dir)
-    .filter((entry) => entry !== '.gitkeep' && entry !== 'manifest.json' && !entry.startsWith('.'))
+    .filter((entry) => entry !== '.gitkeep' && entry !== 'manifest.json')
     .sort((a, b) => a.localeCompare(b, 'en'))
     .map((entry) => {
       const full = path.join(dir, entry);
-      const stat = fs.statSync(full);
+      const stat = fs.lstatSync(full);
+      if (!stat.isFile()) throw new Error(`Unsupported SuperPilot resource: ${entry}`);
       return {
         path: entry,
         sha256: sha256File(full),
@@ -59,6 +74,7 @@ export const stageSuperPilotResource = ({
   kwsDir = process.env.SUPERPILOT_KWS_DIR,
   vadDir = process.env.SUPERPILOT_VAD_DIR,
   tinyAsrDir = process.env.SUPERPILOT_TINYASR_DIR,
+  sourceBinary = process.env.SUPERPILOT_PREBUILT_BINARY || process.env.SUPERPILOT_SOURCE_BINARY || process.env.SUPERPILOT_SOURCE_BIN,
 } = {}) => {
   fs.mkdirSync(destDir, { recursive: true });
   const models = [
@@ -78,9 +94,13 @@ export const stageSuperPilotResource = ({
   }
   const existingManifestPath = path.join(destDir, 'manifest.json');
   const existingBinPath = path.join(destDir, binaryName);
-  const candidateSourceBin = process.env.SUPERPILOT_PREBUILT_BINARY
-    || process.env.SUPERPILOT_SOURCE_BINARY
-    || path.join(sourceDir, 'target', 'release', binaryName);
+  const candidateSourceBin = sourceBinary || path.join(sourceDir, 'target', 'release', binaryName);
+  if (sourceBinary && !fs.existsSync(sourceBinary)) {
+    throw new Error(`Missing explicit SuperPilot binary: ${sourceBinary}`);
+  }
+  if (process.platform === 'darwin' && process.env.SUPERPILOT_CODESIGN_IDENTITY === '-') {
+    throw new Error('SuperPilot requires a Developer ID Application signature');
+  }
   const defaultToml = process.env.SUPERPILOT_SOURCE_CONFIG
     || path.join(sourceDir, 'config', 'superpilot.default.toml');
   const currentSourceSha = fs.existsSync(candidateSourceBin) ? sha256File(candidateSourceBin) : null;
@@ -90,20 +110,25 @@ export const stageSuperPilotResource = ({
     try {
       const manifest = JSON.parse(fs.readFileSync(existingManifestPath, 'utf8'));
       const sourceUnchanged = !currentSourceSha || manifest.sourceBinarySha256 === currentSourceSha;
-      const configUnchanged = !currentConfigSha || manifest.configSha256 === currentConfigSha;
+      const config = path.join(destDir, 'superpilot.default.toml');
+      const configUnchanged = (!currentConfigSha || manifest.configSha256 === currentConfigSha)
+        && (manifest.configSha256 ? validModelFile(config, manifest.configSha256) : !fs.existsSync(config));
       if (
-        manifest.component === 'superpilot'
+        manifest.schemaVersion === 1 && manifest.component === 'superpilot'
+        && manifest.binary === binaryName && fs.existsSync(path.join(destDir, 'LICENSE'))
         && manifest.target === target
-        && sha256File(existingBinPath) === manifest.binarySha256
+        && JSON.stringify(listFiles(destDir)) === JSON.stringify(manifest.files)
+        && manifest.files.some(file => file.path === binaryName && file.sha256 === manifest.binarySha256)
         && models.every(({ enabled, files }) => files.every(([, name, sha]) => {
           const entry = manifest.files?.find((file) => file.path === name);
           return enabled
-            ? entry?.sha256 === sha && validModelFile(path.join(destDir, name), sha)
+            ? entry?.sha256 === sha
             : !entry;
         }))
         && sourceUnchanged
         && configUnchanged
       ) {
+        verifySignature(existingBinPath);
         return { reused: true, manifest };
       }
     } catch {}
@@ -127,67 +152,72 @@ export const stageSuperPilotResource = ({
     );
   }
 
-  const destBin = path.join(destDir, binaryName);
-  // Always unlink existing Mach-O binary before copying so macOS APFS does not retain a stale kernel cs_blob on the vnode.
-  fs.rmSync(destBin, { force: true });
-  fs.copyFileSync(builtBin, destBin);
-  if (!isWin) fs.chmodSync(destBin, 0o755);
-  if (process.platform === 'darwin') {
-    const signIdentity = process.env.SUPERPILOT_CODESIGN_IDENTITY || 'Developer ID Application: QUUKK LLC. (UJ9QW86MZ3)';
-    const signed = spawnSync(
-      '/usr/bin/codesign',
-      ['--force', '--options', 'runtime', '--identifier', 'com.quukk.superwagie.superpilot', '--sign', signIdentity, destBin],
-      { stdio: 'ignore' },
-    );
-    if (signed.status !== 0) {
-      // Leave Apple linker's ad-hoc signature untouched if Developer ID identity is absent on a contributor machine.
+  // Keep the complete previous installation until the replacement is signed
+  // and all files, including cached models, have been verified.
+  const scratch = fs.mkdtempSync(path.join(path.dirname(destDir), '.superpilot-stage-'));
+  const staged = path.join(scratch, 'next');
+  const previous = path.join(scratch, 'previous');
+  try {
+    fs.mkdirSync(staged);
+    const destBin = path.join(staged, binaryName);
+    fs.copyFileSync(builtBin, destBin);
+    if (!isWin) fs.chmodSync(destBin, 0o755);
+    if (process.platform === 'darwin') {
+      codesign(['--force', '--options', 'runtime', '--identifier', identifier,
+        '--sign', process.env.SUPERPILOT_CODESIGN_IDENTITY || identity, destBin]);
+      verifySignature(destBin);
     }
-  }
-
-  if (fs.existsSync(defaultToml)) {
-    fs.copyFileSync(defaultToml, path.join(destDir, 'superpilot.default.toml'));
-  }
-
-  for (const { dir, files, label } of models) {
-    if (!dir) continue;
-    for (const [source, name, sha] of files) {
-      const dest = path.join(destDir, name);
-      if (validModelFile(dest, sha)) continue;
-      fs.rmSync(dest, { force: true });
-      fs.copyFileSync(path.join(dir, source), dest);
-      if (!validModelFile(dest, sha)) throw new Error(`Failed to stage ${label} file: ${name}`);
+    const config = path.join(staged, 'superpilot.default.toml');
+    if (currentConfigSha) fs.copyFileSync(defaultToml, config);
+    for (const { enabled, dir, files, label } of models) {
+      if (!enabled) continue;
+      for (const [source, name, sha] of files) {
+        const dest = path.join(staged, name);
+        fs.copyFileSync(dir ? path.join(dir, source) : path.join(destDir, name), dest);
+        if (!validModelFile(dest, sha)) throw new Error(`Failed to stage ${label} file: ${name}`);
+      }
     }
+    const license = path.join(sourceDir, 'LICENSE');
+    const cachedLicense = path.join(destDir, 'LICENSE');
+    const destLicense = path.join(staged, 'LICENSE');
+    if (fs.existsSync(license)) fs.copyFileSync(license, destLicense);
+    else if (fs.existsSync(cachedLicense)) fs.copyFileSync(cachedLicense, destLicense);
+    else fs.writeFileSync(destLicense, 'MIT License - QUUKK LLC. (SuperWagie Built-in SuperPilot)\n');
+    if (fs.existsSync(path.join(destDir, '.gitkeep'))) fs.writeFileSync(path.join(staged, '.gitkeep'), '');
+
+    const cargoToml = fs.existsSync(path.join(sourceDir, 'Cargo.toml'))
+      ? fs.readFileSync(path.join(sourceDir, 'Cargo.toml'), 'utf8')
+      : '';
+    const versionMatch = /version\s*=\s*"([^"]+)"/.exec(cargoToml);
+    const version = versionMatch ? versionMatch[1] : '0.1.0';
+    const binarySha256 = sha256File(destBin);
+    const files = listFiles(staged);
+
+    const manifest = {
+      schemaVersion: 1,
+      component: 'superpilot',
+      version,
+      target,
+      binary: binaryName,
+      binarySha256,
+      sourceBinarySha256: sha256File(builtBin),
+      configSha256: currentConfigSha,
+      files,
+    };
+    fs.writeFileSync(path.join(staged, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+    fs.renameSync(destDir, previous);
+    try {
+      fs.renameSync(staged, destDir);
+    } catch (error) {
+      fs.renameSync(previous, destDir);
+      throw error;
+    }
+    fs.rmSync(previous, { recursive: true, force: true });
+    return { reused: false, manifest };
+  } finally {
+    // Preserve the backup for recovery if even the rollback rename failed.
+    if (!fs.existsSync(previous)) fs.rmSync(scratch, { recursive: true, force: true });
   }
-
-  const srcLicense = path.join(sourceDir, 'LICENSE');
-  const destLicense = path.join(destDir, 'LICENSE');
-  if (fs.existsSync(srcLicense)) {
-    fs.copyFileSync(srcLicense, destLicense);
-  } else if (!fs.existsSync(destLicense)) {
-    fs.writeFileSync(destLicense, 'MIT License - QUUKK LLC. (SuperWagie Built-in SuperPilot)\n', 'utf8');
-  }
-
-  const cargoToml = fs.existsSync(path.join(sourceDir, 'Cargo.toml'))
-    ? fs.readFileSync(path.join(sourceDir, 'Cargo.toml'), 'utf8')
-    : '';
-  const versionMatch = /version\s*=\s*"([^"]+)"/.exec(cargoToml);
-  const version = versionMatch ? versionMatch[1] : '0.1.0';
-  const binarySha256 = sha256File(destBin);
-  const files = listFiles(destDir);
-
-  const manifest = {
-    schemaVersion: 1,
-    component: 'superpilot',
-    version,
-    target,
-    binary: binaryName,
-    binarySha256,
-    sourceBinarySha256: sha256File(builtBin),
-    configSha256: fs.existsSync(defaultToml) ? sha256File(defaultToml) : null,
-    files,
-  };
-  fs.writeFileSync(existingManifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-  return { reused: false, manifest };
 };
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
