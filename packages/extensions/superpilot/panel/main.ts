@@ -221,7 +221,7 @@ type MascotPose = 'derp' | 'slurp' | 'tilt' | 'doze' | 'goggles' | 'happy' | 'sh
 const buildMascotCharacterSvg = (prefix: string): string => {
   const id = (n: string) => `${prefix}-${n}`;
   return `
-<svg class="sp-mascot-svg" data-pose="derp" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="小傻犇领航员">
+<svg class="sp-mascot-svg" data-pose="derp" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="${escapeHtml(t('mascotMaleName'))}">
   <defs>
     <radialGradient id="${id('shadow')}" cx="50%" cy="50%" r="50%">
       <stop offset="0%" stop-color="#1C0D06" stop-opacity="0.28"/>
@@ -560,7 +560,7 @@ const buildMascotCharacterSvg = (prefix: string): string => {
 };
 
 const buildFemaleMascotCharacterSvg = (_prefix: string): string =>
-  `<div class="sp-f-stage" data-pose="derp"><canvas class="sp-mascot-svg sp-mascot-female sp-xmb-cv${xmbVideoReady ? '' : ' sp-xmb-hidden'}" width="${XIAOMEIBEN_VIDEO_WIDTH}" height="${XIAOMEIBEN_VIDEO_HEIGHT}" data-pose="derp" aria-label="小美犇领航员"></canvas><img class="sp-mascot-svg sp-mascot-female sp-xmb-img${xmbVideoReady ? ' sp-xmb-hidden' : ''}" data-pose="derp" src="${XIAOMEIBEN_DATA_URL}" alt="小美犇领航员" draggable="false" /><div class="sp-f-fx"><span class="fx-i fx-sa">✦</span><div class="fx-i fx-eq"><i></i><i></i><i></i></div><span class="fx-i fx-na">♪</span><div class="fx-i fx-sc"></div><div class="fx-i fx-th"><i></i><i></i><i></i></div><span class="fx-i fx-ht">♥</span><span class="fx-i fx-sh">!</span><span class="fx-i fx-z">Z</span></div></div>`;
+  `<div class="sp-f-stage" data-pose="derp"><canvas class="sp-mascot-svg sp-mascot-female sp-xmb-cv${xmbVideoReady ? '' : ' sp-xmb-hidden'}" width="${XIAOMEIBEN_VIDEO_WIDTH}" height="${XIAOMEIBEN_VIDEO_HEIGHT}" data-pose="derp" aria-label="${escapeHtml(t('mascotFemaleName'))}"></canvas><img class="sp-mascot-svg sp-mascot-female sp-xmb-img${xmbVideoReady ? ' sp-xmb-hidden' : ''}" data-pose="derp" src="${XIAOMEIBEN_DATA_URL}" alt="${escapeHtml(t('mascotFemaleName'))}" draggable="false" /><div class="sp-f-fx"><span class="fx-i fx-sa">✦</span><div class="fx-i fx-eq"><i></i><i></i><i></i></div><span class="fx-i fx-na">♪</span><div class="fx-i fx-sc"></div><div class="fx-i fx-th"><i></i><i></i><i></i></div><span class="fx-i fx-ht">♥</span><span class="fx-i fx-sh">!</span><span class="fx-i fx-z">Z</span></div></div>`;
 
 const css = `
 *{box-sizing:border-box}
@@ -919,6 +919,7 @@ let busyAction: string | null = null;
 let connectionLost = false;
 let lastError: string | null = null;
 let autoRecognizedOnce = false;
+let renderedLocale = '';
 let lastRenderedFeedKey = '';
 let lastRenderedMonitorKey = '';
 let lastRenderedSettingsKey = '';
@@ -952,21 +953,21 @@ let idleTheaterTimer: ReturnType<typeof setTimeout> | null = null;
 let voiceStageMounted = false;
 
 const IDLE_THEATER_STEPS: Array<{ pose: MascotPose; ms: number; mood: string }> = [
-  { pose: 'derp', ms: 4400, mood: '发呆流哈喇子中 · 戳我试试' },
-  { pose: 'slurp', ms: 2600, mood: '吸溜~ 把哈喇子舔回去' },
-  { pose: 'tilt', ms: 3800, mood: '歪头偷瞄你在干啥…' },
-  { pose: 'goggles', ms: 3200, mood: '拉下护目镜假装很专业' },
-  { pose: 'doze', ms: 4500, mood: '犯困打盹…呼噜吹个鼻涕泡' },
-  { pose: 'happy', ms: 3100, mood: '开心晃牛角踢踏小分蹄~' },
+  { pose: 'derp', ms: 4400, mood: 'mood1' },
+  { pose: 'slurp', ms: 2600, mood: 'mood2' },
+  { pose: 'tilt', ms: 3800, mood: 'mood3' },
+  { pose: 'goggles', ms: 3200, mood: 'mood4' },
+  { pose: 'doze', ms: 4500, mood: 'mood5' },
+  { pose: 'happy', ms: 3100, mood: 'mood6' },
 ];
 
 const POKE_REACTIONS: Array<{ pose: MascotPose; quip: string }> = [
-  { pose: 'shock', quip: '咴？！吓得俺大门牙都差点蹦出来！' },
-  { pose: 'happy', quip: '嘿嘿~ 挠痒痒好舒服呀！' },
-  { pose: 'goggles', quip: '别闹，拉下护目镜严肃执勤中！' },
-  { pose: 'slurp', quip: '吸溜~ 哈喇子差点滴你鼠标上！' },
-  { pose: 'tilt', quip: '嗯？有啥活儿要派给小傻犇吗？' },
-  { pose: 'doze', quip: '困死啦…让俺再吹个鼻涕泡~' },
+  { pose: 'shock', quip: 'quip1' },
+  { pose: 'happy', quip: 'quip2' },
+  { pose: 'goggles', quip: 'quip3' },
+  { pose: 'slurp', quip: 'quip4' },
+  { pose: 'tilt', quip: 'quip5' },
+  { pose: 'doze', quip: 'quip6' },
 ];
 
 interface MascotMoodState {
@@ -976,7 +977,7 @@ interface MascotMoodState {
 
 const computeActiveMascotState = (view: PilotStatusView | null): MascotMoodState => {
   if (pokePose && pokeQuip) {
-    return { pose: pokePose, mood: pokeQuip };
+    return { pose: pokePose, mood: t(pokeQuip) };
   }
   const voiceLive = Boolean(view?.micActive);
   const transcribing = voiceLive && Boolean(view?.voiceTelemetry.transcribing);
@@ -984,11 +985,11 @@ const computeActiveMascotState = (view: PilotStatusView | null): MascotMoodState
   if (busyAction === 'recognize' || busyAction === 'chat' || busyAction === 'highlight' || view?.agentLoopStep) {
     return {
       pose: 'goggles',
-      mood: view?.agentLoopStep || '拉下护目镜专注执行中…',
+      mood: view?.agentLoopStep || t('acting'),
     };
   }
   if (Date.now() < celebrateUntil) {
-    return { pose: 'happy', mood: '搞定啦！得意晃晃小牛角~' };
+    return { pose: 'happy', mood: t('celebrating') };
   }
   if (transcribing) {
     return { pose: 'thinking', mood: t('voiceTranscribingStatus') };
@@ -1003,7 +1004,7 @@ const computeActiveMascotState = (view: PilotStatusView | null): MascotMoodState
     return { pose: 'goggles', mood: t('mascotMoodWatching') };
   }
   const step = IDLE_THEATER_STEPS[idleStepIndex % IDLE_THEATER_STEPS.length];
-  return { pose: step.pose, mood: step.mood };
+  return { pose: step.pose, mood: t(step.mood) };
 };
 
 const syncAllMascotPoses = (): void => {
@@ -1358,6 +1359,8 @@ function render(forceScrollBottom = false): void {
     modeSelectEl.value = view.mode;
   }
   modeSelectEl.disabled = disabled;
+  modeSelectEl.setAttribute('aria-label', t('modeTitle'));
+  inputEl.setAttribute('aria-label', t('inputPlaceholder'));
   scanBtnEl.innerHTML = `${SVG.eye}<span>${escapeHtml(t('btnScanShort'))}</span>`;
   scanBtnEl.disabled = disabled;
   gearBtnEl.innerHTML = `${SVG.gear}<span>${escapeHtml(t('btnSettingsShort'))}</span>`;
@@ -1434,7 +1437,7 @@ function render(forceScrollBottom = false): void {
         || (view.voiceTelemetry.speechActive ? t('voiceSpeakingStatus') : null))
     : null;
   const feedKey = JSON.stringify(
-    view.feed.map((f) => [f.id, f.approvalState, f.text.length]),
+    view.feed.map((f) => [f.id, f.approvalState, f.text, f.ok, f.lane, f.ticketId]),
   ) + `|${disabled}|${livePartialBubbleText || ''}`;
 
   if (feedKey !== lastRenderedFeedKey) {
@@ -1461,7 +1464,7 @@ function render(forceScrollBottom = false): void {
         : readCachedPersona();
       streamEl.innerHTML = `
         <div class="welcome">
-          <div style="width:76px;height:76px">${welcomePersona === 'female' ? `<img src="${XIAOMEIBEN_POSES.idle}" alt="小美犇" style="width:76px;height:76px;object-fit:contain" />` : buildMascotCharacterSvg('spw')}</div>
+          <div style="width:76px;height:76px">${welcomePersona === 'female' ? `<img src="${XIAOMEIBEN_POSES.idle}" alt="${escapeHtml(t('mascotFemaleName'))}" style="width:76px;height:76px;object-fit:contain" />` : buildMascotCharacterSvg('spw')}</div>
           <div class="welcome-title">${escapeHtml(t('emptyWelcomeTitle'))}</div>
           <div class="welcome-desc">${escapeHtml(t('emptyWelcomeDesc'))}</div>
         </div>
@@ -1492,10 +1495,10 @@ function render(forceScrollBottom = false): void {
     const initFemale = activePersona === 'female';
     voiceStageEl.innerHTML = `
       <div class="mascot-bar">
-        <div class="mascot-left" data-act="poke-mascot" title="${initFemale ? '戳一戳小美犇换个动作！' : '戳一戳小傻犇换个动作！'}">
+        <div class="mascot-left" data-act="poke-mascot" title="${initFemale ? t('pokeFemale') : t('pokeMale')}">
           <div id="sp-mascot-av" class="mascot-avatar${initFemale ? ' female' : ''}">${initFemale ? buildFemaleMascotCharacterSvg('spf') : buildMascotCharacterSvg('spd')}</div>
           <div class="mascot-meta">
-            <div id="sp-mascot-name" class="mascot-name">${initFemale ? '小美犇领航员' : '小傻犇领航员'}</div>
+            <div id="sp-mascot-name" class="mascot-name">${initFemale ? t('mascotFemaleName') : t('mascotMaleName')}</div>
             <div id="sp-mascot-mood" class="mascot-mood"></div>
           </div>
         </div>
@@ -1562,11 +1565,11 @@ function render(forceScrollBottom = false): void {
     }
     const nameNode = document.getElementById('sp-mascot-name');
     if (nameNode) {
-      nameNode.textContent = activePersona === 'female' ? '小美犇领航员' : '小傻犇领航员';
+      nameNode.textContent = activePersona === 'female' ? t('mascotFemaleName') : t('mascotMaleName');
     }
     const leftNode = voiceStageEl.querySelector<HTMLElement>('.mascot-left');
     if (leftNode) {
-      leftNode.title = activePersona === 'female' ? '戳一戳小美犇换个动作！' : '戳一戳小傻犇换个动作！';
+      leftNode.title = activePersona === 'female' ? t('pokeFemale') : t('pokeMale');
     }
   }
   if (activeTab !== 'main' || activePersona !== 'female') {
@@ -1726,7 +1729,7 @@ function render(forceScrollBottom = false): void {
           <span class="meta">🎯 ${escapeHtml(view.fastModel)}${view.verifyModel && view.verifyModel !== view.fastModel ? ` · 🧠 ${escapeHtml(view.verifyModel)}` : ''}</span>
         </div>
         <div class="meta">${escapeHtml(t('subtitle'))}</div>
-        <div class="meta">${escapeHtml(t('unihubManaged'))}（GUI识图打点: ${escapeHtml(view.fastModel)} · CUA规划推理: ${escapeHtml(view.verifyModel || view.fastModel)} · ASR: ${escapeHtml(view.asrModel)} · TTS: ${escapeHtml(view.ttsModel)}）</div>
+        <div class="meta">${escapeHtml(t('unihubManaged'))} · ${escapeHtml(t('visionLabel'))} ${escapeHtml(view.fastModel)} · ${escapeHtml(t('plannerLabel'))} ${escapeHtml(view.verifyModel || view.fastModel)} · ${escapeHtml(t('speechInputLabel'))} ${escapeHtml(view.asrModel)} · ${escapeHtml(t('speechOutputLabel'))} ${escapeHtml(view.ttsModel)}</div>
         <div class="acts">
           <button type="button" class="btn pri" data-act="start" ${disabled ? 'disabled' : ''}>${escapeHtml(startBtnLabel)}</button>
           ${view.running || busyAction === 'restart' ? `<button type="button" class="btn" data-act="stop" ${disabled ? 'disabled' : ''}>${escapeHtml(stopBtnLabel)}</button>` : ''}
@@ -1738,19 +1741,19 @@ function render(forceScrollBottom = false): void {
       <div class="card">
         <div class="row between">
           <span class="sec-title">${escapeHtml(t('mcpMount'))}</span>
-          <input type="checkbox" class="sw" data-toggle="mcp" ${view.mcpEnabled ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
+          <input type="checkbox" class="sw" data-toggle="mcp" aria-label="${escapeHtml(t('mcpMount'))}" ${view.mcpEnabled ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
         </div>
         <div class="row between">
           <span class="sec-title">${escapeHtml(t('watchScreen'))}</span>
-          <input type="checkbox" class="sw" data-toggle="watch" ${view.watchActive ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
+          <input type="checkbox" class="sw" data-toggle="watch" aria-label="${escapeHtml(t('watchScreen'))}" ${view.watchActive ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
         </div>
         <div class="row between">
           <span class="sec-title">${escapeHtml(t('liveMic'))}</span>
-          <input type="checkbox" class="sw" data-toggle="mic" ${view.micActive ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
+          <input type="checkbox" class="sw" data-toggle="mic" aria-label="${escapeHtml(t('liveMic'))}" ${view.micActive ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
         </div>
         <div class="row between">
           <span class="sec-title">${escapeHtml(t('ttsToggleLabel'))}</span>
-          <input type="checkbox" class="sw" data-toggle="tts" ${view.ttsEnabled ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
+          <input type="checkbox" class="sw" data-toggle="tts" aria-label="${escapeHtml(t('ttsToggleLabel'))}" ${view.ttsEnabled ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
         </div>
         <div class="sec-title" style="margin-top:4px">${escapeHtml(t('personaLabel'))}</div>
         <div class="mode-list">
@@ -1840,11 +1843,11 @@ function render(forceScrollBottom = false): void {
         <div class="sec-title">${escapeHtml(t('governanceTitle'))}</div>
         <div class="row between">
           <span class="meta">${escapeHtml(t('singleDisplayLabel'))}</span>
-          <input type="checkbox" class="sw" data-toggle="single-display" ${view.governance.sharedDisplayId !== null ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
+          <input type="checkbox" class="sw" data-toggle="single-display" aria-label="${escapeHtml(t('singleDisplayLabel'))}" ${view.governance.sharedDisplayId !== null ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
         </div>
         <div class="row between">
           <span class="meta">${escapeHtml(t('countdownLabel'))}</span>
-          <input type="checkbox" class="sw" data-toggle="med-countdown" ${view.mediumRiskCountdownSec > 0 ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
+          <input type="checkbox" class="sw" data-toggle="med-countdown" aria-label="${escapeHtml(t('countdownLabel'))}" ${view.mediumRiskCountdownSec > 0 ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
         </div>
         <div class="meta" style="margin-top:6px">${escapeHtml(t('neverTouchLabel'))}</div>
         <div class="acts" style="margin-top:4px">
@@ -2166,7 +2169,12 @@ let timerTick: ReturnType<typeof setInterval> | null = null;
 
 host.onReady((context: HostReadyContext) => {
   applyHostReady(context, document.documentElement);
-  setPanelLocale(context.locale);
+  const locale = setPanelLocale(context.locale);
+  if (renderedLocale !== locale) {
+    renderedLocale = locale;
+    lastRenderedFeedKey = lastRenderedSettingsKey = lastRenderedMonitorKey = '';
+    lastRenderedPersona = null;
+  }
   render();
   scheduleNextIdleTheaterStep();
   if (pollTimer) return;
