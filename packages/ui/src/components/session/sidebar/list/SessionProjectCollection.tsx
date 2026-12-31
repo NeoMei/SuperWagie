@@ -64,6 +64,7 @@ import { XUANGENE_GUEST_ID, xuangeneDefaultCollapsedFolders, xuangeneFolders } f
 import { isGuestActive } from '@/lib/guests/capabilities';
 import { useGuestsStore } from '@/lib/guests/store';
 import { getXuangeneGroupInvites, subscribeXuangeneGroupInvites } from '@/lib/guests/xuangene/groupInviteFeed';
+import { getXuangeneWorkspaceInvites, subscribeXuangeneWorkspaceInvites } from '@/lib/guests/xuangene/workspaceInviteFeed';
 import { useSidebarGroupStatus } from './useSidebarGroupStatus';
 import { getSessionFolderOwnerKey, getSessionFolderScopes } from '../sessions/sessionFolderIdentity';
 import { SessionRowOrderProvider } from '../sessions/sessionRowOrder';
@@ -201,6 +202,12 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
   );
   const groupInviteSnapshot = React.useSyncExternalStore(subscribeGroupInvites, getXuangeneGroupInvites, getXuangeneGroupInvites);
   const xuangeneGroupInvites = xuangeneAvailable ? groupInviteSnapshot.invites.length : 0;
+  const subscribeWorkspaceInvites = React.useCallback(
+    (listener: () => void) => (xuangeneAvailable ? subscribeXuangeneWorkspaceInvites(listener) : () => {}),
+    [xuangeneAvailable],
+  );
+  const workspaceInviteSnapshot = React.useSyncExternalStore(subscribeWorkspaceInvites, getXuangeneWorkspaceInvites, getXuangeneWorkspaceInvites);
+  const xuangeneWorkspaceInvites = xuangeneAvailable ? workspaceInviteSnapshot.invites.length : 0;
   const xuangeneSeeded = React.useRef(false);
   const collection = useSessionProjectCollection({ knownDirectories: topology.knownDirectories, isVSCode: topology.isVSCode, isVisible: true });
   const authoritativeProjects = useGlobalSyncStore((state) => state.projects);
@@ -1169,6 +1176,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     runIndex,
     xuangene,
     xuangeneGroupInvites,
+    xuangeneWorkspaceInvites,
     collapsedXuangene: projectView.collapsedXuangene,
     xuangeneLocalNodesByDirectory,
     sidebarSections: customSectionsEnabled ? {
@@ -1178,7 +1186,7 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
       claimedSessionIds,
       claimedProjectIds: sectionMembership.claimedProjectIds,
     } : undefined,
-  }), [runIndex, chatGroup, showChatsSection, projectView.collapsedActivities, projectView.collapsedCategories, projectView.collapsedXuangene, xuangene, xuangeneGroupInvites, xuangeneLocalNodesByDirectory, timelineItems, timelineMode, listSessionGrouping, pinnedItems, workItems, zoneSessionIds, detailedZoneRows, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupSearchDataByGroup, groupStatusByKey, orderedSectionsForRender, projectSections, projectView.collapsedGroups, projectView.collapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.normalizedSessionSearchQuery, view.showOnlyMainWorkspace, view.useGroupedSections, visibleCountByContainer, configuredSessionBatchSize, customSectionsEnabled, visibleSections, customItemsById, sectionMembership.projectGroups, claimedSessionIds, sectionMembership.claimedProjectIds]);
+  }), [runIndex, chatGroup, showChatsSection, projectView.collapsedActivities, projectView.collapsedCategories, projectView.collapsedXuangene, xuangene, xuangeneGroupInvites, xuangeneWorkspaceInvites, xuangeneLocalNodesByDirectory, timelineItems, timelineMode, listSessionGrouping, pinnedItems, workItems, zoneSessionIds, detailedZoneRows, collapsedFolderIds, collection.pinnedSessionIds, expandedParents, folderAuthorityByOwner, foldersMap, groupSearchDataByGroup, groupStatusByKey, orderedSectionsForRender, projectSections, projectView.collapsedGroups, projectView.collapsedProjects, selectedSingleProjectId, sessionOrderIndex, singleProjectMode, view.activeProjectId, view.hasSessionSearchQuery, view.hideDirectoryControls, view.normalizedSessionSearchQuery, view.showOnlyMainWorkspace, view.useGroupedSections, visibleCountByContainer, configuredSessionBatchSize, customSectionsEnabled, visibleSections, customItemsById, sectionMembership.projectGroups, claimedSessionIds, sectionMembership.claimedProjectIds]);
   React.useEffect(() => {
     onSearchMatchCountChange(sidebarRowModel.searchMatchCount);
   }, [onSearchMatchCountChange, sidebarRowModel.searchMatchCount]);

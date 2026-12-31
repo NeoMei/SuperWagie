@@ -183,4 +183,24 @@ describe('setPanelLocale', () => {
       expect(setPanelLocale('zh-CN')).toBe(true);
     }
   });
+
+  test('空间邀请文案中英齐全，且两种语言不是同一句', () => {
+    const keys = [
+      'wsinvite.title', 'wsinvite.accept', 'wsinvite.decline', 'wsinvite.invitedTitle',
+      'wsinvite.role.owner', 'wsinvite.role.admin', 'wsinvite.role.member',
+      'wsinvite.expiry.expiringSoon', 'wsinvite.expiry.withinHour', 'wsinvite.expiry.hours',
+      'wsinvite.expiry.tomorrow', 'wsinvite.expiry.days',
+      'wsinvite.toast.accepted', 'wsinvite.toast.declined', 'wsinvite.toast.alreadyMember',
+      'wsinvite.toast.gone', 'wsinvite.toast.failed',
+    ] as const;
+    for (const key of keys) {
+      const values = { inviter: 'I', count: 2, name: 'N' };
+      const zh = t(key, values);
+      expect(zh.length).toBeGreaterThan(0);
+      expect(setPanelLocale('en')).toBe(true);
+      expect(t(key, values)).not.toBe(zh);
+      expect(t(key, values).length).toBeGreaterThan(0);
+      expect(setPanelLocale('zh-CN')).toBe(true);
+    }
+  });
 });

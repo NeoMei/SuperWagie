@@ -4,6 +4,7 @@ import { XUANGENE_GUEST_ID, xuangeneGroupTasks, type XgSidebarTask } from '@/com
 import { toast } from '@/components/ui';
 import { XuangeneArrivalCard } from '@/components/xuangene/XuangeneArrivalCard';
 import { XuangeneGroupInviteCard } from '@/components/xuangene/XuangeneGroupInviteCard';
+import { XuangeneWorkspaceInviteCard } from '@/components/xuangene/XuangeneWorkspaceInviteCard';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { isGuestActive } from '@/lib/guests/capabilities';
 import { useGuestBadgeStore } from '@/lib/guests/badge-store';
@@ -15,6 +16,10 @@ import {
 import { openXuangenePanel } from '@/lib/guests/xuangene/openPanel';
 import { setOpenTaskIntent } from '@/lib/guests/xuangene/openTaskIntent';
 import { getXuangeneTasks, subscribeXuangeneTasks, takeXuangeneArrivals, takeXuangeneResumeNotices } from '@/lib/guests/xuangene/taskFeed';
+import {
+  getXuangeneWorkspaceInvites, subscribeXuangeneWorkspaceInvites, takeXuangeneWorkspaceInviteArrivals,
+  type XuangeneWorkspaceInvite,
+} from '@/lib/guests/xuangene/workspaceInviteFeed';
 import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
 
@@ -49,8 +54,10 @@ const pendingTaskIdsNow = (): string[] => {
   return pending ? xuangeneGroupTasks(pending).map((task) => task.taskId) : [];
 };
 
-/** What the rail badge counts: waiting tasks plus project group invites. */
-const pendingTotal = (): number => getXuangeneTasks().pending + getXuangeneGroupInvites().invites.length;
+/** What the rail badge counts: waiting tasks plus project group and space invites. */
+const pendingTotal = (): number => getXuangeneTasks().pending
+  + getXuangeneGroupInvites().invites.length
+  + getXuangeneWorkspaceInvites().invites.length;
 
 /**
  * The app-wide arrival reminder. It rides the same feed as the sidebar and is
@@ -67,6 +74,7 @@ export const useXuangeneArrivals = (): void => {
     const reReminderTimers = new Map<string, ReturnType<typeof setTimeout>>();
     const reRemindedOnce = new Set<string>();
     let inviteQueue: XuangeneGroupInvite[] = [];
+    let workspaceInviteQueue: XuangeneWorkspaceInvite[] = [];
 
     const showCard = (
       task: XgSidebarTask,
@@ -170,6 +178,45 @@ export const useXuangeneArrivals = (): void => {
       return inviteQueue.shift() ?? null;
     };
 
+    const showWorkspaceInviteCard = (invite: XuangeneWorkspaceInvite, showNotificationHint: boolean): void => {
+      showing = true;
+      toast.custom((id) => (
+        <XuangeneWorkspaceInviteCard
+          invite={invite}
+          showNotificationHint={showNotificationHint}
+          onView={() => {
+            openXuangenePanel(null, { preferLocal: true });
+            toast.dismiss(id);
+          }}
+          onLater={() => toast.dismiss(id)}
+          onEnableNotifications={() => {
+            const current = useUIStore.getState();
+            current.setSettingsPage('notifications');
+            current.setSettingsDialogOpen(true);
+            toast.dismiss(id);
+          }}
+        />
+      ), {
+        duration: 8000,
+        unstyled: true,
+        closeButton: false,
+        style: {
+          width: '266px',
+          padding: 0,
+          background: 'transparent',
+          border: 'none',
+          borderRadius: '10px',
+        },
+        onDismiss: () => { showing = false; presentNext(); },
+        onAutoClose: () => { showing = false; presentNext(); },
+      });
+    };
+
+    const nextWorkspaceInvite = (): XuangeneWorkspaceInvite | null => {
+      if (workspaceInviteQueue.length === 0) workspaceInviteQueue = takeXuangeneWorkspaceInviteArrivals();
+      return workspaceInviteQueue.shift() ?? null;
+    };
+
     /** Show the queued arrivals, newest first, one card at a time. */
     const presentNext = (): void => {
       // While a card is up, leave the new arrivals queued: they are counted by
@@ -198,14 +245,34 @@ export const useXuangeneArrivals = (): void => {
         return;
       }
       const invite = nextInvite();
-      if (!invite) return;
+      if (invite) {
+        const ui = useUIStore.getState();
+        if (ui.nativeNotificationsEnabled && ui.notifyOnTaskArrival) {
+          void getRegisteredRuntimeAPIs()?.notifications?.notifyAgentCompletion({
+            title: t('sessions.sidebar.xuangene.invite.notifyTitle'),
+            body: `${invite.memberName} · ${invite.groupName}`,
+            tag: 'xuangene-group-invite',
+            kind: 'xuangene-group-invite',
+            // No sessionId: the click must open the workbench, not a chat.
+            panelId: XUANGENE_GUEST_ID,
+            requireHidden: ui.notificationMode !== 'always',
+          });
+        }
+        const showHint = !ui.nativeNotificationsEnabled && !hintShown;
+        if (showHint) hintShown = true;
+        showInviteCard(invite, showHint);
+        return;
+      }
+      const wsInvite = nextWorkspaceInvite();
+      if (!wsInvite) return;
       const ui = useUIStore.getState();
       if (ui.nativeNotificationsEnabled && ui.notifyOnTaskArrival) {
         void getRegisteredRuntimeAPIs()?.notifications?.notifyAgentCompletion({
-          title: t('sessions.sidebar.xuangene.invite.notifyTitle'),
-          body: `${invite.memberName} · ${invite.groupName}`,
-          tag: 'xuangene-group-invite',
-          kind: 'xuangene-group-invite',
+          title: t('sessions.sidebar.xuangene.workspaceInvite.notifyTitle'),
+          body: [wsInvite.workspaceName, wsInvite.inviterName || wsInvite.inviterEmail]
+            .filter(Boolean).join(' · ').slice(0, 120),
+          tag: 'xuangene-workspace-invite',
+          kind: 'xuangene-workspace-invite',
           // No sessionId: the click must open the workbench, not a chat.
           panelId: XUANGENE_GUEST_ID,
           requireHidden: ui.notificationMode !== 'always',
@@ -213,7 +280,7 @@ export const useXuangeneArrivals = (): void => {
       }
       const showHint = !ui.nativeNotificationsEnabled && !hintShown;
       if (showHint) hintShown = true;
-      showInviteCard(invite, showHint);
+      showWorkspaceInviteCard(wsInvite, showHint);
     };
 
     /** A return round reported by the feed; it does not wait for the card slot. */
@@ -252,9 +319,11 @@ export const useXuangeneArrivals = (): void => {
     const unsubscribeBadge = useGuestBadgeStore.subscribe(restoreBadge);
     const unsubscribeTasks = subscribeXuangeneTasks(onFeed);
     const unsubscribeInvites = subscribeXuangeneGroupInvites(onFeed);
+    const unsubscribeWsInvites = subscribeXuangeneWorkspaceInvites(onFeed);
     return () => {
       unsubscribeTasks();
       unsubscribeInvites();
+      unsubscribeWsInvites();
       unsubscribeBadge();
       for (const handle of reReminderTimers.values()) clearTimeout(handle);
       reReminderTimers.clear();

@@ -202,6 +202,8 @@ export type SessionSidebarRowModelArgs = {
   xuangene?: XgSidebarSection | null;
   /** Pending project group invites, counted with the waiting tasks in the header badge. */
   xuangeneGroupInvites?: number;
+  /** Pending workspace invites, counted with tasks and group invites in the header badge. */
+  xuangeneWorkspaceInvites?: number;
   /** Collapse store keys for the Xuangene headers and directories. */
   collapsedXuangene?: ReadonlySet<string>;
   /**
@@ -892,11 +894,12 @@ export const buildSessionSidebarRowModel = (args: SessionSidebarRowModelArgs): S
     if (search || !section) return;
     const collapsed = args.collapsedXuangene ?? EMPTY_XUANGENE_COLLAPSED;
     const headerCollapsed = collapsed.has(XUANGENE_HEADER_KEY);
-    // The header counts what is waiting for a person: pending tasks and
-    // project group invites. Running and completed tasks are not work to pick up.
+    // The header counts what is waiting for a person: pending tasks, project
+    // group invites and space invites. Running and completed tasks are not work
+    // to pick up.
     const pending = (section.kind === 'groups'
       ? section.groups.find((group) => group.id === 'pending')?.count ?? 0
-      : 0) + (args.xuangeneGroupInvites ?? 0);
+      : 0) + (args.xuangeneGroupInvites ?? 0) + (args.xuangeneWorkspaceInvites ?? 0);
     push({
       kind: 'xuangene-header', key: XUANGENE_HEADER_KEY, estimateSize: HEADER_ESTIMATE,
       pending, collapsed: headerCollapsed,

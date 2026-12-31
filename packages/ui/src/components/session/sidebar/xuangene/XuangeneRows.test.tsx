@@ -232,7 +232,7 @@ describe('XuangeneRows', () => {
     const badge = host.querySelector<HTMLElement>('[data-xuangene-pending]');
     expect(badge?.textContent).toBe('2');
     expect(badge?.tagName).toBe('BUTTON');
-    expect(badge?.getAttribute('aria-label')).toBe('2 items waiting (tasks / project group invites) · Open the workbench');
+    expect(badge?.getAttribute('aria-label')).toBe('2 items waiting (tasks / invites) · Open the workbench');
 
     await render(<XuangeneHeaderRow pending={0} collapsed={false} onToggle={() => {}} onOpenWorkbench={() => {}} />);
     expect(host.querySelector('[data-xuangene-pending]')).toBe(null);
@@ -257,7 +257,7 @@ describe('XuangeneRows', () => {
       onOpenWorkbench={() => { opened += 1; }}
     />);
     const badge = host.querySelector<HTMLElement>('[data-xuangene-pending]');
-    const label = '2 items waiting (tasks / project group invites) · Open the workbench';
+    const label = '2 items waiting (tasks / invites) · Open the workbench';
     expect(badge?.getAttribute('title')).toBe(label);
     await act(async () => badge!.click());
     expect(opened).toBe(1);

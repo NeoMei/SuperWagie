@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 
 import type { InstalledGuest } from '@/lib/guests/types';
 import type { XuangeneGroupInvite } from '@/lib/guests/xuangene/groupInviteFeed';
+import type { XuangeneWorkspaceInvite } from '@/lib/guests/xuangene/workspaceInviteFeed';
 import { XUANGENE_GUEST_ID } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
 import type { XgSidebarTask } from '@/components/session/sidebar/xuangene/xuangeneSidebarModel';
 
@@ -58,6 +59,17 @@ const invite = (memberId: string, overrides: Partial<XuangeneGroupInvite> = {}):
   ...overrides,
 });
 
+const workspaceInvite = (id: string, overrides: Partial<XuangeneWorkspaceInvite> = {}): XuangeneWorkspaceInvite => ({
+  id,
+  workspaceId: `ws-${id}`,
+  workspaceName: '工作区甲',
+  inviterName: '小王',
+  inviterEmail: 'wang@example.com',
+  role: 'member',
+  expiresAt: '2027-01-07T00:00:00Z',
+  ...overrides,
+});
+
 let feedListener: (() => void) | null = null;
 let subscribeCount = 0;
 let queue: XgSidebarTask[] = [];
@@ -69,6 +81,10 @@ let inviteFeedListener: (() => void) | null = null;
 let inviteSubscribeCount = 0;
 let inviteQueue: XuangeneGroupInvite[] = [];
 let invitesNow: XuangeneGroupInvite[] = [];
+let workspaceInviteFeedListener: (() => void) | null = null;
+let workspaceInviteSubscribeCount = 0;
+let workspaceInviteQueue: XuangeneWorkspaceInvite[] = [];
+let workspaceInvitesNow: XuangeneWorkspaceInvite[] = [];
 
 mock.module('@/lib/guests/xuangene/groupInviteFeed', () => ({
   subscribeXuangeneGroupInvites: (listener: () => void) => {
@@ -86,6 +102,25 @@ mock.module('@/lib/guests/xuangene/groupInviteFeed', () => ({
   getXuangeneGroupInvites: () => ({
     invites: invitesNow,
     revision: invitesNow.length,
+  }),
+}));
+
+mock.module('@/lib/guests/xuangene/workspaceInviteFeed', () => ({
+  subscribeXuangeneWorkspaceInvites: (listener: () => void) => {
+    workspaceInviteSubscribeCount += 1;
+    workspaceInviteFeedListener = listener;
+    return () => {
+      if (workspaceInviteFeedListener === listener) workspaceInviteFeedListener = null;
+    };
+  },
+  takeXuangeneWorkspaceInviteArrivals: () => {
+    const taken = workspaceInviteQueue;
+    workspaceInviteQueue = [];
+    return taken;
+  },
+  getXuangeneWorkspaceInvites: () => ({
+    invites: workspaceInvitesNow,
+    revision: workspaceInvitesNow.length,
   }),
 }));
 
@@ -125,9 +160,11 @@ mock.module('@/lib/guests/xuangene/taskFeed', () => ({
 }));
 
 const panelCalls: (string | null)[] = [];
+const panelOptions: Array<{ preferLocal?: boolean } | undefined> = [];
 mock.module('@/lib/guests/xuangene/openPanel', () => ({
-  openXuangenePanel: (directory: string | null) => {
+  openXuangenePanel: (directory: string | null, options?: { preferLocal?: boolean }) => {
     panelCalls.push(directory);
+    panelOptions.push(options);
     return '/fallback/panel';
   },
 }));
@@ -240,6 +277,15 @@ describe('useXuangeneArrivals', () => {
     await act(async () => { inviteFeedListener?.(); });
   };
 
+  const emitWorkspaceInvites = async (
+    arrivals: XuangeneWorkspaceInvite[],
+    snapshot: XuangeneWorkspaceInvite[] = [...workspaceInvitesNow, ...arrivals],
+  ): Promise<void> => {
+    workspaceInvitesNow = snapshot;
+    workspaceInviteQueue.push(...arrivals);
+    await act(async () => { workspaceInviteFeedListener?.(); });
+  };
+
   const renderCard = async (toast: CapturedToast): Promise<void> => {
     if (!cardRoot) {
       cardHost = document.createElement('div');
@@ -262,11 +308,16 @@ describe('useXuangeneArrivals', () => {
     inviteSubscribeCount = 0;
     inviteQueue = [];
     invitesNow = [];
+    workspaceInviteFeedListener = null;
+    workspaceInviteSubscribeCount = 0;
+    workspaceInviteQueue = [];
+    workspaceInvitesNow = [];
     useGuestBadgeStore.getState().clearBadge(XUANGENE_GUEST_ID);
     toasts.length = 0;
     messages.length = 0;
     dismissed.length = 0;
     panelCalls.length = 0;
+    panelOptions.length = 0;
     notifications.length = 0;
     runtimeApis = {
       notifications: {
@@ -530,6 +581,7 @@ describe('useXuangeneArrivals', () => {
     await emit([task('a')]);
     expect(subscribeCount).toBe(0);
     expect(inviteSubscribeCount).toBe(0);
+    expect(workspaceInviteSubscribeCount).toBe(0);
     expect(toasts.length).toBe(0);
   });
 
@@ -743,5 +795,147 @@ describe('useXuangeneArrivals', () => {
     expect(ui.settingsPage).toBe('notifications');
     expect(ui.isSettingsDialogOpen).toBe(true);
     expect(dismissed).toEqual([toasts[0]!.id]);
+  });
+
+  test('a space invite shows its card and sends a desktop notification', async () => {
+    useUIStore.setState({ nativeNotificationsEnabled: true, notifyOnTaskArrival: true, notificationMode: 'hidden-only' });
+    await mount();
+    await emitWorkspaceInvites([
+      workspaceInvite('w1', { workspaceName: '工作区甲', inviterName: '小王', inviterEmail: 'wang@example.com', role: 'admin' }),
+    ]);
+    expect(toasts.length).toBe(1);
+    expect(toasts[0]!.options.duration).toBe(8000);
+    expect(toasts[0]!.options.unstyled).toBe(true);
+    await renderCard(toasts[0]!);
+    expect(cardHost!.querySelector('[data-xuangene-workspace-invite]')).not.toBe(null);
+    expect(cardText()).toContain('Xuangene · Space invite');
+    expect(cardText()).toContain('工作区甲');
+    expect(cardText()).toContain('小王 · Admin');
+    expect(cardHost!.querySelector('[data-xuangene-workspace-invite] [title="小王 (wang@example.com)"]')).not.toBe(null);
+
+    expect(notifications).toHaveLength(1);
+    const payload = notifications[0]!;
+    expect(payload.title).toBe('Xuangene space invite');
+    expect(payload.body).toBe('工作区甲 · 小王');
+    expect(payload.tag).toBe('xuangene-workspace-invite');
+    expect(payload.kind).toBe('xuangene-workspace-invite');
+    expect(payload.panelId).toBe(XUANGENE_GUEST_ID);
+    expect(payload.sessionId).toBeUndefined();
+    expect(payload.directory).toBeUndefined();
+    expect(payload.requireHidden).toBe(true);
+  });
+
+  test('the space invite notification follows notificationMode always', async () => {
+    useUIStore.setState({ nativeNotificationsEnabled: true, notifyOnTaskArrival: true, notificationMode: 'always' });
+    await mount();
+    await emitWorkspaceInvites([workspaceInvite('w1')]);
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]!.requireHidden).toBe(false);
+  });
+
+  test('native notifications off keeps the space invite notification quiet', async () => {
+    useUIStore.setState({ nativeNotificationsEnabled: false, notifyOnTaskArrival: true });
+    await mount();
+    await emitWorkspaceInvites([workspaceInvite('w1')]);
+    expect(notifications).toEqual([]);
+    expect(toasts.length).toBe(1);
+  });
+
+  test('the arrival switch keeps the space invite notification quiet', async () => {
+    useUIStore.setState({ nativeNotificationsEnabled: true, notifyOnTaskArrival: false });
+    await mount();
+    await emitWorkspaceInvites([workspaceInvite('w1')]);
+    expect(notifications).toEqual([]);
+    expect(toasts.length).toBe(1);
+  });
+
+  test('task, group invite and space invite show one card at a time in order', async () => {
+    await mount();
+    await emit([task('a')]);
+    await emitInvites([invite('m1')]);
+    await emitWorkspaceInvites([workspaceInvite('w1')]);
+    expect(toasts.length).toBe(1);
+    await renderCard(toasts[0]!);
+    expect(cardText()).toContain('任务 a');
+
+    await act(async () => {
+      toasts[0]!.options.onAutoClose?.();
+    });
+    expect(toasts.length).toBe(2);
+    await renderCard(toasts[1]!);
+    expect(cardText()).toContain('Xuangene · Project group invite');
+
+    await act(async () => {
+      toasts[1]!.options.onAutoClose?.();
+    });
+    expect(toasts.length).toBe(3);
+    await renderCard(toasts[2]!);
+    expect(cardText()).toContain('Xuangene · Space invite');
+    expect(cardText()).toContain('工作区甲');
+  });
+
+  test('the rail badge adds tasks, group invites and space invites, including after clear', async () => {
+    const badge = (): number | undefined => useGuestBadgeStore.getState().countByGuest[XUANGENE_GUEST_ID];
+    pendingNow = ['a'];
+    invitesNow = [invite('m1')];
+    workspaceInvitesNow = [workspaceInvite('w1'), workspaceInvite('w2')];
+    await mount();
+    expect(badge()).toBe(4);
+
+    await act(async () => { useGuestBadgeStore.getState().clearBadge(XUANGENE_GUEST_ID); });
+    expect(badge()).toBe(4);
+
+    pendingNow = [];
+    invitesNow = [];
+    workspaceInvitesNow = [workspaceInvite('w1')];
+    await act(async () => { workspaceInviteFeedListener?.(); });
+    expect(badge()).toBe(1);
+
+    workspaceInvitesNow = [];
+    await act(async () => { workspaceInviteFeedListener?.(); });
+    expect(badge()).toBeUndefined();
+  });
+
+  test('space invite View opens the local workbench, Later only dismisses', async () => {
+    await mount();
+    await emitWorkspaceInvites([workspaceInvite('w1')]);
+    await renderCard(toasts[0]!);
+    const later = [...cardHost!.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('Later'))!;
+    await act(async () => later.click());
+    expect(dismissed).toEqual([toasts[0]!.id]);
+    expect(panelCalls).toEqual([]);
+
+    await act(async () => {
+      toasts[0]!.options.onDismiss?.();
+    });
+    await emitWorkspaceInvites([workspaceInvite('w2')]);
+    await renderCard(toasts[1]!);
+    const view = [...cardHost!.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('View'))!;
+    await act(async () => view.click());
+    expect(panelCalls).toEqual([null]);
+    expect(panelOptions).toEqual([{ preferLocal: true }]);
+    expect(dismissed).toEqual([toasts[0]!.id, toasts[1]!.id]);
+  });
+
+  test('dismissing one of several space invites keeps the rest queued', async () => {
+    await mount();
+    await emitWorkspaceInvites([
+      workspaceInvite('w1', { workspaceName: '空间甲' }),
+      workspaceInvite('w2', { workspaceName: '空间乙' }),
+    ]);
+    expect(toasts.length).toBe(1);
+    await renderCard(toasts[0]!);
+    expect(cardText()).toContain('空间甲');
+    const later = [...cardHost!.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('Later'))!;
+    await act(async () => later.click());
+    await act(async () => {
+      toasts[0]!.options.onDismiss?.();
+    });
+    expect(toasts.length).toBe(2);
+    await renderCard(toasts[1]!);
+    expect(cardText()).toContain('空间乙');
   });
 });
