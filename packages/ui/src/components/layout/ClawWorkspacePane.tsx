@@ -136,6 +136,7 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
   const lastAutoReloginAtRef = React.useRef(0);
   const consecutiveAutoReloginsRef = React.useRef(0);
   const syncedUserIdRef = React.useRef<string | null>(null);
+  const platformUserIdRef = React.useRef<string | null>(null);
   const signedOutRef = React.useRef(false);
   const initialResolvedRef = React.useRef(false);
   const authEpochRef = React.useRef(0);
@@ -263,9 +264,23 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
     const fallbackUrl = withXiashuoBenmaEmbed(
       url && !isXiashuoOneShotLoginUrl(url) ? url : `${resolveXiashuoOrigin(url)}/`,
     );
+    const epoch = authEpochRef.current;
     let cancelled = false;
     void resolveLoginUrl().then((resolved) => {
       if (cancelled) return;
+      if (authEpochRef.current !== epoch) {
+        // The platform account was signed out or switched while the login URL
+        // was in flight. Never apply an assertion minted for the old user.
+        initialResolvedRef.current = true;
+        if (signedOutRef.current) {
+          activeUrlRef.current = fallbackUrl;
+          workspaceOriginRef.current = resolveXiashuoOrigin(fallbackUrl);
+          setMintedSrc(fallbackUrl);
+        } else {
+          void attemptRelogin('manual');
+        }
+        return;
+      }
       initialResolvedRef.current = true;
       if (!resolved) {
         activeUrlRef.current = fallbackUrl;
@@ -281,11 +296,12 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
     return () => {
       cancelled = true;
     };
-  }, [url]);
+  }, [attemptRelogin, url]);
 
   React.useEffect(() => subscribePlatformAccountState((state, runtimeKey) => {
     if (runtimeKey !== getRuntimeKey()) return;
     if (state.status !== 'signed-in') {
+      platformUserIdRef.current = null;
       const hadSession = syncedUserIdRef.current !== null || initialResolvedRef.current;
       authEpochRef.current += 1;
       reloginInFlightRef.current = false;
@@ -303,8 +319,16 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
       }
       return;
     }
+    const previousPlatformUser = platformUserIdRef.current;
+    platformUserIdRef.current = state.user.id;
     signedOutRef.current = false;
-    if (!initialResolvedRef.current) return;
+    if (!initialResolvedRef.current) {
+      if (previousPlatformUser !== null && previousPlatformUser !== state.user.id) {
+        authEpochRef.current += 1;
+        reloginInFlightRef.current = false;
+      }
+      return;
+    }
     const previousUser = syncedUserIdRef.current;
     if (previousUser === state.user.id) return;
     authEpochRef.current += 1;
