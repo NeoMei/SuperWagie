@@ -38,13 +38,20 @@ const pilotToggleSchema = z.object({
 
 const parseJsonBody = (body) => {
   if (!body) return {};
+  let parsed;
   try {
-    return JSON.parse(String(body));
+    parsed = JSON.parse(String(body));
   } catch {
     const error = new Error('INVALID_JSON_BODY');
     error.statusCode = 400;
     throw error;
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    const error = new Error('INVALID_JSON_OBJECT');
+    error.statusCode = 400;
+    throw error;
+  }
+  return parsed;
 };
 
 export const createComputerUseRuntime = ({
@@ -381,9 +388,16 @@ export const createComputerUseRuntime = ({
     return null;
   };
 
+  const RESERVED_HUD_OPS = new Set(['review', 'review_close', 'quit', 'mascot']);
+
   const handleSuperPilotRequest = async ({ method, path: rawPath, body }) => {
     if (method === 'GET' && rawPath === '/api/superpilot/status') {
       return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
+    }
+    if (isEnterpriseMode({ env })) {
+      const error = new Error('ENTERPRISE_MODE_SUPERPILOT_DISABLED');
+      error.statusCode = 403;
+      throw error;
     }
     if (method === 'POST' && rawPath === '/api/superpilot/doctor') {
       return { status: 200, body: JSON.stringify(await superpilot.runDoctor()) };
@@ -514,8 +528,15 @@ export const createComputerUseRuntime = ({
       return { status: 200, body: JSON.stringify(await superpilot.getStatus()) };
     }
     if (method === 'POST' && rawPath === '/api/superpilot/hud') {
+      const payload = parseJsonBody(body);
+      const op = String(payload.op || payload.action || '').trim();
+      if (!op || RESERVED_HUD_OPS.has(op)) {
+        const error = new Error('INVALID_HUD_OP');
+        error.statusCode = 400;
+        throw error;
+      }
       await superpilot.startDaemon();
-      return { status: 200, body: JSON.stringify(await superpilot.drawHud(parseJsonBody(body))) };
+      return { status: 200, body: JSON.stringify(await superpilot.drawHud(payload)) };
     }
     if (method === 'POST' && rawPath === '/api/superpilot/execute') {
       await superpilot.startDaemon();
@@ -523,7 +544,12 @@ export const createComputerUseRuntime = ({
     }
     if (method === 'POST' && rawPath === '/api/superpilot/mcp-sync') {
       const parsed = mcpToggleSchema.safeParse(parseJsonBody(body));
-      const enabled = parsed.success && parsed.data.enabled !== undefined ? parsed.data.enabled : true;
+      if (!parsed.success) {
+        const error = new Error('INVALID_MCP_TOGGLE');
+        error.statusCode = 400;
+        throw error;
+      }
+      const enabled = parsed.data.enabled !== undefined ? parsed.data.enabled : true;
       const syncResult = await superpilot.syncMcp({ disabled: !enabled, refresh: true });
       const status = await superpilot.getStatus();
       return {

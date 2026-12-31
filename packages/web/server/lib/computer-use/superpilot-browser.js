@@ -40,7 +40,7 @@ export const readBrowserPage = async (window, agentTab, run) => {
   try {
     // bsk 0.6 snapshots identify the tab but omit the URL. A navigation
     // may reuse both a tab id and every ref, even with an identical title.
-    const title = String(window?.window_title || '').replace(/ (?:-|—) (?:Google Chrome|Microsoft Edge|Arc|Brave|Chromium).*$/i, '').trim();
+    const title = String(window?.window_title || '').replace(/ (?:-|—) (?:Google Chrome(?: Canary| Beta)?|Microsoft Edge(?: Beta)?|Arc|Brave(?: Browser)?|Chromium|Vivaldi|Opera|Chrome|Edge).*$/i, '').trim();
     if (agentTab == null && !title) return null;
     const locate = async () => {
       const { tabs } = await run(['tab', 'list', '--scope', 'agent', '--json']);

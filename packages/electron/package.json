@@ -64,7 +64,7 @@
     "test:linux-desktop": "node --test ./linux-autostart.test.mjs ./linux-desktop-entry.test.mjs && node ./scripts/smoke-linux-app-discovery.mjs && node ./scripts/smoke-path-open-utils.mjs",
     "updater:e2e:fixture": "node ./scripts/updater-e2e-fixture.mjs",
     "verify:update-manifest": "node ./scripts/verify-update-manifest.mjs",
-    "package": "bun run prepare:presentation && bun run prepare:superweb && bun run build:web-assets && bun run prepare:opencode-server && bun run prepare:opencode-cli && bun run prepare:ripgrep && bun run prepare:embedded-knowledge && bun run prepare:hy-memory && bun run prepare:computer-use && bun run bundle:main && bun run rebuild:native && bun run prepare:macos-speech && node ./scripts/package.mjs",
+    "package": "bun run prepare:presentation && bun run prepare:superweb && bun run build:web-assets && bun run prepare:opencode-server && bun run prepare:opencode-cli && bun run prepare:ripgrep && bun run prepare:embedded-knowledge && bun run prepare:hy-memory && bun run prepare:computer-use && bun run prepare:superpilot && bun run bundle:main && bun run rebuild:native && bun run prepare:macos-speech && node ./scripts/package.mjs",
     "finalize:latest-yml": "node ./scripts/finalize-latest-yml.mjs",
     "type-check": "node --check ./entry.mjs && node --check ./early-startup.mjs && node --check ./main.mjs && node --check ./preload.mjs && node --check ./browser-panel-preload.cjs",
     "lint": "node -e \"process.exit(0)\"",

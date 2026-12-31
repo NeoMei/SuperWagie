@@ -55,6 +55,8 @@ export type PilotRoutingPolicy = 'local_first' | 'cloud_only';
 
 export interface PilotLocalEnginesView {
   visionAneReady: boolean;
+  asrEngine: string;
+  tinyAsrReady: boolean;
   sherpaDylibFound: boolean;
   senseVoiceReady: boolean;
   senseVoiceDownloading: boolean;
@@ -173,10 +175,23 @@ const parseWindowInfo = (raw: unknown): DetectedWindowInfo | null => {
 
 export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | null => {
   if (!rawBody) return null;
-  let obj: Record<string, unknown>;
+  let parsedRoot: unknown;
   try {
-    obj = JSON.parse(rawBody) as Record<string, unknown>;
+    parsedRoot = JSON.parse(rawBody);
   } catch {
+    return null;
+  }
+  if (!parsedRoot || typeof parsedRoot !== 'object' || Array.isArray(parsedRoot)) {
+    return null;
+  }
+  const rootObj = parsedRoot as Record<string, unknown>;
+  const obj =
+    rootObj.runtime && typeof rootObj.runtime === 'object' && !Array.isArray(rootObj.runtime)
+      ? (rootObj.runtime as Record<string, unknown>)
+      : rootObj;
+  // Reject non-status payloads (e.g. `{ ok: true }` from /hud or error payloads) so callers
+  // never overwrite live panel state or clobber localStorage persona with defaults.
+  if (typeof obj.readiness !== 'string' || !('running' in obj)) {
     return null;
   }
   const mem = (obj.memory as Record<string, unknown> | undefined) ?? {};
@@ -296,6 +311,8 @@ export const parsePilotStatus = (rawBody?: string | null): PilotStatusView | nul
     routingPolicy,
     localEngines: {
       visionAneReady: Boolean(le.visionAneReady ?? true),
+      asrEngine: typeof le.asrEngine === 'string' ? le.asrEngine : 'none',
+      tinyAsrReady: Boolean(le.tinyAsrReady),
       sherpaDylibFound: Boolean(le.sherpaDylibFound),
       senseVoiceReady: Boolean(le.senseVoiceReady),
       senseVoiceDownloading: Boolean(le.senseVoiceDownloading),

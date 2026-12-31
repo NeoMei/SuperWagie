@@ -155,8 +155,8 @@ export const localGoalProof = (goal, prior, fresh, effect) => {
   const literal = typed && (typed[1] || typed[2] || typed[3]);
   if (!literal || literal !== effect.text || literal.trim() !== literal) return false;
   const focused = fresh.ax_elements.filter((el) => el.focused && el.editable);
-  const [field] = focused;
-  return focused.length === 1 && field.subrole !== 'AXSecureTextField'
+  const field = pickSingleOrNestedFocused(focused);
+  return Boolean(field) && field.subrole !== 'AXSecureTextField'
     && field.value_exact === true && !field.masked && !field.secure
     && ['AXTextField', 'AXTextArea', 'AXSearchField', 'AXEditableArea'].includes(field.role)
     && field.role === effect.field?.role && effect.field.value_exact === true && effect.field.value !== literal

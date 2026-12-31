@@ -72,3 +72,21 @@ it('keeps subtitles independent of tool calls, cancellation and stream billing f
   controller.abort();
   await expect(waiting).rejects.toMatchObject({ name: 'AbortError' });
 });
+
+it('handles 512-char backslash cap boundary in captions and pre-aborted signals in readPlannerStream', async () => {
+  const labels = [];
+  const push = createCaptionParser((text) => labels.push(text), () => 1000);
+  // Put an escape sequence right across char index 511 (including after an escaped backslash)
+  push('{"step_label":"' + 'a'.repeat(511) + '\\"done"}');
+  expect(labels).toEqual(['a'.repeat(80)]);
+  const labels2 = [];
+  const push2 = createCaptionParser((text) => labels2.push(text), () => 1000);
+  push2('{"step_label":"' + 'b'.repeat(509) + '\\\\' + '\\"done"}');
+  expect(labels2).toEqual(['b'.repeat(80)]);
+
+  const alreadyAborted = new AbortController();
+  alreadyAborted.abort();
+  await expect(
+    readPlannerStream(new ReadableStream(), alreadyAborted.signal, () => {}),
+  ).rejects.toMatchObject({ name: 'AbortError' });
+});

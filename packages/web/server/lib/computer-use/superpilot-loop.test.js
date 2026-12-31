@@ -1871,3 +1871,34 @@ it('reports a child spawn error to the waiting caller and allows a clean retry',
     expect(spawned).toBe(2);
   } });
 });
+
+it('redacts sensitive typed/clipboard diagnostics and blocks unanchored hostUrl open bypass', async () => {
+  const opened = [];
+  await simulate({
+    plans: [],
+    frames: [],
+    overrides: {
+      execFileImpl: async (file, args) => {
+        opened.push([file, args]);
+        return { stdout: '' };
+      },
+    },
+    exercise: async (runtime) => {
+      await runtime.execute({ commands: ['type "SuperSecretPassword123"'], deterministic_only: true });
+      await runtime.execute({ commands: ['clipboard_set "TopSecretToken999"'], deterministic_only: true });
+      const diags = runtime.getDiagnostics();
+      expect(JSON.stringify(diags)).not.toContain('SuperSecretPassword123');
+      expect(JSON.stringify(diags)).not.toContain('TopSecretToken999');
+
+      await runtime.setMascotVisibility({ visible: true, hostUrl: 'http://127.0.0.1:4789@evil.com/phish' });
+      const blocked = await runtime.restoreHostMainWindow();
+      expect(blocked).toEqual({ restored: false });
+      expect(opened).toEqual([]);
+
+      await runtime.setMascotVisibility({ visible: true, hostUrl: 'http://127.0.0.1:4789/' });
+      const ok = await runtime.restoreHostMainWindow();
+      expect(ok).toEqual({ restored: true, method: 'open-url' });
+      expect(opened).toEqual([['/usr/bin/open', ['http://127.0.0.1:4789/']]]);
+    },
+  });
+});

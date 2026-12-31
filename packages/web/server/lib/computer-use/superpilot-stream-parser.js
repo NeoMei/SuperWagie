@@ -127,6 +127,7 @@ export const createCaptionParser = (display, now = Date.now) => {
   let depth = 0;
   let quoted = false;
   let escaped = false;
+  let storedEscape = false;
   let token = '';
   let key = '';
   let previous = '';
@@ -157,7 +158,23 @@ export const createCaptionParser = (display, now = Date.now) => {
           previous = '"';
           quoted = false;
         } else {
-          if (token.length < 512) token += ch;
+          if (!escaped) {
+            if (ch === '\\') {
+              if (token.length < 511) {
+                token += ch;
+                storedEscape = true;
+              } else {
+                storedEscape = false;
+              }
+            } else if (token.length < 512) {
+              token += ch;
+            }
+          } else {
+            if (storedEscape && token.length < 512) {
+              token += ch;
+            }
+            storedEscape = false;
+          }
           escaped = !escaped && ch === '\\';
         }
         continue;
@@ -167,6 +184,7 @@ export const createCaptionParser = (display, now = Date.now) => {
         quoted = true;
         token = '';
         escaped = false;
+        storedEscape = false;
         continue;
       }
       if (ch === '{' || ch === '[') { depth++; key = ''; }
@@ -182,7 +200,12 @@ export const readPlannerStream = async (body, signal, checkOwner, onCaption) => 
   const decoder = new TextDecoder();
   const caption = onCaption && createCaptionParser(onCaption);
   const cancel = () => { void reader.cancel().catch(() => {}); };
-  signal.addEventListener('abort', cancel, { once: true });
+  if (signal?.aborted) {
+    cancel();
+    signal.throwIfAborted?.();
+    throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+  }
+  signal?.addEventListener('abort', cancel, { once: true });
   let buffer = '';
   const parser = createStreamingActionParser();
   let tool = null;
@@ -192,6 +215,10 @@ export const readPlannerStream = async (body, signal, checkOwner, onCaption) => 
   try {
     for (;;) {
       const { done, value } = await reader.read();
+      if (signal?.aborted) {
+        signal.throwIfAborted?.();
+        throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+      }
       checkOwner();
       buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true });
       const lines = buffer.split('\n');

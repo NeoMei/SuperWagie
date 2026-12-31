@@ -23,4 +23,9 @@ it('stops repeating cycles despite token churn, but allows advancing fields and 
     expect(guard({ targets: [{ value: i }], action: { type: 'type_into' } })).toBe(false);
     expect(guard({ targets: [], action: { type: 'scroll' }, changedRatio: 0.1 })).toBe(false);
   }
+  // Distinct gui-plus `coordinate` clicks on an unchanged canvas must not false-trip cycle guard.
+  const coordGuard = createCycleGuard();
+  for (const coordinate of [[100, 120], [240, 180], [420, 310], [600, 450]]) {
+    expect(coordGuard({ targets: [], action: { type: 'click', coordinate } })).toBe(false);
+  }
 });

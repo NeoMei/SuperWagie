@@ -49,8 +49,38 @@ const ensureXmbVideo = (): HTMLVideoElement | null => {
   return vid;
 };
 
+const disposeXmbGl = (): void => {
+  if (xmbRafId) {
+    cancelAnimationFrame(xmbRafId);
+    xmbRafId = 0;
+  }
+  if (xmbGl) {
+    try {
+      xmbGl.getExtension('WEBGL_lose_context')?.loseContext();
+    } catch {}
+  }
+  xmbGl = null;
+  xmbTex = null;
+  xmbBoundCanvas = null;
+};
+
+const pauseXmbVideo = (): void => {
+  if (xmbRafId) {
+    cancelAnimationFrame(xmbRafId);
+    xmbRafId = 0;
+  }
+  if (xmbVideoEl && !xmbVideoEl.paused) {
+    try {
+      xmbVideoEl.pause();
+    } catch {}
+  }
+};
+
 const ensureXmbGl = (canvas: HTMLCanvasElement): WebGLRenderingContext | null => {
   if (xmbBoundCanvas === canvas && xmbGl) return xmbGl;
+  if (xmbGl && xmbBoundCanvas !== canvas) {
+    disposeXmbGl();
+  }
   const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: true });
   if (!gl) return null;
   const vsSrc = 'attribute vec2 a;varying vec2 v;void main(){v=vec2((a.x+1.)*.5,(1.-a.y)*.5);gl_Position=vec4(a,0.,1.);}';
@@ -91,6 +121,10 @@ const ensureXmbGl = (canvas: HTMLCanvasElement): WebGLRenderingContext | null =>
 
 const tickXmbVideo = (): void => {
   xmbRafId = 0;
+  if (document.hidden || activeTab !== 'main' || lastRenderedPersona !== 'female') {
+    pauseXmbVideo();
+    return;
+  }
   const canvas = document.querySelector<HTMLCanvasElement>('canvas.sp-xmb-cv');
   const vid = ensureXmbVideo();
   if (!canvas || !vid) return;
@@ -122,6 +156,10 @@ const tickXmbVideo = (): void => {
 };
 
 const ensureXmbVideoRunning = (): void => {
+  if (document.hidden || activeTab !== 'main') {
+    pauseXmbVideo();
+    return;
+  }
   const vid = ensureXmbVideo();
   if (!vid) return;
   if (vid.paused) {
@@ -131,6 +169,22 @@ const ensureXmbVideoRunning = (): void => {
     xmbRafId = requestAnimationFrame(tickXmbVideo);
   }
 };
+
+window.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    pauseXmbVideo();
+  } else if (activeTab === 'main' && lastRenderedPersona === 'female') {
+    ensureXmbVideoRunning();
+  }
+});
+window.addEventListener('pagehide', () => {
+  pauseXmbVideo();
+  disposeXmbGl();
+  if (xmbVideoUrl) {
+    URL.revokeObjectURL(xmbVideoUrl);
+    xmbVideoUrl = null;
+  }
+});
 import {
   ALL_PILOT_MODES,
   parsePilotStatus,
@@ -1061,7 +1115,12 @@ const safeReferrerOrigin = (): string => {
 const isNetworkDisconnectError = (msg: string): boolean =>
   /request failed|failed to fetch|load failed|networkerror/i.test(msg);
 
+let statusPollInFlight = false;
+let actionSeq = 0;
+
 const loadStatus = async (): Promise<void> => {
+  if (statusPollInFlight) return;
+  statusPollInFlight = true;
   const seq = statusSyncEpoch;
   try {
     const res = await host.request({ method: 'GET', path: '/api/superpilot/status' });
@@ -1096,6 +1155,8 @@ const loadStatus = async (): Promise<void> => {
     } else {
       lastError = msg;
     }
+  } finally {
+    statusPollInFlight = false;
   }
   render();
 };
@@ -1105,13 +1166,16 @@ const runAction = async (
   apiPath: string,
   payload?: Record<string, unknown>,
   scrollStreamToBottom = false,
-): Promise<void> => {
+): Promise<{ ok: boolean; raw: Record<string, unknown> | null }> => {
   const isPreemptive = name === 'estop' || name === 'voice-stop' || name === 'chat';
-  if (busyAction && !isPreemptive) return;
-  statusSyncEpoch += 1;
+  if (busyAction && !isPreemptive) return { ok: false, raw: null };
+  const myEpoch = ++statusSyncEpoch;
+  const myToken = ++actionSeq;
   busyAction = name;
   lastError = null;
   render();
+  let ok = false;
+  let raw: Record<string, unknown> | null = null;
   try {
     const res = await host.request({
       method: 'POST',
@@ -1120,6 +1184,16 @@ const runAction = async (
     });
     if (res.status >= 400) {
       throw new Error(`HTTP ${res.status}`);
+    }
+    ok = true;
+    try {
+      const parsedJson = res.body ? JSON.parse(res.body) : null;
+      if (parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson)) {
+        raw = parsedJson as Record<string, unknown>;
+      }
+    } catch {}
+    if (myEpoch !== statusSyncEpoch) {
+      return { ok, raw };
     }
     connectionLost = false;
     const updated = parsePilotStatus(res.body);
@@ -1143,17 +1217,23 @@ const runAction = async (
       void host.toast({ kind: 'info', message: t('toastStopped') }).catch(() => {});
     }
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (isNetworkDisconnectError(msg)) {
-      connectionLost = true;
-    } else {
-      lastError = msg;
-      void host.toast({ kind: 'error', message: t('actionFailed') }).catch(() => {});
+    if (myEpoch === statusSyncEpoch) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (isNetworkDisconnectError(msg)) {
+        connectionLost = true;
+      } else {
+        lastError = msg;
+        lastRenderedSettingsKey = '';
+        void host.toast({ kind: 'error', message: t('actionFailed') }).catch(() => {});
+      }
     }
   } finally {
-    busyAction = null;
-    render(scrollStreamToBottom);
+    if (myToken === actionSeq) {
+      busyAction = null;
+      render(scrollStreamToBottom);
+    }
   }
+  return { ok, raw };
 };
 
 const renderWindowChips = (windows: DetectedWindowInfo[]): string => {
@@ -1376,9 +1456,12 @@ function render(forceScrollBottom = false): void {
       : '';
 
     if (view.feed.length === 0 && !partialRowHtml) {
+      const welcomePersona: PilotMascotPersona = view.mascotPersona === 'female' || view.mascotPersona === 'male'
+        ? view.mascotPersona
+        : readCachedPersona();
       streamEl.innerHTML = `
         <div class="welcome">
-          <div style="width:76px;height:76px">${buildMascotCharacterSvg('spw')}</div>
+          <div style="width:76px;height:76px">${welcomePersona === 'female' ? `<img src="${XIAOMEIBEN_POSES.idle}" alt="小美犇" style="width:76px;height:76px;object-fit:contain" />` : buildMascotCharacterSvg('spw')}</div>
           <div class="welcome-title">${escapeHtml(t('emptyWelcomeTitle'))}</div>
           <div class="welcome-desc">${escapeHtml(t('emptyWelcomeDesc'))}</div>
         </div>
@@ -1467,6 +1550,10 @@ function render(forceScrollBottom = false): void {
   }
 
   if (lastRenderedPersona !== activePersona) {
+    disposeXmbGl();
+    if (activePersona !== 'female') {
+      pauseXmbVideo();
+    }
     lastRenderedPersona = activePersona;
     const avNode = document.getElementById('sp-mascot-av');
     if (avNode) {
@@ -1481,6 +1568,9 @@ function render(forceScrollBottom = false): void {
     if (leftNode) {
       leftNode.title = activePersona === 'female' ? '戳一戳小美犇换个动作！' : '戳一戳小傻犇换个动作！';
     }
+  }
+  if (activeTab !== 'main' || activePersona !== 'female') {
+    pauseXmbVideo();
   }
   const personaPillEl = document.getElementById('sp-persona-pill');
   if (personaPillEl instanceof HTMLButtonElement) {
@@ -1502,7 +1592,7 @@ function render(forceScrollBottom = false): void {
   if (floatPill) {
     floatPill.className = `float-pill ${view.mascotVisible ? 'on' : ''}`;
     floatPill.disabled = disabled;
-    floatPill.innerHTML = `${SVG.pinCorner}<span>${escapeHtml(view.mascotVisible ? '悬浮开' : '悬浮关')}</span>`;
+    floatPill.innerHTML = `${SVG.pinCorner}<span>${escapeHtml(view.mascotVisible ? t('mascotFloatOn') : t('mascotFloatOff'))}</span>`;
   }
 
   const liveBarWrap = document.getElementById('sp-live-bar-wrap');
@@ -1529,11 +1619,13 @@ function render(forceScrollBottom = false): void {
     if (heroBtn) {
       heroBtn.className = 'hero-voice-btn stop';
       heroBtn.dataset.act = 'voice-stop';
-      heroBtn.disabled = false;
+      heroBtn.disabled = busyAction === 'voice-stop';
       heroBtn.innerHTML = `${SVG.hangupHero}<span>${escapeHtml(t('stopVoiceHero'))}</span>`;
     }
   } else {
-    autoHidePref = view.autoHideOnStart;
+    if (busyAction !== 'mascot-pref') {
+      autoHidePref = view.autoHideOnStart;
+    }
     liveBarWrap?.classList.add('hidden');
     autohideWrap?.classList.remove('hidden');
     const cb = document.getElementById('sp-autohide-cb') as HTMLInputElement | null;
@@ -1592,6 +1684,11 @@ function render(forceScrollBottom = false): void {
   ]);
   if (settingsKey !== lastRenderedSettingsKey) {
     lastRenderedSettingsKey = settingsKey;
+    const prevBlockInput = document.getElementById('sp-block-app-input') as HTMLInputElement | null;
+    const savedBlockDraft = prevBlockInput ? prevBlockInput.value : '';
+    const savedBlockFocused = Boolean(prevBlockInput && document.activeElement === prevBlockInput);
+    const savedBlockSelStart = savedBlockFocused ? prevBlockInput?.selectionStart ?? null : null;
+    const savedBlockSelEnd = savedBlockFocused ? prevBlockInput?.selectionEnd ?? null : null;
     const startBtnLabel =
       busyAction === 'restart'
         ? t('restartingDaemon')
@@ -1691,9 +1788,11 @@ function render(forceScrollBottom = false): void {
             <span class="bubble-sub">${escapeHtml(
               view.localEngines.senseVoiceDownloading
                 ? `${view.localEngines.senseVoiceProgress ?? 0}%`
-                : view.localEngines.senseVoiceReady
-                  ? t('localReadyTag')
-                  : t('localCloudFallbackTag'),
+                : view.localEngines.tinyAsrReady
+                  ? `TinyASR · ${t('localReadyTag')}`
+                  : view.localEngines.senseVoiceReady
+                    ? t('localReadyTag')
+                    : t('localCloudFallbackTag'),
             )}</span>
           </div>
           <div class="row between">
@@ -1756,7 +1855,7 @@ function render(forceScrollBottom = false): void {
             .join('')}
         </div>
         <div class="row" style="gap:6px;margin-top:6px">
-          <input type="text" id="sp-block-app-input" class="input" style="flex:1;min-width:0;padding:5px 8px;font-size:11px" placeholder="${escapeHtml(t('neverTouchPlaceholder'))}" />
+          <input type="text" id="sp-block-app-input" class="text-input-slim" style="flex:1;min-width:0;padding:5px 8px;font-size:11px" placeholder="${escapeHtml(t('neverTouchPlaceholder'))}" aria-label="${escapeHtml(t('neverTouchLabel'))}" />
           <button type="button" class="btn" data-act="add-block-app" ${disabled ? 'disabled' : ''}>${escapeHtml(t('addBlockBtn'))}</button>
         </div>
       </div>
@@ -1789,6 +1888,18 @@ function render(forceScrollBottom = false): void {
         ${probesHtml}
       </div>
     `;
+    const nextBlockInput = document.getElementById('sp-block-app-input') as HTMLInputElement | null;
+    if (nextBlockInput && savedBlockDraft) {
+      nextBlockInput.value = savedBlockDraft;
+    }
+    if (nextBlockInput && savedBlockFocused) {
+      nextBlockInput.focus();
+      if (savedBlockSelStart !== null && savedBlockSelEnd !== null) {
+        try {
+          nextBlockInput.setSelectionRange(savedBlockSelStart, savedBlockSelEnd);
+        } catch {}
+      }
+    }
   }
 }
 
@@ -1976,8 +2087,12 @@ root.addEventListener('click', (event) => {
   } else if (act === 'stop') {
     void runAction('stop', '/api/superpilot/daemon/stop');
   } else if (act === 'undo') {
-    void runAction('undo', '/api/superpilot/undo', {}, true).then(() => {
-      void host.toast({ kind: 'success', message: t('toastUndone') }).catch(() => {});
+    void runAction('undo', '/api/superpilot/undo', {}, true).then(({ ok, raw }) => {
+      if (ok && raw?.undone === true) {
+        void host.toast({ kind: 'success', message: t('toastUndone') }).catch(() => {});
+      } else if (ok) {
+        void host.toast({ kind: 'info', message: String(raw?.detail || t('actionFailed')) }).catch(() => {});
+      }
     });
   } else if (act === 'add-block-app') {
     const inp = document.getElementById('sp-block-app-input') as HTMLInputElement | null;
@@ -2001,6 +2116,19 @@ root.addEventListener('click', (event) => {
       label: 'SuperPilot Ready',
       ttl_ms: 2500,
     });
+  }
+});
+
+root.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  const target = event.target;
+  if (target instanceof HTMLInputElement && target.id === 'sp-block-app-input') {
+    event.preventDefault();
+    const name = target.value.trim();
+    if (name) {
+      target.value = '';
+      void runAction('governance', '/api/superpilot/governance', { addNeverTouch: name });
+    }
   }
 });
 

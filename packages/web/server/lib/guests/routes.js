@@ -817,6 +817,7 @@ export const registerGuestRoutes = (app, {
         computerUseRuntime
         && (guest.id === CUA_GUEST_ID || guest.id === BROWSERSKILL_GUEST_ID || guest.id === SUPERPILOT_GUEST_ID)
       ) {
+        res.setHeader('Cache-Control', 'no-store');
         const local = await computerUseRuntime.handleGuestRequest({
           guest,
           method: req.body?.method,
@@ -824,7 +825,11 @@ export const registerGuestRoutes = (app, {
           body: req.body?.body,
           req,
           res,
-        }).catch((error) => ({ status: error?.statusCode || 500, body: JSON.stringify({ error: error?.message || 'request-failed' }) }));
+        }).catch((error) => {
+          const status = Number.isInteger(error?.statusCode) ? error.statusCode : 500;
+          const message = status < 500 ? (error?.message || 'request-failed') : 'internal-request-failed';
+          return { status, body: JSON.stringify({ error: message }) };
+        });
         if (local) return res.json(local);
       }
       if (!guest.integration) {

@@ -120,7 +120,7 @@ export const createHybridRecovery = (mode, rpc, runId, active = () => true) => {
   let lastBackgroundClick = null;
   const report = async (expires) => {
     if (mode !== 'smart_hybrid' || pending || !active()) return;
-    const response = await rpc('pilot.system2_verdict', { suspected_noop: true, recovery_id: runId });
+    const response = await rpc('pilot.system2_verdict', { suspected_noop: true, recovery_id: runId }).catch(() => null);
     if (response?.ok === true) pending = { target, expires };
   };
   return {
