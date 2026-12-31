@@ -81,8 +81,10 @@ const CLAW_WORKSPACE_HOST = 'agentsbb.quukk.com';
 const isClawWorkspaceUrl = (url: string): boolean => {
   try {
     const parsed = new URL(url);
-    return (parsed.protocol === 'https:' || parsed.protocol === 'http:')
-      && parsed.hostname === CLAW_WORKSPACE_HOST;
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    if (parsed.hostname === CLAW_WORKSPACE_HOST) return true;
+    const path = parsed.pathname.replace(/\/+$/, '');
+    return path === '/api/auth/benma/assert' || path === '/api/auth/unihub/start';
   } catch {
     return false;
   }
@@ -98,6 +100,7 @@ import { useGuestItemStore } from '@/lib/guests/item-store';
 import { isGuestFileMessage, type GuestFileChannel } from '@/lib/guests/file-editor-channel';
 import { canUseGuestPageDirtyGuard } from '@/lib/guests/ready-features';
 import { useGuestPageDirtyToken } from '@/hooks/useGuestPageDirtyToken';
+import { isXiashuoOneShotLoginUrl } from '@/lib/xiashuoUrls';
 import { fetchHostLinearIssueGet } from '@/lib/guests/host-linear-request';
 import { loadGuestServiceStatus, proxyPanelServiceRequest } from '@/lib/guests/service';
 import { getSurfaceViewerId } from '@/lib/guests/surface-viewers';
@@ -837,15 +840,23 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
         // must follow the normal host link behavior, not replace the card.
         openUrl: async (url) => {
           if (guestIdRef.current === CLAW_GUEST_ID && isClawWorkspaceUrl(url)) {
-            // Mark 犇马 embedding: agentsbb-web reads benma=1 and enables
-            // its 「引用到对话」 buttons for the desktop session.
+            // Never retain a one-shot assertion/ticket URL in the workspace
+            // store: ClawWorkspacePane mints a fresh login URL on every mount.
+            // Keep only the workspace origin and the benma embed marker.
+            let target = url;
             try {
-              const marked = new URL(url);
-              marked.searchParams.set('benma', '1');
-              useUIStore.getState().openClawWorkspace(marked.toString());
+              const parsed = new URL(url);
+              if (isXiashuoOneShotLoginUrl(url)) {
+                parsed.pathname = '/';
+                parsed.search = '';
+                parsed.hash = '';
+              }
+              parsed.searchParams.set('benma', '1');
+              target = parsed.toString();
             } catch {
-              useUIStore.getState().openClawWorkspace(url);
+              // Keep the original URL if it cannot be parsed.
             }
+            useUIStore.getState().openClawWorkspace(target);
             return true;
           }
           if (guestIdRef.current === XUANGENE_GUEST_ID && await openXuangenePlatformUrl(url)) {

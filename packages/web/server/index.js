@@ -176,7 +176,7 @@ import { createJevClient } from './lib/routing/jev.js';
 import { createSessionWorkRuntime } from './lib/session-work/runtime.js';
 import { createSessionLineage } from './lib/session-lineage.js';
 import { createGracefulShutdownRuntime } from './lib/opencode/shutdown-runtime.js';
-import { beginGuestServiceHostWithDeferredSweep, beginGuestServiceShutdown, stopAllGuestServices } from './lib/guests/service.js';
+import { beginGuestServiceHostWithDeferredSweep, beginGuestServiceShutdown, setGuestServiceHostPort, stopAllGuestServices } from './lib/guests/service.js';
 import { registerServiceHostApi } from './lib/guests/service-host-api.js';
 import { guestServiceRegistryDir } from './lib/guests/service-registry.js';
 import { findInstalledGuest, listInstalledGuests } from './lib/guests/catalog.js';
@@ -3740,6 +3740,7 @@ async function main(options = {}) {
     // the port, so it is written once the port is known and before OpenCode,
     // whose shells will use it, starts.
     onListenerReady: async () => {
+      setGuestServiceHostPort(tunnelRuntimeContext.getActivePort());
       try { await featureRoutesRuntime.publishRepositoryCredentialEndpoint(); }
       catch (error) { console.warn('Git credential helper endpoint was not published:', error instanceof Error ? error.message : String(error)); }
     },
