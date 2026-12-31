@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>更新说明</h1>
-    <p class="lead">当前正式版本 2.8.26 · 2026年12月29日</p>
+    <p class="lead">当前正式版本 2.8.28 · 2026年12月31日</p>
+    <h2>2.8.28 · 玄机桌面端静默初始化、UniHub 账号自动对齐与工作台空间邀请提醒</h2>
+    <ul>
+      <li>已登录 UniHub 且尚未安装本地玄机 CLI 的桌面用户，现在会在后台自动静默下载安装 CLI、通过一次性 UniHub 交接凭据完成登录（不弹出浏览器）、启动后台服务并开启自启。</li>
+      <li>优化玄机工作台安装进度与账号同步：后台安装期间不再强制弹出向导，状态卡内展示进度并支持按需点击打开；手动安装完成后 2 秒自动关闭；后台身份校验每 60 秒比对本地 CLI 与当前 UniHub 账号，在任务空闲时无感切换并重启服务，同时消除短暂 <code>not-found</code> 引起的误报横幅。</li>
+      <li>玄机工作台新增「空间邀请」卡片，支持一键接受或拒绝（兼容零空间账号，无需重启后台服务），并同步接入右下角到达提示卡、系统原生通知与侧边栏/工具栏未读红点计数。</li>
+      <li>Apple 芯片版 macOS 安装包已使用 Developer ID 证书（<code>QUUKK LLC.</code>，<code>UJ9QW86MZ3</code>）签名并通过 Apple 公证。Windows x64 安装包与主程序已通过 Certum SimplySign 正式签名并附带 RFC 3161 时间戳。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.28">查看 2.8.28 的完整发布信息</a>（历史版本 2.8.27 见 <a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.27">v2.8.27</a>）</p>
     <h2>2.8.26 · 免费版自动选用内嵌免费模型、个人账户充值后自动配置与实时刷新</h2>
     <ul>
       <li>免费或未充值账户启动时自动选中内嵌免费模型，解决默认模型为空或本机残留其他账号 <code>superwagie/*</code> 配置时无模型可用的问题，并保留用户自带模型配置。</li>
