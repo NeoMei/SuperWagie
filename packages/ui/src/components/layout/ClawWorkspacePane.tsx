@@ -266,18 +266,36 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
     );
     const epoch = authEpochRef.current;
     let cancelled = false;
-    void resolveLoginUrl().then((resolved) => {
+    void resolveLoginUrl().then(async (resolved) => {
       if (cancelled) return;
       if (authEpochRef.current !== epoch) {
         // The platform account was signed out or switched while the login URL
-        // was in flight. Never apply an assertion minted for the old user.
+        // was in flight. Clear any persisted cookies for the embedded origin
+        // before mounting the fallback or re-authenticating so the previous
+        // user's AgentsBB session cannot reopen from the shared partition.
         initialResolvedRef.current = true;
+        const currentEpoch = authEpochRef.current;
+        const fallbackOrigin = resolveXiashuoOrigin(fallbackUrl);
+        const originsToClear = new Set([workspaceOriginRef.current, fallbackOrigin]);
+        if (resolved?.url) {
+          originsToClear.add(resolveXiashuoOrigin(resolved.url, fallbackOrigin));
+        }
+        for (const origin of originsToClear) {
+          await clearEmbeddedOriginStorage(origin);
+        }
+        if (cancelled || !mountedRef.current || authEpochRef.current !== currentEpoch) return;
         if (signedOutRef.current) {
           activeUrlRef.current = fallbackUrl;
-          workspaceOriginRef.current = resolveXiashuoOrigin(fallbackUrl);
+          workspaceOriginRef.current = fallbackOrigin;
           setMintedSrc(fallbackUrl);
         } else {
-          void attemptRelogin('manual');
+          const recovered = await attemptRelogin('manual');
+          if (cancelled || !mountedRef.current || authEpochRef.current !== currentEpoch) return;
+          if (!recovered) {
+            activeUrlRef.current = fallbackUrl;
+            workspaceOriginRef.current = fallbackOrigin;
+            setMintedSrc(fallbackUrl);
+          }
         }
         return;
       }
