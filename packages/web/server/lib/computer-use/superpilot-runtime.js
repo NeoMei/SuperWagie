@@ -2806,7 +2806,7 @@ export const createSuperPilotRuntime = ({
     messages,
     maxTokens = 420,
     temperature = 0.15,
-    timeoutMs = 10_000,
+    timeoutMs = 15_000,
     attempt = {},
     jsonMode = false,
     useThinkingPlanner = false,
@@ -3241,7 +3241,7 @@ export const createSuperPilotRuntime = ({
     userParts,
     history = [],
     maxTokens = 680,
-    timeoutMs = 10_000,
+    timeoutMs = 20_000,
     useThinkingPlanner = false,
     slot = null,
     textOnly = false,
@@ -3260,7 +3260,8 @@ export const createSuperPilotRuntime = ({
       ],
     };
     if (timeoutMs <= 0) return null;
-    const first = await completeUniHubMultimodal({ ...params, attempt, timeoutMs: Math.min(timeoutMs, 6800) });
+    const firstCapMs = useThinkingPlanner ? 12_000 : 10_000;
+    const first = await completeUniHubMultimodal({ ...params, attempt, timeoutMs: Math.min(timeoutMs, firstCapMs) });
     if (owner !== activeLoopToken || ownerGen !== chatGeneration) return null;
     if (first || !attempt.retry || lastUniHubBillingError || until - Date.now() < 500) return first;
     await sleep(150);
@@ -3288,7 +3289,7 @@ export const createSuperPilotRuntime = ({
       textOnly: true,
       maxTokens: 160,
       temperature: 0.1,
-      timeoutMs: 1_800,
+      timeoutMs: 3_500,
       jsonMode: true,
       messages: [
         {
@@ -3464,7 +3465,7 @@ export const createSuperPilotRuntime = ({
         { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${jpegB64}` } },
       ],
       maxTokens: includeReply ? 220 : 120,
-      timeoutMs: 12_000,
+      timeoutMs: 16_000,
     });
     const parsed = extractJsonFromText(raw);
     if (!parsed || typeof parsed !== 'object') return null;
@@ -3519,7 +3520,7 @@ export const createSuperPilotRuntime = ({
       slot: 'grounder',
       useThinkingPlanner: false,
       maxTokens: 120,
-      timeoutMs: 10_000,
+      timeoutMs: 16_000,
       systemPrompt:
         '你是专职 GUI 界面控件坐标打点定位器（ScreenSpot-Pro GUI Grounder）。'
         + '请在截图中精确找到目标 UI 控件或目标文字/空白位置的中心点击点，只输出严格 JSON（不要任何解释）：'
@@ -4122,12 +4123,13 @@ export const createSuperPilotRuntime = ({
           showAgentSubtitle('第 ' + step + ' 步 ' + label,
             { tone: 'thinking', ttlMs: 3600 });
         };
+        const planBudgetMs = useSystem2Thinking ? 20_000 : 18_000;
         let rawPlan = continuation ? null : await callUniHubMultimodalJson({
           systemPrompt: systemPromptText,
           userParts: userPromptParts,
           history,
           maxTokens: step === 1 ? 760 : 560,
-          timeoutMs: 10_000,
+          timeoutMs: planBudgetMs,
           onCaption,
           useThinkingPlanner: useSystem2Thinking,
         });
@@ -4141,7 +4143,7 @@ export const createSuperPilotRuntime = ({
             userParts: userPromptParts,
             history,
             maxTokens: 480,
-            timeoutMs: 10_000 - (Date.now() - tPlan0),
+            timeoutMs: planBudgetMs - (Date.now() - tPlan0),
             onCaption,
             useThinkingPlanner: useSystem2Thinking,
           });

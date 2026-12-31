@@ -1751,7 +1751,7 @@ it('bounds a non-cooperative planner read, retries with a fast model, then resto
         const goal = { text: '先打开编辑器然后输入标题' };
         const first = runtime.sendChat(goal);
         await blocked.promise;
-        await vi.advanceTimersByTimeAsync(7100);
+        await vi.advanceTimersByTimeAsync(12_300);
         await first;
         expect(submitted[0]).toBe(turbo);
         expect(submitted[1]).toBe('deepseek-flash');

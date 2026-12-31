@@ -50,7 +50,7 @@ export const assertGoal = async ({ goal, snapshot, page, requiredTab, ax, verify
       + 'For AX or DOM evidence, quote one exact distinctive result substring without extra commentary. If multiple existing substrings are needed, give one verbatim substring per line. '
       + 'Missing, partial, ambiguous or unobservable results fail. '
       + 'Return JSON {"satisfied":false} or {"satisfied":true,"source":"ax|dom|visual","evidence":"for ax/dom copy an exact verbatim substring without paraphrasing; for descriptive or multi-line confirmation use source visual"}.',
-    userParts, useThinkingPlanner: true, maxTokens: 480, timeoutMs: 6000,
+    userParts, useThinkingPlanner: true, maxTokens: 480, timeoutMs: 12_000,
   });
   const parsed = verdict.safeParse(result);
   if (!parsed.success) return false;
