@@ -57,7 +57,7 @@ const stoppingByGuest = new Map();
 // Requests retain their lifecycle object across awaits. A later host start
 // cannot reopen admission for work that belonged to the previous host.
 const noSettings = async () => ({});
-let hostLifecycle = { accepting: true, stopping: new AbortController(), registryDir: null, orphansReaped: Promise.resolve(), readSettings: noSettings };
+let hostLifecycle = { accepting: true, stopping: new AbortController(), registryDir: null, orphansReaped: Promise.resolve(), hostPort: null, readSettings: noSettings };
 
 /**
  * Opens service admission for a new host. With `registryDir` every spawn is
@@ -76,6 +76,7 @@ export const beginGuestServiceHost = ({ registryDir = null, orphanSignal, readSe
     accepting: true,
     stopping,
     registryDir,
+    hostPort: null,
     orphansReaped: registryDir
       ? waitForOrphanSweep(stopping.signal, async () => {
         const startupSignal = await orphanSignal;
@@ -93,6 +94,12 @@ export const beginGuestServiceHostWithDeferredSweep = (options = {}) => {
   const orphanSignal = new Promise((resolve) => { startSweep = resolve; });
   beginGuestServiceHost({ ...options, orphanSignal });
   return startSweep;
+};
+
+/** Records the running API port this host's guest services should call back on. */
+export const setGuestServiceHostPort = (port) => {
+  const value = Number(port);
+  hostLifecycle.hostPort = Number.isInteger(value) && value > 0 && value <= 65535 ? value : null;
 };
 
 export const readGuestServiceLocale = async (requested) => {
@@ -509,6 +516,9 @@ const startGuestService = async ({
     [OPENCHAMBER_LOCALE_ENV]: await readGuestServiceLocale(),
     ELECTRON_RUN_AS_NODE: '1',
   };
+  if (hostLifecycle.hostPort) {
+    env.OPENCHAMBER_HOST_API_PORT = String(hostLifecycle.hostPort);
+  }
   if (Object.keys(socketEnv).length > 0) {
     env.OPENCHAMBER_SERVICE_SOCKETS = JSON.stringify(socketEnv);
   }

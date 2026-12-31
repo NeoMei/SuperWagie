@@ -514,16 +514,22 @@ const readPlatformUser = async (): Promise<PlatformUser | null> => {
       ? parsedPort
       : DEFAULT_DESKTOP_PORT;
     if (!clientToken) return null;
-    // settings.json may carry a stale desktopLocalPort (for example an earlier
-    // packaged run) while the current host listens on the default port or the
-    // dev HMR API port. Probe the known loopback ports before giving up.
-    const candidates = [
-      rawPort,
-      Number(process.env.OPENCHAMBER_HMR_API_PORT),
-      DEFAULT_DESKTOP_PORT,
-      3901,
-      5173,
-    ].filter((port) => Number.isInteger(port) && port > 0 && port <= 65535);
+    // OPENCHAMBER_HOST_API_PORT is this host's own listening port. When set,
+    // never fall back to another co-running instance's port: it may belong to
+    // a different 犇马 account, and binding 虾说 to the wrong user is worse
+    // than reporting that the local platform session is unavailable. Only
+    // older hosts without that env var use the settings/HMR fallbacks.
+    const hostPort = Number(process.env.OPENCHAMBER_HOST_API_PORT);
+    const hasHostPort = Number.isInteger(hostPort) && hostPort > 0 && hostPort <= 65535;
+    const candidates = (hasHostPort
+      ? [hostPort]
+      : [
+          rawPort,
+          Number(process.env.OPENCHAMBER_HMR_API_PORT),
+          DEFAULT_DESKTOP_PORT,
+          3901,
+          5173,
+        ]).filter((port) => Number.isInteger(port) && port > 0 && port <= 65535);
     for (const port of [...new Set(candidates)]) {
       try {
         const res = await fetch(`http://127.0.0.1:${port}/api/platform-account/session`, {
@@ -593,14 +599,12 @@ const loginUrl = async (): Promise<Json> => {
   // Fallback: legacy app-secret flow (kept for web renderers and installs without a platform session or assert-secret).
   const secret = await readAppSecret();
   if (!secret) {
-    if (assertSecret) {
-      return { ok: false, code: 'no-platform-user', detail: 'openchamber platform session unavailable' };
-    }
-    // No shared secret provisioned: both 犇马 and 虾说 authenticate against
-    // UniHub, so send the user through 虾说's UniHub OAuth entry. The panel's
-    // persistent webview partition keeps the resulting session, so this is a
-    // one-time interactive login; later opens land directly on the workspace.
-    return { ok: true, url: `${WEB_BASE}/api/auth/unihub/start`, mode: 'unihub-oauth' };
+    // Never send the embedded 犇马 panel through UniHub's external login page.
+    // Report no login URL so the panel stays on the AgentsBB page and opens
+    // 虾说's own login UI when a platform session is unavailable or signed out.
+    return assertSecret
+      ? { ok: false, code: 'no-platform-user', detail: 'openchamber platform session unavailable' }
+      : { ok: false, code: 'login-required', detail: 'no desktop platform session available' };
   }
   try {
     const res = await fetch(`${WEB_BASE}/api/claw/app/web-login-ticket`, {
@@ -881,6 +885,16 @@ const xiashuoAgentMessageStatus = (payload: Row): Json => {
 type PeerIpcCandidate = { nodeId: string; port: number; token: string; pid: number };
 type PeerIpcSendBody = { to: string; content: string; timeoutSeconds: number; replySessionId?: string };
 
+const isProcessAlive = (pid: number): boolean => {
+  if (!Number.isInteger(pid) || pid <= 0) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException | undefined)?.code === 'EPERM';
+  }
+};
+
 const readPeerIpcCandidates = async (): Promise<PeerIpcCandidate[]> => {
   const dir = path.join(HOME, '.agentsbb');
   try {
@@ -894,7 +908,11 @@ const readPeerIpcCandidates = async (): Promise<PeerIpcCandidate[]> => {
         const port = Number(parsed.port);
         const token = str(parsed.token);
         const pid = Number(parsed.pid);
-        if (Number.isFinite(port) && port > 0 && token) {
+        // Runtime state files are left behind when an agent process dies.
+        // Trying them first would block the relay on a dead loopback port for
+        // the whole reply timeout before reaching the live peer or broker.
+        if (!isProcessAlive(pid)) continue;
+        if (Number.isFinite(port) && port > 0 && port <= 65535 && token) {
           candidates.push({ nodeId, port, token, pid: Number.isFinite(pid) ? pid : 0 });
         }
       } catch {

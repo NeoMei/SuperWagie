@@ -18,9 +18,10 @@ import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import {
   DEFAULT_XIASHUO_WEB_URL,
-  extractXiashuoAssertionSubject,
   isXiashuoAppUrl,
+  isXiashuoOneShotLoginUrl,
   isXiashuoSignedOutUrl,
+  isXiashuoUnihubLoginUrl,
   resolveXiashuoOrigin,
   withXiashuoBenmaEmbed,
 } from '@/lib/xiashuoUrls';
@@ -84,6 +85,15 @@ const resolveLoginUrl = async (): Promise<ResolvedLoginUrl | null> => {
     if (proxy.ok && 'body' in proxy.result) {
       const parsed = loginUrlSuccessSchema.safeParse(JSON.parse(proxy.result.body));
       if (parsed.success) {
+        try {
+          const target = new URL(parsed.data.url);
+          if (target.hostname === 'unihub.quukk.com'
+            || target.pathname.replace(/\/+$/, '') === '/api/auth/unihub/start') {
+            return null;
+          }
+        } catch {
+          return null;
+        }
         return { url: withXiashuoBenmaEmbed(parsed.data.url), sub: parsed.data.sub ?? null };
       }
     }
@@ -110,14 +120,14 @@ const clearEmbeddedOriginStorage = async (origin: string): Promise<void> => {
 type ClawWorkspacePaneProps = {
   /** Whether this panel slot is the active tab in its zone. */
   visible?: boolean;
-  /** Launcher-minted login URL; when present it is used on first load. */
+  /** Workspace hint from the launcher; credentials are never reused from it. */
   url?: string | null;
 };
 
 export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspacePaneProps) => {
   const { t } = useI18n();
   const [mintedSrc, setMintedSrc] = React.useState<string | null>(null);
-  const src = mintedSrc ?? url;
+  const src = mintedSrc;
   const [webviewElement, setWebviewElement] = React.useState<WebviewElement | null>(null);
   const webviewRef = React.useRef<WebviewElement | null>(null);
   const activeUrlRef = React.useRef<string>(url || '');
@@ -125,7 +135,7 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
   const reloginInFlightRef = React.useRef(false);
   const lastAutoReloginAtRef = React.useRef(0);
   const consecutiveAutoReloginsRef = React.useRef(0);
-  const syncedUserIdRef = React.useRef<string | null>(extractXiashuoAssertionSubject(url));
+  const syncedUserIdRef = React.useRef<string | null>(null);
   const signedOutRef = React.useRef(false);
   const initialResolvedRef = React.useRef(false);
   const authEpochRef = React.useRef(0);
@@ -174,7 +184,15 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
     reloginInFlightRef.current = true;
     try {
       const resolved = await resolveLoginUrl();
-      if (!mountedRef.current || authEpochRef.current !== epoch || !resolved) return false;
+      if (!mountedRef.current || authEpochRef.current !== epoch) return false;
+      if (!resolved) {
+        syncedUserIdRef.current = null;
+        // Recover from an old/stale UniHub login page inside the server webview.
+        if (isXiashuoUnihubLoginUrl(activeUrlRef.current)) {
+          navigateWorkspace(withXiashuoBenmaEmbed(`${workspaceOriginRef.current}/`));
+        }
+        return false;
+      }
       if (resolved.sub) syncedUserIdRef.current = resolved.sub;
       navigateWorkspace(resolved.url);
       return true;
@@ -194,7 +212,7 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
       consecutiveAutoReloginsRef.current = 0;
       return;
     }
-    if (isXiashuoSignedOutUrl(nextUrl, origin)) {
+    if (isXiashuoSignedOutUrl(nextUrl, origin) || isXiashuoUnihubLoginUrl(nextUrl)) {
       void attemptRelogin('auto');
     }
   }, [attemptRelogin]);
@@ -210,11 +228,16 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
         webviewRef.current?.stop();
         return;
       }
+      const currentUrl = webviewRef.current?.getURL() || activeUrlRef.current;
+      if (isXiashuoSignedOutUrl(currentUrl, workspaceOriginRef.current) || isXiashuoUnihubLoginUrl(currentUrl)) {
+        void attemptRelogin('manual');
+        return;
+      }
       webviewRef.current?.reload();
     } catch {
       // Not attached yet.
     }
-  }, []);
+  }, [attemptRelogin]);
 
   const handleBackToLauncher = React.useCallback(() => {
     useUIStore.getState().closeClawWorkspace();
@@ -224,36 +247,30 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
     let target = activeUrlRef.current || workspaceOriginRef.current || DEFAULT_XIASHUO_WEB_URL;
     const resolved = await resolveLoginUrl();
     if (resolved) target = resolved.url;
+    else if (isXiashuoOneShotLoginUrl(target)) target = withXiashuoBenmaEmbed(`${resolveXiashuoOrigin(target)}/`);
     void openExternalUrl(target);
   }, []);
 
   React.useEffect(() => {
     setMintedSrc(null);
-    if (url) {
-      initialResolvedRef.current = true;
-      activeUrlRef.current = url;
-      workspaceOriginRef.current = resolveXiashuoOrigin(url);
-      const subject = extractXiashuoAssertionSubject(url);
-      if (subject) {
-        syncedUserIdRef.current = subject;
-        return;
-      }
-      const epoch = authEpochRef.current;
-      void readPlatformIdentitySession().then((session) => {
-        if (!mountedRef.current || authEpochRef.current !== epoch) return;
-        if (session.status === 'signed-in' && syncedUserIdRef.current === null) {
-          syncedUserIdRef.current = session.user.id;
-        }
-      }).catch(() => {});
-      return;
-    }
+    syncedUserIdRef.current = null;
+    initialResolvedRef.current = false;
+    consecutiveAutoReloginsRef.current = 0;
+    lastAutoReloginAtRef.current = 0;
+    // The launcher's URL (and any cached workspace URL) may still contain a
+    // one-shot assertion. Mint a fresh login URL for every mount/remount so a
+    // tab switch or reload never replays an already consumed assertion.
+    const fallbackUrl = withXiashuoBenmaEmbed(
+      url && !isXiashuoOneShotLoginUrl(url) ? url : `${resolveXiashuoOrigin(url)}/`,
+    );
     let cancelled = false;
     void resolveLoginUrl().then((resolved) => {
       if (cancelled) return;
       initialResolvedRef.current = true;
       if (!resolved) {
-        activeUrlRef.current = DEFAULT_XIASHUO_WEB_URL;
-        setMintedSrc(DEFAULT_XIASHUO_WEB_URL);
+        activeUrlRef.current = fallbackUrl;
+        workspaceOriginRef.current = resolveXiashuoOrigin(fallbackUrl);
+        setMintedSrc(fallbackUrl);
         return;
       }
       if (resolved.sub) syncedUserIdRef.current = resolved.sub;

@@ -91,3 +91,34 @@ export const isXiashuoSignedOutUrl = (rawUrl: string, webBase = DEFAULT_XIASHUO_
     return false;
   }
 };
+
+/**
+ * True when a URL carries a one-shot login credential (assertion / ticket) or
+ * starts the OAuth handshake. Such a URL must be minted again for every load;
+ * reusing it after a remount or reload replays the assertion and lands on the
+ * login failure page.
+ */
+export const isXiashuoOneShotLoginUrl = (rawUrl: string | null | undefined): boolean => {
+  if (!rawUrl) return false;
+  try {
+    const url = new URL(rawUrl);
+    if (url.searchParams.has('assertion') || url.searchParams.has('login_ticket')) return true;
+    const path = url.pathname.replace(/\/+$/, '');
+    return path === '/api/auth/benma/assert' || path === '/api/auth/unihub/start';
+  } catch {
+    return false;
+  }
+};
+
+/** True when the embedded webview landed on the external UniHub sign-in page. */
+export const isXiashuoUnihubLoginUrl = (rawUrl: string | null | undefined): boolean => {
+  if (!rawUrl) return false;
+  try {
+    const url = new URL(rawUrl);
+    if (url.hostname !== 'unihub.quukk.com') return false;
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+    return path === '/login' || path.startsWith('/login/');
+  } catch {
+    return false;
+  }
+};
