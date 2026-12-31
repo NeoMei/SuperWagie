@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { pickSingleOrNestedFocused } from './superpilot-gestures.js';
 
 const verdict = z.object({
   satisfied: z.literal(true),
@@ -48,7 +50,7 @@ export const assertGoal = async ({ goal, snapshot, page, requiredTab, ax, verify
       + 'For AX or DOM evidence, quote one exact distinctive result substring without extra commentary. If multiple existing substrings are needed, give one verbatim substring per line. '
       + 'Missing, partial, ambiguous or unobservable results fail. '
       + 'Return JSON {"satisfied":false} or {"satisfied":true,"source":"ax|dom|visual","evidence":"for ax/dom copy an exact verbatim substring without paraphrasing; for descriptive or multi-line confirmation use source visual"}.',
-    userParts, useThinkingPlanner: true, maxTokens: 480, timeoutMs: 16000,
+    userParts, useThinkingPlanner: true, maxTokens: 480, timeoutMs: 6000,
   });
   const parsed = verdict.safeParse(result);
   if (!parsed.success) return false;
@@ -87,16 +89,65 @@ const visibleWindow = (frame) => {
     && win.width > 0 && win.height > 0 && win;
 };
 
+export const singleAppRequest = (goal) => {
+  let text = String(goal || '').trim().replace(/[。！!~～]+$/u, '').trim();
+  for (let i = 0; i < 8; i++) {
+    const rest = text.replace(/^(?:小[傻美][犇奔]|领航伴侣|那个|嗯|你现在|现在|请你|麻烦你|请|帮我|麻烦|给我|先去|先|再|直接|马上|立刻)[，,\s]*/u, '');
+    if (text === rest) break;
+    text = rest;
+  }
+  text = text.replace(/(?:一下)?[吧呀啊呗哦呢啦]?$/u, '').trim();
+  const launch = text.match(/^(打开|启动|唤起|切换到|切到|open |launch )(?:一下)?\s*(.+)$/iu);
+  const name = (launch?.[2] || text.match(/^(?:把|将)(.+?)(?:给)?(?:打开|启动|唤起)$/u)?.[1] || '')
+    .trim().replace(/^(?:「([^」]+)」|“([^”]+)”|"([^"]+)")$/u, '$1$2$3').trim();
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} +_-]{0,27}$/u.test(name)
+      || /不|没|别|吗|怎么|什么|哪|能否|是否|然后|并|再|后|同时|以及|顺便|点击|搜索|输入|写入|保存|编辑|删除|切换|关闭|新建|打开|启动|百度$|谷歌$|必应$|网站|网页|地址|文件|菜单|按钮|图标|设置项|标签|页面|窗口|正文|标题|里面|中的|这个|那个|^它$|\b(?:and|then|or|http|www)\b/iu.test(name)) return null;
+  return { name, utterance: (/^切/.test(launch?.[1]) ? '切换到' : '打开') + name };
+};
+
+export const foregroundAppMatches = (frame, name) => {
+  const win = frame?.frontmost_window;
+  return Boolean(name && frame?.foreground_confirmed === true && frame.using_background_target === false
+    && frame.prewarmed === false && frame.metadata_only === true && frame.surfaces?.length === 0
+    && win?.pid > 0 && win.window_id > 0 && win.masked === false && win.width > 0 && win.height > 0
+    && win.pid === frame.target_pid && win.pid === frame.target_window?.pid
+    && win.window_id === frame.target_window?.window_id && frame.target_window.masked === false
+    && win.owner_name === frame.target_window.owner_name && win.owner_name?.toLowerCase() === name.toLowerCase());
+};
+
+const digest = value => createHash('sha256').update(value).digest('base64');
+const appendProof = (request, effect, fresh) => {
+  const append = request.match(/^(?:在(?:末尾|文末))?(?:追加一行|另起一行|换行|新起一行)[，,\s]*(?:再|接着|继续)?(?:写入|写上|写|输入|添加)?[：:\s]*(?:「([^「」\n]+)」|“([^“”\n]+)”|"([^"\n]+)"|([^，。；、！？\n]+))$/u);
+  const literal = append?.slice(1).find(Boolean);
+  if (!literal || effect.text !== literal || literal.trim() !== literal) return false;
+  const prior = effect.field;
+  const field = pickSingleOrNestedFocused(fresh.ax_elements.filter(el => el.focused && el.editable));
+  if (!prior || !field || !['AXTextArea', 'AXEditableArea'].includes(field.role)
+      || field.role !== prior.role || field.region !== prior.region
+      || ((prior.remote_token || field.remote_token) && prior.remote_token !== field.remote_token)
+      || [prior, field].some(el => el.masked || el.secure || el.subrole === 'AXSecureTextField'
+        || !el.focused || !el.editable || el.region === 'supplemental' || !(el.w > 0 && el.h > 0))
+      || !['x', 'y', 'w'].every(k => Number.isFinite(prior[k]) && prior[k] === field[k])
+      || !(field.h >= prior.h && field.h <= prior.h + 240)) return false;
+  const old = z.string().safeParse(prior.value);
+  if (prior.value_exact && field.value_exact && old.success) {
+    return field.value === prior.value + '\n' + literal;
+  }
+  const oldDigest = prior.value_digest || (prior.value_exact && old.success && digest(old.data));
+  return Boolean(oldDigest && field.prefix_digest === oldDigest && field.last_line_digest === digest(literal));
+};
+
 export const localGoalProof = (goal, prior, fresh, effect) => {
   if (!freshGoalFrame(prior, fresh) || !visibleWindow(prior) || fresh?.ax_cache_hit !== false
       || !fresh.jpeg_b64 || fresh.surfaces?.length !== 0) return false;
   const win = visibleWindow(fresh);
   if (!win || win.owner_name !== prior.frontmost_window.owner_name) return false;
   const request = goal.replace(/^(?:请)?(?:帮我)?\s*/, '').replace(/[。！!]$/, '');
-  const app = request.match(/^(?:打开|启动|切换到|切到|唤起)\s*([^，。；、\n]+)$/u);
-  if (app && app[1] === win.owner_name && win.owner_name.trim()) return true;
+  const app = singleAppRequest(goal);
+  if (app && app.name.toLowerCase() === win.owner_name?.toLowerCase()) return true;
 
   if (!effect || effect.pid !== win.pid || effect.id !== win.window_id || !fresh.ax_elements?.length) return false;
+  if (effect.type === 'append_line') return appendProof(request, effect, fresh);
   const sheet = request.match(/^(?:关闭|关掉)「([^「」\n]+)」(?:弹窗|对话框)$/u);
   if (sheet && effect.sheet === sheet[1] && fresh.focused_sheets === 0
       && win.window_title === effect.title && fresh.ax_elements.some((el) => el.focused && el.region !== 'modal')) return true;

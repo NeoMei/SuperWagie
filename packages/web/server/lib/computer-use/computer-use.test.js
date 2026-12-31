@@ -2716,9 +2716,9 @@ describe('computer-use config ownership', () => {
       expect(calls[0]?.isIntent).toBe(true);
       expect(calls[0]?.model).toBe('deepseek-flash');
 
-      // 2. Obvious screen action -> skips intentModel, uses planner (doubao-seed-2-2-turbo-261215) + grounder (doubao-seed-2-1-lite-260915).
+      // 2. Compound screen action -> skips intentModel, uses planner (doubao-seed-2-2-turbo-261215) + grounder (doubao-seed-2-1-lite-260915).
       calls.length = 0;
-      await runtime.superpilot.sendChat({ text: '点击新建按钮', attachScreen: true, viaVoice: false });
+      await runtime.superpilot.sendChat({ text: '先点击新建按钮然后输入标题', attachScreen: true, viaVoice: false });
       expect(calls.some((c) => c.isIntent)).toBe(false);
       expect(calls.find((c) => !c.isGrounder)?.model).toBe('doubao-seed-2-2-turbo-261215');
       expect(calls.find((c) => c.isGrounder)?.model).toBe('doubao-seed-2-1-lite-260915');

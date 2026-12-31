@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { assertGoal, localGoalProof } from './superpilot-assert.js';
+import { assertGoal, foregroundAppMatches, localGoalProof, singleAppRequest } from './superpilot-assert.js';
 import { speechClauses, cleanSpokenCorrections, createSuperPilotRuntime, extractContextualForegroundIntent, extractPointingTargetProbe, hasComputerDirectedSignal, isUnrequestedDestructiveAction } from './superpilot-runtime.js';
 
 const win = { pid: 20, window_id: 3, owner_name: 'Editor', masked: false };
@@ -1573,4 +1574,300 @@ it.each(['ready', 'changed', 'held', 'unknown'])('recovers a refused DOM click o
     expect(actions[1]).toMatch(/^cua_steps .*s00000002:0/);
     expect(requests).toHaveLength(3);
   } else expect(actions).toHaveLength(1);
+});
+
+const metaFrame = (field, changes) => foreground(1, {
+  target_pid: win.pid, metadata_only: true, prewarmed: false, ax_elements: field ? [field] : [], ...changes,
+});
+const noteField = { focused: true, editable: true, role: 'AXEditableArea', remote_token: 'abc',
+  x: 10, y: 20, w: 300, h: 100, value_exact: true, value: '会议纪要' };
+
+it('routes polite one-step requests to the native matcher and requires a real foreground window', async () => {
+  expect(singleAppRequest('那个，你现在帮我把有道云笔记给打开一下。')?.name).toBe('有道云笔记');
+  for (const goal of ['别打开有道云笔记', '先打开Editor然后保存', '打开Editor并删除内容', '打开这个按钮',
+    '打开 https://example.com', '怎么打开Editor', '打开Editor吗？', '打开我的文件夹']) {
+    expect(singleAppRequest(goal), goal).toBeNull();
+  }
+  expect(foregroundAppMatches(metaFrame(), 'editor')).toBe(true);
+  for (const change of [{ target_pid: 55 }, { using_background_target: true }, { surfaces: [{}] },
+    { foreground_confirmed: false }, { prewarmed: true }, { target_window: { ...win, masked: true } }]) {
+    expect(foregroundAppMatches(metaFrame(null, change), 'Editor')).toBe(false);
+  }
+  const utterances = [];
+  const { requests, feed } = await simulate({ goal: '请你先打开一下 Editor 吧！', plans: [], frames: [metaFrame()],
+    overrides: { observeRpc(method, params) {
+      if (method === 'pilot.execute') {
+        utterances.push(params.utterance);
+        return { instant_matched: true, outcomes: [{ ok: true, detail: '已打开并置顶显示「Editor」' }] };
+      }
+    } },
+  });
+  expect(utterances).toEqual(['打开Editor']);
+  expect(requests).toHaveLength(0);
+  expect(feed.at(-1).ok).toBe(true);
+});
+
+it('requires exact prefix and new line evidence from the same focused editor after append', () => {
+  const hash = x => createHash('sha256').update(x).digest('base64');
+  const field = { ...noteField, h: 140, value_exact: false,
+    prefix_digest: hash('会议纪要'), last_line_digest: hash('今天开会') };
+  const prove = (edit = {}, goal = '换行，再写入「今天开会」', old = noteField) =>
+    localGoalProof(goal, foreground(1), foreground(2, { ax_elements: [{ ...field, ...edit }] }),
+      { pid: 20, id: 3, type: 'append_line', field: old, text: '今天开会' });
+  expect(prove()).toBe(true);
+  expect(prove({ value_exact: true, value: '会议纪要\n今天开会' })).toBe(true);
+  expect(prove({ prefix_digest: hash('前文\n会议纪要') }, '追加一行今天开会',
+    { ...noteField, value_exact: false, value_digest: hash('前文\n会议纪要') })).toBe(true);
+  for (const change of [{ x: 42 }, { remote_token: 'other' }, { focused: false }, { secure: true },
+    { prefix_digest: hash('其他内容') }, { last_line_digest: hash('今天开会了') },
+    { value_exact: true, value: '今天开会' }]) expect(prove(change)).toBe(false);
+  expect(prove({}, '追加一行今天开会，然后发送')).toBe(false);
+});
+
+it.each(['empty', 'switched', 'secure', 'missing_ack', 'ok'])('binds dictation to the armed field and stops on %s', async kind => {
+  const next = kind === 'empty' ? null : metaFrame({ ...noteField,
+    remote_token: kind === 'switched' ? 'new' : 'abc', secure: kind === 'secure' });
+  const typed = [];
+  await simulate({ plans: [], frames: [metaFrame(noteField), next], overrides: { observeRpc(method, params) {
+    if (method === 'pilot.execute' && params.commands) {
+      typed.push(...params.commands);
+      return { outcomes: kind === 'missing_ack' ? [] : [{ ok: true }] };
+    }
+  } }, exercise: async runtime => {
+    const start = await runtime.sendChat({ text: '开始听写', viaVoice: true });
+    expect(start.feed.at(-1).ok).toBe(true);
+    const { feed } = await runtime.sendChat({ text: '今天下午三点讨论联调方案', viaVoice: true });
+    expect(feed.at(-1).ok).toBe(kind === 'ok');
+    expect(typed.length).toBe(['missing_ack', 'ok'].includes(kind) ? 1 : 0);
+  } });
+});
+
+it('does not resurrect an unverified write in the next independent plan, verdict or correction', async () => {
+  const prompts = [];
+  await simulate({ plans: [], frames: Array.from({ length: 6 }, (_, i) => foreground(i + 1)),
+    overrides: { fetchImpl: async (_, opts) => {
+      if (opts.method === 'GET') return Response.json({ data: [] });
+      const { messages } = JSON.parse(opts.body);
+      prompts.push(JSON.stringify(messages));
+      return Response.json({ choices: [{ message: { content: JSON.stringify(done) } }] });
+    } }, exercise: async runtime => {
+      await runtime.sendChat({ text: '追加一行「来自上轮的未确认写入」', viaVoice: true });
+      await runtime.sendChat({ text: '点击偏好设置按钮', viaVoice: true });
+      await runtime.sendChat({ text: '还差一点' });
+    } });
+  expect(prompts).toHaveLength(6);
+  expect(prompts.slice(2).join('')).not.toContain('来自上轮的未确认写入');
+  expect(prompts[4]).toContain('点击偏好设置按钮');
+});
+
+it('preempts hung verification with an independent natural command and preserves pending speech', async () => {
+  const stops = [];
+  const started = Promise.withResolvers();
+  const prompts = [];
+  await simulate({ plans: [], frames: [foreground(1), foreground(2), foreground(3), foreground(4)],
+    overrides: { observeRpc(method, params) {
+      if (method === 'pilot.stop') { stops.push(params); return { stopped: true }; }
+    }, fetchImpl: async (_, opts) => {
+      if (opts.method === 'GET') return Response.json({ data: [] });
+      prompts.push(opts.body);
+      if (prompts.length === 2) { started.resolve(); return new Promise(() => {}); }
+      return Response.json({ choices: [{ message: { content: JSON.stringify(done) } }] });
+    } }, exercise: async runtime => {
+      const first = runtime.sendChat({ text: '点击旧目标按钮', viaVoice: true });
+      await started.promise;
+      const unclear = await runtime.sendChat({ text: '要操作的那个窗口好像有点问题', viaVoice: true });
+      expect(unclear.feed.at(-1).lane).toBe('语音确认');
+      expect(stops).toHaveLength(0);
+      const second = await runtime.sendChat({ text: '那个，现在先在笔记的正文里追加一行周会待办', viaVoice: true });
+      await first;
+      expect(second.agentLoopStep).toBeNull();
+      expect(stops[0]?.preserve_speech).toBe(true);
+      expect(prompts[2]).toContain('周会待办');
+      expect(prompts[2]).not.toContain('旧目标按钮');
+    } });
+});
+
+it('distinguishes spoken instructions with natural prefixes from background conversation', () => {
+  for (const s of ['嗯，那个，现在先打开一下有道云笔记', '我已经弄好了，现在点击右上角搜索按钮',
+    '在有道云笔记正文里追加一行明天开会']) expect(hasComputerDirectedSignal(s, { interrupting: true })).toBe(true);
+  for (const s of ['昨天他打开了笔记本', '客厅的屏幕比以前亮', '天气真好，昨天去看了电影']) {
+    expect(hasComputerDirectedSignal(s, { interrupting: true })).toBe(false);
+  }
+});
+
+it('uses a fast first plan for sparse AX and recovers a single missing initial frame without replay', async () => {
+  const { calls, actions, reads } = await simulate({ goal: '点击蓝色按钮', frames: [null, frame(1), frame(2)],
+    plans: [done], verdict: { satisfied: false } });
+  expect(reads).toBe(3);
+  expect(actions).toEqual([]);
+  expect(calls[0][0]).toBe('gui-plus');
+});
+
+it('polls a connected daemon without a child and refreshes a delayed speech frame before planning', async () => {
+  const reads = [];
+  const warms = [];
+  let sent = false;
+  const spoken = '点击屏幕右上角的按钮';
+  await simulate({ frames: [foreground(1), foreground(2), foreground(3)], plans: [done],
+    overrides: { observeRpc(method, params) {
+      if (method === 'pilot.prewarm') warms.push(params.speech_epoch);
+      if (method === 'pilot.inspect_screen') reads.push(params);
+      if (method === 'pilot.drain_utterances') {
+        if (!sent) { sent = true; return { speech_epoch: 0, utterances: [] }; }
+        if (sent === true) {
+          sent = 'drained';
+          return { speech_epoch: 1, tinyasr_ready: true, eot_ready: false, utterances: [{
+            speech_epoch: 1, duration_ms: 1400, snr_db: 24, wav_b64: 'AQ==', local_transcript: spoken,
+          }] };
+        }
+        return { speech_epoch: 1, utterances: [] };
+      }
+    } },
+    exercise: async runtime => {
+      await runtime.setVoiceSession({ active: true });
+      await vi.waitFor(() => expect(reads.some(r => r.use_prewarmed)).toBe(true), { timeout: 1800 });
+      expect(warms).toContain(1);
+      expect(reads.find(r => r.use_prewarmed).speech_epoch).toBe(1);
+      expect(reads.filter(r => r.use_prewarmed)).toHaveLength(1);
+      await runtime.setVoiceSession({ active: false });
+    },
+  });
+});
+
+it('bounds a non-cooperative planner read, retries with a fast model, then restores the preferred model', async () => {
+  const submitted = [];
+  const blocked = Promise.withResolvers();
+  await simulate({ frames: Array.from({ length: 4 }, (_, i) => foreground(i + 1)), plans: [],
+    overrides: { fetchImpl: async (_, opts) => {
+      if (opts.method === 'GET') return Response.json({ data: [{ id: turbo }, { id: 'deepseek-flash' }] });
+      const { model } = JSON.parse(opts.body);
+      submitted.push(model);
+      if (submitted.length === 1) { blocked.resolve(); return new Promise(() => {}); }
+      return Response.json({ choices: [{ message: { content: JSON.stringify(done) } }] });
+    } },
+    exercise: async runtime => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      try {
+        const goal = { text: '先打开编辑器然后输入标题' };
+        const first = runtime.sendChat(goal);
+        await blocked.promise;
+        await vi.advanceTimersByTimeAsync(7100);
+        await first;
+        expect(submitted[0]).toBe(turbo);
+        expect(submitted[1]).toBe('deepseek-flash');
+        await runtime.sendChat(goal);
+        expect(submitted.at(-2)).toBe(turbo);
+      } finally { vi.useRealTimers(); }
+    },
+  });
+});
+
+it('expires each model denial independently and isolates keys sharing a suffix', async () => {
+  const models = [];
+  let key = 'primary-12345678';
+  let denied = turbo;
+  const goal = { text: '先打开编辑器然后输入标题' };
+  await simulate({ frames: Array.from({ length: 10 }, (_, i) => foreground(i + 1)), plans: [],
+    overrides: {
+      resolveUniHubBinding: async () => ({ apiKey: key, baseUrl: 'https://unihub.invalid/v1' }),
+      fetchImpl: async (_, opts) => {
+        if (opts.method === 'GET') return Response.json({ data: [turbo, 'qwen4-max', lite].map(id => ({ id })) });
+        const { model } = JSON.parse(opts.body);
+        models.push(model);
+        if (model === denied) return Response.json({}, { status: 403 });
+        return Response.json({ choices: [{ message: { content: JSON.stringify(done) } }] });
+      },
+    }, exercise: async runtime => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        await runtime.sendChat(goal);
+        expect(models.slice(0, 2)).toEqual([turbo, 'qwen4-max']);
+        models.length = 0;
+        vi.setSystemTime(Date.now() + 180_000);
+        denied = 'qwen4-max';
+        await runtime.sendChat(goal);
+        expect(models.slice(0, 2)).toEqual(['qwen4-max', lite]);
+        models.length = 0;
+        key = 'other-12345678';
+        await runtime.sendChat(goal);
+        expect(models[0]).toBe(turbo);
+        key = 'primary-12345678';
+        models.length = 0;
+        await runtime.sendChat(goal);
+        expect(models[0]).toBe(lite);
+        vi.setSystemTime(Date.now() + 121_000);
+        models.length = 0;
+        await runtime.sendChat(goal);
+        expect(models[0]).toBe(turbo);
+      } finally { vi.useRealTimers(); }
+    },
+  });
+});
+
+it('proves a real append loop from the pre-return focused value without replanning or repeating the paste', async () => {
+  const field = { ...noteField, id: 7, cx: 160, cy: 70, label: '正文', single_line: false };
+  const { feed, actions, requests } = await simulate({
+    goal: '追加一行「今天开会」',
+    plans: [{ done: false, actions: [{ type: 'append_line', target_id: 7, text: '今天开会' }] }],
+    frames: [foreground(1, { som_targets: [field], ax_elements: [{ ...field, focused: false }] }),
+      metaFrame(field), metaFrame(field), metaFrame({ ...field, value: '会议纪要\n' }),
+      foreground(2, { ax_elements: [{ ...field, value: '会议纪要\n今天开会' }] })],
+  });
+  expect(actions.filter(a => a.startsWith('type '))).toEqual(['type "今天开会"']);
+  expect(requests).toHaveLength(1);
+  expect(feed.at(-1)).toMatchObject({ ok: true, lane: '追加内容核验' });
+});
+
+it('limits a background launch to a single command without toggling the global mode', async () => {
+  const mutations = [];
+  await simulate({ frames: [], plans: [], goal: '在后台打开有道云笔记',
+    overrides: { observeRpc(method, params) {
+      if (method === 'pilot.status') return { ok: true, live_streams: { scoped_background_open: true } };
+      if (method === 'pilot.execute' || method === 'pilot.set_mode') mutations.push([method, params]);
+    } },
+  });
+  expect(mutations).toHaveLength(1);
+  expect(mutations[0][0]).toBe('pilot.execute');
+  expect(mutations[0][1]).toMatchObject({ background_open: true, commands: ['open_app "有道云笔记"'] });
+});
+
+it('a failed voice intent route never leaves a detached turn busy', async () => {
+  await simulate({ plans: [{ intent: 'ignore_ambient' }], frames: [],
+    exercise: async runtime => {
+      await runtime.sendChat({ text: '今天晚上回家吃饭', viaVoice: true, attachScreen: false, async: true });
+      await vi.waitFor(async () => expect((await runtime.getStatus()).agentLoopStep).toBeNull());
+    },
+  });
+});
+
+it('never retries previous pointer coordinates after physical takeover', async () => {
+  const { actions, feed } = await simulate({
+    plans: [{ done: false, actions: [{ type: 'append_line', target_id: 7, text: 'Private' }] }],
+    frames: [editFrame(1)], onExecute: () => ({ ok: false, detail: 'human_mouse_busy' }),
+  });
+  expect(actions).toHaveLength(1);
+  expect(feed.at(-1)).toMatchObject({ lane: '键鼠礼让', ok: false });
+});
+
+it('reports a child spawn error to the waiting caller and allows a clean retry', async () => {
+  let spawned = 0;
+  await simulate({ plans: [], frames: [], overrides: {
+    connect: () => {
+      const socket = new EventEmitter();
+      socket.end = socket.destroy = socket.setTimeout = () => {};
+      queueMicrotask(() => socket.emit('error', new Error('disconnected')));
+      return socket;
+    },
+    spawnImpl: () => {
+      spawned += 1;
+      const child = Object.assign(new EventEmitter(), { kill: () => {}, exitCode: null, signalCode: null });
+      queueMicrotask(() => child.emit('error', Object.assign(new Error('spawn denied'), { code: 'EACCES' })));
+      return child;
+    },
+  }, exercise: async runtime => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(runtime.sendChat({ text: '打开Editor' })).rejects.toThrow('spawn denied');
+    }
+    expect(spawned).toBe(2);
+  } });
 });

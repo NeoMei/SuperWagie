@@ -109,7 +109,7 @@ export const matchesDeleteSelection = (focusedEl, selection) => {
   return false;
 };
 
-const pickSingleOrNestedFocused = (focused) => {
+export const pickSingleOrNestedFocused = (focused) => {
   if (focused.length === 1) return focused[0];
   if (focused.length < 2) return null;
   if (!focused.every((el) => ['x', 'y', 'w', 'h'].every((k) => Number.isFinite(el[k])))) return null;
@@ -127,7 +127,7 @@ const pickSingleOrNestedFocused = (focused) => {
 };
 
 // A settled window can differ from the one that received the focus click.
-export const confirmInputTarget = async (rpc, win, background, field, selection = null) => {
+export const confirmInputTarget = async (rpc, win, background, field, selection = null, onFocused = null) => {
   const expected = windowRef(win);
   if (!expected) return false;
   const checkField = field?.editable === true;
@@ -155,7 +155,7 @@ export const confirmInputTarget = async (rpc, win, background, field, selection 
     const focused = state.ax_elements.filter((el) => el?.focused && el.editable);
     if (focused.length === 0) return true;
     const f = pickSingleOrNestedFocused(focused);
-    if (!f) return false;
+    if (!f || f.masked || f.secure || f.subrole === 'AXSecureTextField') return false;
     if (!matchesDeleteSelection(f, selection)) return false;
     if (!hasVisualPoint || !['x', 'y', 'w', 'h'].every((k) => Number.isFinite(f[k]))) return true;
     const px = Number.isFinite(field.cx) ? field.cx : (field.x + field.w / 2);
@@ -163,12 +163,13 @@ export const confirmInputTarget = async (rpc, win, background, field, selection 
     const pad = 18;
     const pointInsideFocused = px >= f.x - pad && px <= f.x + f.w + pad
       && py >= f.y - pad && py <= f.y + f.h + pad;
+    if (pointInsideFocused && state.ax_cache_hit === false) onFocused?.(f);
     return pointInsideFocused;
   }
   if (!Array.isArray(state.ax_elements)) return false;
   const focused = state.ax_elements.filter((el) => el?.focused && el.editable);
   const f = pickSingleOrNestedFocused(focused);
-  if (!f) return false;
+  if (!f || f.masked || f.secure || f.subrole === 'AXSecureTextField') return false;
   if (!matchesDeleteSelection(f, selection)) return false;
   if (!['x', 'y', 'w', 'h'].every((k) => Number.isFinite(field[k]) && Number.isFinite(f[k]))) return false;
   const sameOriginAndWidth = Math.abs(field.x - f.x) <= 6 && Math.abs(field.y - f.y) <= 6 && Math.abs(field.w - f.w) <= 8;
@@ -177,5 +178,6 @@ export const confirmInputTarget = async (rpc, win, background, field, selection 
     && f.x >= field.x - 6 && f.y >= field.y - 6
     && (f.x + f.w) <= (field.x + field.w + 6)
     && (f.y + f.h) <= (field.y + field.h + 6);
+  if ((exactOrAutoGrownBox || childInsideContainer) && state.ax_cache_hit === false) onFocused?.(f);
   return exactOrAutoGrownBox || childInsideContainer;
 };
