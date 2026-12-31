@@ -562,7 +562,7 @@ const messages = {
   'wsinvite.title': { 'zh-CN': '空间邀请', en: 'Space invites' },
   'wsinvite.accept': { 'zh-CN': '接受', en: 'Accept' },
   'wsinvite.decline': { 'zh-CN': '拒绝', en: 'Decline' },
-  'wsinvite.metaInviter': { 'zh-CN': '{inviter} 邀请你加入', en: 'Invited by {inviter}' },
+  'wsinvite.invitedTitle': { 'zh-CN': '{inviter} 邀请你加入空间：{space}', en: '{inviter} invited you to join {space}' },
   'wsinvite.role.owner': { 'zh-CN': '拥有者', en: 'Owner' },
   'wsinvite.role.admin': { 'zh-CN': '管理员', en: 'Admin' },
   'wsinvite.role.member': { 'zh-CN': '成员', en: 'Member' },

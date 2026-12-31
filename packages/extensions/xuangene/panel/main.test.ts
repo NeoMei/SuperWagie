@@ -3982,12 +3982,12 @@ describe('workspace invitation card', () => {
     expect(rows).toHaveLength(2);
     const first = rows[0]!;
     const name = mustFind<HTMLElement>(first, '.t b');
-    expect(name.textContent).toBe('主空间');
-    expect(name.title).toBe('主空间');
-    expect(mustFind<HTMLElement>(first, '.tags .tag').textContent).toBe('管理员');
+    expect(name.textContent).toBe('小王 邀请你加入空间：主空间');
+    expect(name.title).toBe('小王 邀请你加入空间：主空间');
+    expect(first.querySelector('.t .tags')).toBe(null);
     const meta = mustFind<HTMLElement>(first, '.wsinv-meta');
-    expect(meta.textContent).toBe('小王 邀请你加入 · 1 小时内过期');
-    expect(meta.title).toBe('小王（wang@example.com）');
+    expect(meta.textContent).toBe('管理员 · 1 小时内过期');
+    expect(meta.title).toBe('管理员 · 1 小时内过期\nwang@example.com');
     expect(meta.classList.contains('m')).toBe(false);
     expect(panel.document.getElementById('xg-style')?.textContent ?? '').toContain('.wsinv-meta{');
     const accept = rowButton(first, '接受');
@@ -3998,6 +3998,35 @@ describe('workspace invitation card', () => {
     expect(accept.dataset.focus).toBe('wsinvite-accept:a');
     expect(decline.dataset.focus).toBe('wsinvite-decline:a');
     expect(accept.compareDocumentPosition(decline) & panel.window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test('uses the inviter email as the heading when the name is empty and hides meta when empty', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: invitesService({
+        get: () => ({
+          ok: true,
+          payload: {
+            invitations: [
+              inviteRow('a', { workspaceName: '主空间', inviterName: '', inviterEmail: 'li@example.com' }),
+              inviteRow('b', { role: '', expiresAt: 'not-a-date' }),
+            ],
+          },
+        }),
+      }),
+    });
+    await settle();
+    const rows = [...panel.document.querySelectorAll<HTMLElement>('[data-role="workspace-invite"]')];
+    expect(rows).toHaveLength(2);
+    const first = rows[0]!;
+    const heading = mustFind<HTMLElement>(first, '.t b');
+    expect(heading.textContent).toBe('li@example.com 邀请你加入空间：主空间');
+    expect(heading.title).toBe('li@example.com 邀请你加入空间：主空间');
+    const meta = mustFind<HTMLElement>(first, '.wsinv-meta');
+    expect(meta.textContent).toBe('成员 · 1 小时内过期');
+    expect(meta.title).toBe('成员 · 1 小时内过期\nli@example.com');
+    expect(rows[1]!.querySelector('.wsinv-meta')).toBe(null);
+    expect(mustFind<HTMLElement>(rows[1]!, '.t b').textContent).toBe('小王 邀请你加入空间：空间b');
   });
 
   test('renders with an empty workspace list or a stopped daemon', async () => {

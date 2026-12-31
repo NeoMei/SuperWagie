@@ -186,7 +186,7 @@ describe('setPanelLocale', () => {
 
   test('空间邀请文案中英齐全，且两种语言不是同一句', () => {
     const keys = [
-      'wsinvite.title', 'wsinvite.accept', 'wsinvite.decline', 'wsinvite.metaInviter',
+      'wsinvite.title', 'wsinvite.accept', 'wsinvite.decline', 'wsinvite.invitedTitle',
       'wsinvite.role.owner', 'wsinvite.role.admin', 'wsinvite.role.member',
       'wsinvite.expiry.expiringSoon', 'wsinvite.expiry.withinHour', 'wsinvite.expiry.hours',
       'wsinvite.expiry.tomorrow', 'wsinvite.expiry.days',

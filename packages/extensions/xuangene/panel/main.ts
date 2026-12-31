@@ -113,7 +113,6 @@ button{font:inherit;color:inherit}
 .it .t .tag{font-size:10px;color:var(--oc-muted);white-space:nowrap}
 .it .t .tag.stale{color:var(--oc-warning-text)}
 .it .m{font-size:10.5px;color:var(--oc-muted);margin-top:2px}
-.wsinv-role{font-size:10px;color:var(--oc-muted);background:var(--oc-muted-surface);border-radius:5px;padding:0 5px;line-height:16px}
 .wsinv-meta{font-size:10.5px;color:var(--oc-muted);margin-top:2px;line-height:1.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .it .w{font-size:10.5px;color:var(--oc-warning-text);margin-top:2px}
 .it .e{font-size:10.5px;color:var(--oc-error-text);margin-top:2px}
@@ -3335,28 +3334,24 @@ const workspaceInvitesView = (): HTMLElement | null => {
     row.dataset.role = 'workspace-invite';
     const title = el('div', 't');
     const spaceName = invite.workspaceName || invite.workspaceId;
-    const nameEl = el('b', '', spaceName);
-    nameEl.title = spaceName;
-    title.append(nameEl);
-    const roleLabel = workspaceInviteRoleLabel(invite.role, t);
-    if (roleLabel) {
-      const tags = el('div', 'tags');
-      tags.append(el('span', 'tag wsinv-role', roleLabel));
-      title.append(tags);
-    }
-    row.append(title);
     const inviterName = invite.inviterName.trim();
     const inviterEmail = invite.inviterEmail.trim();
     const inviterLabel = inviterName || inviterEmail;
-    const metaParts: string[] = [];
-    if (inviterLabel) metaParts.push(t('wsinvite.metaInviter', { inviter: inviterLabel }));
+    const headingText = inviterLabel
+      ? t('wsinvite.invitedTitle', { inviter: inviterLabel, space: spaceName })
+      : spaceName;
+    const nameEl = el('b', '', headingText);
+    nameEl.title = headingText;
+    title.append(nameEl);
+    row.append(title);
+    const roleLabel = workspaceInviteRoleLabel(invite.role, t);
     const expiry = workspaceInviteExpiry(invite.expiresAt, now);
-    if (expiry) metaParts.push(t(expiry.key, expiry.params));
-    if (metaParts.length > 0) {
-      const metaText = metaParts.join(' · ');
+    const expiryText = expiry ? t(expiry.key, expiry.params) : '';
+    const metaText = [roleLabel, expiryText].filter(Boolean).join(' · ');
+    if (metaText) {
       const meta = el('div', 'wsinv-meta', metaText);
-      meta.title = inviterName && inviterEmail && inviterName !== inviterEmail
-        ? `${inviterName}（${inviterEmail}）`
+      meta.title = inviterEmail && inviterEmail !== inviterName
+        ? `${metaText}\n${inviterEmail}`
         : metaText;
       row.append(meta);
     }
