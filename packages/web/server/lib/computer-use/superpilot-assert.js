@@ -76,3 +76,40 @@ export const assertGoal = async ({ goal, snapshot, page, requiredTab, ax, verify
   }
   return true;
 };
+
+// Narrow proofs for single, literal requests. A driver acknowledgement alone
+// never verifies a write. Older daemons omit exactness flags and use vision.
+const visibleWindow = (frame) => {
+  const win = frame?.frontmost_window;
+  return frame?.foreground_confirmed === true && frame.using_background_target === false
+    && frame.outcome?.masked_windows === 0 && win?.masked === false
+    && win.pid === frame.target_window?.pid && win.window_id === frame.target_window?.window_id
+    && win.width > 0 && win.height > 0 && win;
+};
+
+export const localGoalProof = (goal, prior, fresh, effect) => {
+  if (!freshGoalFrame(prior, fresh) || !visibleWindow(prior) || fresh?.ax_cache_hit !== false
+      || !fresh.jpeg_b64 || fresh.surfaces?.length !== 0) return false;
+  const win = visibleWindow(fresh);
+  if (!win || win.owner_name !== prior.frontmost_window.owner_name) return false;
+  const request = goal.replace(/^(?:请)?(?:帮我)?\s*/, '').replace(/[。！!]$/, '');
+  const app = request.match(/^(?:打开|启动|切换到|切到|唤起)\s*([^，。；、\n]+)$/u);
+  if (app && app[1] === win.owner_name && win.owner_name.trim()) return true;
+
+  if (!effect || effect.pid !== win.pid || effect.id !== win.window_id || !fresh.ax_elements?.length) return false;
+  const sheet = request.match(/^(?:关闭|关掉)「([^「」\n]+)」(?:弹窗|对话框)$/u);
+  if (sheet && effect.sheet === sheet[1] && fresh.focused_sheets === 0
+      && win.window_title === effect.title && fresh.ax_elements.some((el) => el.focused && el.region !== 'modal')) return true;
+  const typed = request.match(/^(?:输入|键入|填写)\s*(?:「([^「」\n]+)」|“([^“”\n]+)”|"([^"\n]+)")$/u);
+  const literal = typed && (typed[1] || typed[2] || typed[3]);
+  if (!literal || literal !== effect.text || literal.trim() !== literal) return false;
+  const focused = fresh.ax_elements.filter((el) => el.focused && el.editable);
+  const [field] = focused;
+  return focused.length === 1 && field.subrole !== 'AXSecureTextField'
+    && field.value_exact === true && !field.masked && !field.secure
+    && ['AXTextField', 'AXTextArea', 'AXSearchField', 'AXEditableArea'].includes(field.role)
+    && field.role === effect.field?.role && effect.field.value_exact === true && effect.field.value !== literal
+    && field.value === literal && field.region !== 'supplemental'
+    && ['x', 'y', 'w', 'h'].every(k => Number.isFinite(field[k]) && field[k] === effect.field?.[k])
+    && field.w > 0 && field.h > 0;
+};

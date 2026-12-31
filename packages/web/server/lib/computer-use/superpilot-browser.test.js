@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readBrowserPage, browserCommand, canRetryBrowserVisually, checkedBrowserCommand, requiresBrowserRef } from './superpilot-browser.js';
+import { retryBrowserButton, readActionablePage, matchingWebClick, readBrowserPage, browserCommand, canRetryBrowserVisually, checkedBrowserCommand, requiresBrowserRef } from './superpilot-browser.js';
 
 const window = { owner_name: 'Google Chrome', window_title: 'Fixture - Google Chrome' };
 const agent = { tab_id: 21, scope: 'agent', url: 'https://example.test/search?q=private', title: 'Fixture', active: true };
@@ -131,4 +131,44 @@ it.each([['00:12 / 03:42', '00:13 / 06:20'], ['2026-01-02 10:10', '2026-01-03 10
   const read = label => readBrowserPage(window, 21, async ([cmd]) => cmd === 'tab'
     ? { tabs: [agent] } : { tab_id: 21, text: 'StaticText "' + label + '"\n@e1 button "提交"' });
   expect(await checkedBrowserCommand({ type: 'web_click', ref: '@e1' }, await read(a), () => read(b))).toBeNull();
+});
+
+it('publishes only a connected, controllable agent page and maps a unique matching target', async () => {
+  const check = (sync, browsers = [{}]) => readActionablePage(window, null, async args => {
+    if (args[0] === 'status') return { browsers };
+    if (args[0] === 'cooperate') return sync;
+    return read(args);
+  });
+  const ready = { mode: 'ready', context_id: 'fixture', tab_id: 21 };
+  expect(await check(ready, [])).toBeNull();
+  expect(await check({ ...ready, mode: 'human_hold' })).toEqual({ held: true });
+  for (const change of [{ context_id: '' }, { ready: false }, { tab_id: 42 }, { scope: 'user' }, { mode: 'syncing' }]) {
+    expect(await check({ ...ready, ...change })).toBeNull();
+  }
+  expect(await check({ error: { data: { reason: 'human_hold' } } })).toEqual({ held: true });
+  const page = await check(ready);
+  const click = { type: 'click', target_id: 2 };
+  const targets = [{ id: 2, label: 'First' }];
+  expect(matchingWebClick(click, targets, page)).toEqual({ type: 'web_click', ref: '@e2' });
+  page.refs.set('@e8', { role: 'button', label: 'First' });
+  expect(matchingWebClick(click, targets, page)).toBeNull();
+});
+
+it('recovers only a proven no-effect click on the same unique AX button with a new token', () => {
+  const page = { refs: new Map([['@e1', { role: 'button', label: 'Next' }]]) };
+  const win = { pid: 20, window_id: 3, masked: false, window_title: 'Form' };
+  const target = { label: 'Next', driver_label: 'Next', driver_role: 'AXButton', cx: 49, cy: 75, w: 50, h: 24 };
+  const frame = id => ({ using_background_target: false, foreground_confirmed: true, surfaces: [],
+    target_window: win, frontmost_window: win, outcome: { stored: { frame_id: id }, masked_windows: 0 },
+    som_targets: [{ ...target, element_token: 's0000000' + id + ':0' }] });
+  const retry = (changes, detail = 'browser_unavailable') => retryBrowserButton(
+    { type: 'web_click', ref: '@e1' }, page, frame(1), { ...frame(2), ...changes }, { ok: false, detail });
+  expect(retry({})).toContain('s00000002:0');
+  expect(retry({}, 'effect_unknown')).toBeNull();
+  for (const changes of [frame(1), { foreground_confirmed: false }, { using_background_target: true },
+    { surfaces: [{}] }, { som_targets: frame(1).som_targets },
+    { som_targets: [{ ...target, element_token: 'new', driver_role: 'AXLink' }] },
+    { som_targets: [target, target] }, { som_targets: [{ ...target, cx: 62 }] }]) {
+    expect(retry(changes)).toBeNull();
+  }
 });

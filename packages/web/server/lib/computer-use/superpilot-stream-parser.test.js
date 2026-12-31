@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import {
   createStreamingActionParser,
+  createCaptionParser,
+  readPlannerStream,
   isSafeForStreamingDispatch,
   parseCompactActionLine,
 } from './superpilot-stream-parser.js';
@@ -37,4 +39,36 @@ it('strictly blocks high-risk or destructive actions from early streaming dispat
   ]);
   expect(isSafeForStreamingDispatch(parseCompactActionLine('@act press return'))).toBe(true);
   expect(isSafeForStreamingDispatch(parseCompactActionLine('@act press command+q'))).toBe(false);
+});
+
+it('shows partial top-level captions, keeps escaped text intact and ignores nested actions', () => {
+  let time = 0;
+  const labels = [];
+  const push = createCaptionParser(text => labels.push(text), () => time);
+  push('{"actions":[{"thought":"不应显示"}],"thought":"正在寻找按钮');
+  expect(labels).toEqual(['正在寻找按钮']);
+  push('的');
+  expect(labels).toHaveLength(1);
+  time += 95;
+  push('位置","step_lab');
+  push('el":"点开\\\"设置\\\"","thought":"被覆盖","reply":"已完成"}');
+  expect(labels).toEqual(['正在寻找按钮', '正在寻找按钮的位置', '点开"设置"']);
+});
+
+it('keeps subtitles independent of tool calls, cancellation and stream billing failures', async () => {
+  const encoder = new TextEncoder();
+  const labels = [];
+  const controller = new AbortController();
+  const source = new ReadableStream({ start(stream) {
+    const delta = { content: '{"step_label":"正在检查菜单"', reasoning_content: 'hidden' };
+    const bytes = encoder.encode('data: ' + JSON.stringify({ choices: [{ delta }] }) + '\r\ndata: {"error":{"code":402}}\n');
+    for (const byte of bytes) stream.enqueue(Uint8Array.of(byte));
+    stream.close();
+  } });
+  const result = await readPlannerStream(source, controller.signal, () => controller.signal.throwIfAborted(), text => labels.push(text));
+  expect(result).toEqual({ billing: true });
+  expect(labels).toEqual(['正在检查菜单']);
+  const waiting = readPlannerStream(new ReadableStream(), controller.signal, () => controller.signal.throwIfAborted());
+  controller.abort();
+  await expect(waiting).rejects.toMatchObject({ name: 'AbortError' });
 });

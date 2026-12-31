@@ -1,13 +1,14 @@
 import { createTrajectory } from './superpilot-trajectory.js';
 import { confirmInputTarget, desktopActions, desktopCommand, matchesDeleteSelection, scrollCommand, waitForUiIdle } from './superpilot-gestures.js';
-import { createStreamingActionParser } from './superpilot-stream-parser.js';
+import { readPlannerStream } from './superpilot-stream-parser.js';
 import { affirmativeClausesKeepQuotes, affirmativeGoal, createHybridRecovery, forbidsOverwrite, isAppendOnlyGoal, isRetrySafe, nativeCommand, resolveTargetRef, semanticTokenAction } from './superpilot-native.js';
-import { canRetryBrowserVisually, checkedBrowserCommand, readBrowserPage, requiresBrowserRef } from './superpilot-browser.js';
+import { canRetryBrowserVisually, checkedBrowserCommand, matchingWebClick, readActionablePage, readBrowserPage, requiresBrowserRef, retryBrowserButton } from './superpilot-browser.js';
 import { requestedTool, runApprovedTool } from './superpilot-tools.js';
 import { speculate } from './superpilot-batch.js';
-import { assertGoal, freshGoalFrame } from './superpilot-assert.js';
+import { assertGoal, freshGoalFrame, localGoalProof } from './superpilot-assert.js';
 import { createCycleGuard, stepBudget } from './superpilot-budget.js';
 import { execFile, spawn } from 'node:child_process';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsPromises from 'node:fs/promises';
@@ -1098,6 +1099,14 @@ export const findDeterministicOcrTarget = (ocrElements = [], rawQuery = '') => {
 const SENSEVOICE_ARCHIVE_URL =
   'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2';
 const SENSEVOICE_DIR_NAME = 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17';
+export const speechClauses = (text) => {
+  const chars = Array.from(text);
+  if (chars.length <= 22 || !/[\u3400-\u9fff]/u.test(text)) return [text];
+  const end = chars.findIndex((ch, i) => i >= 2 && i < 22 && /[。！？；，,!?]/u.test(ch));
+  if (end < 0 || !chars.slice(end + 1).join('').trim()) return [text];
+  return [chars.slice(0, end + 1).join(''), chars.slice(end + 1).join('')];
+};
+
 const KOKORO_TTS_MODEL_ID = 'kokoro-multi-lang-v1_1';
 
 const MODE_SHORT_LABELS = {
@@ -1373,9 +1382,24 @@ export const createSuperPilotRuntime = ({
   };
   let dictationTargetLabel = '';
   let activeLoopToken = 0;
+  const inputScope = new AsyncLocalStorage();
+  let liveInputWatch = null;
+  const guardedMethods = new Set(['pilot.execute', 'pilot.click_menu', 'pilot.semantic_action', 'pilot.request_tool']);
+  const yieldIfChanged = (watch, status) => {
+    if (!watch || liveInputWatch !== watch || watch.run !== activeLoopToken) return false;
+    const input = status?.human_takeover;
+    const interrupted = input?.interrupt_epoch > watch.interrupt || status?.paused_reason;
+    if (!interrupted && !(input?.epoch > watch.epoch)) return false;
+    abortAllInFlightActivity({ resetVoiceSession: false });
+    const text = interrupted ? '已暂停当前操作。' : '检测到你在操作，我先等你。';
+    pushFeedItem({ kind: 'action', role: 'assistant', lane: '键鼠礼让', ok: false, text });
+    showAgentSubtitle(text, { tone: 'info' });
+    return true;
+  };
   let chatGeneration = 0;
   let activeLoopStepText = '';
   let ttsSpeechEpoch = 0;
+  let supportsClauseQueue = false;
   let lastSeenInterruptEpoch = 0;
   let cachedDoctorReport = null;
   let cachedDoctorAt = 0;
@@ -1507,7 +1531,13 @@ export const createSuperPilotRuntime = ({
   };
   const feedItems = [];
   const pendingApprovals = new Map();
+  const closeReview = (ticket) => {
+    if (ticket?.nonce) void rpcCall('pilot.review', { ticket: ticket.nonce, close: true }).catch(() => null);
+  };
   const expireProposal = (id) => {
+    const ticket = pendingApprovals.get(id);
+    closeReview(ticket);
+    ticket?.decide?.(false);
     pendingApprovals.delete(id);
     const card = feedItems.find((item) => item.ticketId === id);
     if (card) card.approvalState = 'expired';
@@ -1518,10 +1548,26 @@ export const createSuperPilotRuntime = ({
   const rememberProposal = (id, proposal) => {
     const ticket = { ...proposal, expiresAt: Date.now() + 30_000 };
     pendingApprovals.set(id, ticket);
+    if (platform === 'darwin' && env.OPENCHAMBER_RUNTIME === 'desktop' && env.SUPERPILOT_HUD_DISABLED !== '1') {
+      ticket.nonce = crypto.randomBytes(16).toString('hex');
+      void rpcCall('pilot.review', {
+        ticket: ticket.nonce, expires_at: ticket.expiresAt,
+        text: String(proposal.summary || proposal.clean).replace(/\s+/g, ' ').trim().slice(0, 180),
+      }).then(() => {
+        if (pendingApprovals.get(id) !== ticket) closeReview(ticket);
+      }).catch(() => null);
+    }
     setTimeout(() => {
       if (pendingApprovals.get(id) === ticket) expireProposal(id);
     }, 30_000).unref?.();
   };
+
+  const confirmPlannerAction = (clean, runId) => new Promise((decide) => {
+    const ticketId = crypto.randomUUID();
+    rememberProposal(ticketId, { clean, runId, decide });
+    pushFeedItem({ kind: 'approval', role: 'assistant', lane: '操作复核', ticketId,
+      approvalState: 'pending', text: clean + '，30 秒内未确认将取消。' });
+  });
 
   const normalizeEchoComparable = (raw) =>
     normalizeSpeechChars(raw).replace(/[0-9]/g, (d) => '零一二三四五六七八九'[Number(d)] || d);
@@ -1596,6 +1642,10 @@ export const createSuperPilotRuntime = ({
   const abortAllInFlightActivity = ({ resetVoiceSession = true } = {}) => {
     expireProposals();
     clearPendingVoiceFragments();
+    if (liveInputWatch) {
+      liveInputWatch = null;
+      void rpcCall('pilot.status', { watch_input: false }).catch(() => null);
+    }
     activeLoopToken += 1;
     chatGeneration += 1;
     if (resetVoiceSession) {
@@ -1738,12 +1788,21 @@ export const createSuperPilotRuntime = ({
       return;
     }
     const { socketPath } = resolveEndpoint();
+    const scope = guardedMethods.has(method) && inputScope.getStore();
+    if (scope && scope.run !== activeLoopToken) {
+      reject(new DOMException('Canceled', 'AbortError'));
+      return;
+    }
     const id = reqCounter++;
     const payload = JSON.stringify({
       jsonrpc: '2.0',
       id,
       method,
-      params: { ...params, _token: rpcToken },
+      params: {
+        ...params, _token: rpcToken,
+        expected_input_epoch: scope?.guard?.epoch,
+        expected_interrupt_epoch: scope?.guard?.interrupt,
+      },
     }) + '\n';
 
     const client = connect(socketPath);
@@ -1780,6 +1839,9 @@ export const createSuperPilotRuntime = ({
           if (parsed.error) {
             const err = new Error(parsed.error.message || 'SuperPilot RPC error');
             err.rpcCode = parsed.error.code;
+            if (err.rpcCode === -32009 && scope?.guard) {
+              yieldIfChanged(scope.guard, { human_takeover: { epoch: scope.guard.epoch + 1 } });
+            }
             reject(err);
           } else {
             const notes = parsed.result?.notifications;
@@ -1885,6 +1947,7 @@ export const createSuperPilotRuntime = ({
     if (!isRestart && (await canConnectEndpoint(socketPath, 150))) {
       const existing = await rpcCall('pilot.status', {}, 600).catch(() => null);
       if (existing?.ok) {
+        supportsClauseQueue = existing.live_streams?.tts_clause_queue === true;
         if (existing.pid && !daemonPid) {
           daemonPid = existing.pid;
         }
@@ -1956,6 +2019,7 @@ export const createSuperPilotRuntime = ({
       if (await canConnectEndpoint(socketPath, 150)) {
         const st = await rpcCall('pilot.status', {}, 500).catch(() => null);
         if (st?.ok && (!child.pid || !st.pid || st.pid === child.pid)) {
+          supportsClauseQueue = st.live_streams?.tts_clause_queue === true;
           readyStatus = st;
           break;
         }
@@ -2477,66 +2541,45 @@ export const createSuperPilotRuntime = ({
     const ttsAbort = new AbortController();
     inFlightAborts.add(ttsAbort);
     activeSpeech.add(ttsAbort);
-    try {
-      // 0. Instant in-memory cache for repeated short acknowledgements ("好的，我看一下")
-      if (cacheKey) {
-        const cached = cachedAckAudio.get(cacheKey);
-        if (cached?.audioB64) {
-          if (epochGuard !== ttsSpeechEpoch) return;
-          rememberSpokenTts(cleanText);
-          await rpcCall('pilot.speak', {
-            text: cleanText,
-            audio_b64: cached.audioB64,
-            audio_mime: cached.mimeType,
-            caption: true,
-          }).catch(() => null);
-          console.info(`[superpilot-tts] tier=cache ms=${Date.now() - t0} chars=${cleanText.length}`);
-          rememberSpokenTts(cleanText);
-          return;
-        }
-      }
-      // 1. Local-First Tier: 0-credit on-device `kokoro-multi-lang-v1_1` neural TTS if already installed
-      const localSynth = await synthesizeLocalKokoroIfReady(cleanText).catch(() => null);
-      if (epochGuard !== ttsSpeechEpoch) return;
-      if (localSynth?.audioB64) {
-        if (cacheKey) cachedAckAudio.set(cacheKey, localSynth);
-        rememberSpokenTts(cleanText);
-        await rpcCall('pilot.speak', {
-          text: cleanText,
-          audio_b64: localSynth.audioB64,
-          audio_mime: localSynth.mimeType,
-          caption: true,
-        }).catch(() => null);
-        console.info(`[superpilot-tts] tier=local ms=${Date.now() - t0} chars=${cleanText.length}`);
-        rememberSpokenTts(cleanText);
-        return;
-      }
-      // 2. Cloud Escalation Tier: UniHub `qwen3-tts-flash` / `doubao-tts`
-      const synth = await synthesizeUniHubSpeech(cleanText, { signal: ttsAbort.signal }).catch(() => null);
-      if (epochGuard !== ttsSpeechEpoch) return;
-      if (synth?.audioB64) {
-        if (cacheKey) cachedAckAudio.set(cacheKey, synth);
-        rememberSpokenTts(cleanText);
-        await rpcCall('pilot.speak', {
-          text: cleanText,
-          audio_b64: synth.audioB64,
-          audio_mime: synth.mimeType,
-          caption: false,
-        }).catch(() => null);
-        console.info(`[superpilot-tts] tier=cloud model=${synth.model || 'tts'} ms=${Date.now() - t0} chars=${cleanText.length}`);
-        rememberSpokenTts(cleanText);
-        return;
-      }
-      // 3. Offline OS fallback
-      if (epochGuard !== ttsSpeechEpoch) return;
-      rememberSpokenTts(cleanText);
-      await rpcCall('pilot.speak', {
-        text: cleanText,
-        voice: getPersonaProfile().macSayVoice,
-        caption: false,
+    const current = () => epochGuard === ttsSpeechEpoch && !ttsAbort.signal.aborted && ttsEnabledPref;
+    const synthesize = async (text) => {
+      if (cacheKey && cachedAckAudio.has(cacheKey)) return cachedAckAudio.get(cacheKey);
+      const local = await synthesizeLocalKokoroIfReady(text).catch(() => null);
+      if (!current()) return null;
+      const clip = local?.audioB64 ? local
+        : await synthesizeUniHubSpeech(text, { signal: ttsAbort.signal }).catch(() => null);
+      if (cacheKey && current() && clip?.audioB64) cachedAckAudio.set(cacheKey, clip);
+      return clip;
+    };
+    const play = async (text, clip, after) => {
+      if (!current()) return null;
+      rememberSpokenTts(text);
+      const result = await rpcCall('pilot.speak', {
+        text, caption: !after && Boolean(cacheKey),
+        ...(clip?.audioB64 ? { audio_b64: clip.audioB64, audio_mime: clip.mimeType }
+          : { voice: getPersonaProfile().macSayVoice }),
+        after_playback: after,
       }).catch(() => null);
-      console.info(`[superpilot-tts] tier=say ms=${Date.now() - t0} chars=${cleanText.length}`);
-      rememberSpokenTts(cleanText);
+      if (current() && result?.speaking) rememberSpokenTts(text);
+      return result;
+    };
+    try {
+      const [head, tail] = cacheKey || !supportsClauseQueue ? [cleanText] : speechClauses(cleanText);
+      const first = await synthesize(head);
+      if (!current()) return;
+      const admission = play(head, first);
+      // Start the second synthesis as soon as the player request is in flight.
+      const next = tail && synthesize(tail);
+      const receipt = await admission;
+      if (receipt?.speaking) {
+        console.info(`[superpilot-tts] first_ms=${Date.now() - t0} chars=${head.length} split=${Boolean(tail)}`);
+      }
+      if (!next) return;
+      if (!current() || !receipt?.speaking || !Number.isSafeInteger(receipt.playback_id) || receipt.playback_id <= 0) {
+        ttsAbort.abort();
+        return;
+      }
+      await play(tail, await next, receipt.playback_id);
     } finally {
       activeSpeech.delete(ttsAbort);
       inFlightAborts.delete(ttsAbort);
@@ -2675,7 +2718,7 @@ export const createSuperPilotRuntime = ({
     useThinkingPlanner = false,
     slot = null,
     textOnly = false,
-    onStreamAction = null,
+    onCaption = null,
   }) => {
     const resolvedSlot = slot || (useThinkingPlanner ? 'planner' : 'fast');
     const isThinkingSlot = resolvedSlot === 'planner' || useThinkingPlanner;
@@ -2742,54 +2785,11 @@ export const createSuperPilotRuntime = ({
             lastUniHubPlannerError = 'UniHub 规划模型暂不可用，请稍后重试。';
             return null;
           }
-          const reader = upstream.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = '';
-          let assembled = '';
-          let ended = false;
-          const streamParser = createStreamingActionParser();
-          const cancel = () => { void reader.cancel().catch(() => {}); };
-          controller.signal.addEventListener('abort', cancel, { once: true });
-          try {
-            while (!ended) {
-              const { done, value } = await reader.read();
-              checkOwner();
-              buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true });
-              const lines = buffer.split('\n');
-              buffer = lines.pop();
-              for (const raw of lines) {
-                const line = raw.trim();
-                if (!line.startsWith('data:')) continue;
-                const payload = line.slice(5).trim();
-                if (!payload) continue;
-                if (payload === '[DONE]') {
-                  ended = true;
-                  break;
-                }
-                const event = JSON.parse(payload);
-                if (event.error) {
-                  if (Number(event.error.status ?? event.error.code ?? event.status) === 402) return billingFailure();
-                  throw new Error('Planner stream error');
-                }
-                const piece = event.choices?.[0]?.delta?.content;
-                if (typeof piece === 'string') {
-                  assembled += piece;
-                  const emitted = streamParser.push(piece);
-                  if (emitted.length > 0 && typeof onStreamAction === 'function') {
-                    for (const item of emitted) {
-                      if (item.streamable) void onStreamAction(item.action);
-                    }
-                  }
-                }
-              }
-              if (done) break;
-            }
-          } finally {
-            streamParser.flush();
-            controller.signal.removeEventListener('abort', cancel);
-            cancel();
-          }
+          const stream = await readPlannerStream(upstream.body, controller.signal, checkOwner, onCaption);
           checkOwner();
+          if (stream.billing) return billingFailure();
+          const translation = stream.tool && translateGuiPlusToolCall(stream.tool, stream.content);
+          const assembled = translation ? JSON.stringify(translation) : stream.content;
           if (!assembled.trim()) {
             lastUniHubPlannerError = 'UniHub 规划模型返回为空，请稍后重试。';
             return null;
@@ -2991,6 +2991,7 @@ export const createSuperPilotRuntime = ({
         }
       };
       const reqBody = {
+        stream: onCaption ? true : undefined,
         model: activeModel,
         max_tokens: maxTokens,
         temperature,
@@ -3089,7 +3090,19 @@ export const createSuperPilotRuntime = ({
         console.warn(`[superpilot-planner] http=${res.status} slot=${resolvedSlot} model=${activeModel} ms=${Date.now() - reqStartMs}`);
         return null;
       }
-      const data = await res.json();
+      let data;
+      if (res.headers?.get('content-type')?.includes('text/event-stream')) {
+        const stream = await readPlannerStream(res.body, controller.signal, checkOwner, onCaption);
+        checkOwner();
+        if (stream.billing) {
+          lastUniHubBillingError = '视觉模型积分余额不足，请检查账户余额。';
+          lastUniHubPlannerError = null;
+          return null;
+        }
+        data = { choices: [{ message: { content: stream.content, tool_calls: stream.tool ? [stream.tool] : [] } }] };
+      } else {
+        data = await res.json();
+      }
       checkOwner();
       lastUniHubBillingError = null;
       lastUniHubPlannerError = null;
@@ -3124,7 +3137,7 @@ export const createSuperPilotRuntime = ({
     useThinkingPlanner = false,
     slot = null,
     textOnly = false,
-    onStreamAction = null,
+    onCaption = null,
   }) => {
     const owner = activeLoopToken;
     const ownerGen = chatGeneration;
@@ -3133,6 +3146,7 @@ export const createSuperPilotRuntime = ({
       temperature: 0.12,
       timeoutMs,
       jsonMode: true,
+      onCaption,
       useThinkingPlanner,
       slot,
       textOnly,
@@ -3152,6 +3166,7 @@ export const createSuperPilotRuntime = ({
       temperature: 0.12,
       timeoutMs,
       jsonMode: true,
+      onCaption,
       useThinkingPlanner,
       slot,
       textOnly,
@@ -3168,7 +3183,7 @@ export const createSuperPilotRuntime = ({
   const isObviousScreenActionGoal = (text) => {
     const s = String(text || '');
     if (EXIT_VOICE_RE.test(s.trim())) return false;
-    return /(打开|启动|点击|点一下|点开|点它|点那|点这|双击|右击|右键|按一下|输入|打字|填写|填入|写上|写标题|写正文|补充|追加|加上|添上|勾选|新建|创建|保存|删除|删掉|删这|删那|去掉|修改|改成|改为|换成|替换|编辑|回复|发送|转发|确认|确定|返回|后退|刷新|展开|收起|放大|缩小|切换|切到|放到前台|滚动|往下|往上|向下|向上|翻页|移动|拖动|拉到|挪到|关闭|退出|截屏|截图|看屏|识屏|圈出|标出|高亮|搜索|搜一下|访问|跳转|网址|地址栏|浏览器|笔记|备忘录|邮件|窗口|菜单|按钮|图标|输入框|编辑区|这封|这篇|这条|这个|那个|第一|第二|第三|最后|刚才|上面|下面|左边|右边|写了什么|说了什么|报错|弹窗|继续|再试|重新|第[一二三四五六七八九十\d]+行|open |launch |click |type |append |delete |remove |save\b|scroll |screenshot|window|button|menu)/i.test(s);
+    return /(屏幕|画面|桌面|看一?下这|看一?看这|显示的|哪一个控件|在哪儿设置|往[左右]滑|拖拽|单击|敲一下|粘贴|复制|清空|选中|填上|撤销|上传|下载|提交|核对一下|打开|启动|点击|点一下|点开|点它|点那|点这|双击|右击|右键|按一下|输入|打字|填写|填入|写上|写标题|写正文|补充|追加|加上|添上|勾选|新建|创建|保存|删除|删掉|删这|删那|去掉|修改|改成|改为|换成|替换|编辑|回复|发送|转发|确认|确定|返回|后退|刷新|展开|收起|放大|缩小|切换|切到|放到前台|滚动|往下|往上|向下|向上|翻页|移动|拖动|拉到|挪到|关闭|退出|截屏|截图|看屏|识屏|圈出|标出|高亮|搜索|搜一下|访问|跳转|网址|地址栏|浏览器|笔记|备忘录|邮件|窗口|菜单|按钮|图标|输入框|编辑区|这封|这篇|这条|这个|那个|第一|第二|第三|最后|刚才|上面|下面|左边|右边|写了什么|说了什么|报错|弹窗|继续|再试|重新|第[一二三四五六七八九十\d]+行|open |launch |click |type |append |delete |remove |save\b|scroll |screenshot|window|button|menu)/i.test(s);
   };
 
   const classifyIntentTextOnly = async ({ text, viaVoice = false }) => {
@@ -3297,7 +3312,7 @@ export const createSuperPilotRuntime = ({
 
     const snap = inspected || await rpcCall('pilot.inspect_screen', {
       force: true,
-      use_prewarmed: !preferTargetWindow,
+      use_prewarmed: false,
       include_jpeg_b64: true,
       include_ax: true,
       include_ocr: true,
@@ -3443,7 +3458,7 @@ export const createSuperPilotRuntime = ({
   const recallScreenMemoryWithVlm = async ({ prompt, viaVoice = false } = {}) => {
     const [recalled, current] = await Promise.all([
       rpcCall('pilot.recall_frames', { include_jpeg_b64: true, limit: 2 }).catch(() => null),
-      rpcCall('pilot.inspect_screen', { force: true, use_prewarmed: true, include_jpeg_b64: true }).catch(() => null),
+      rpcCall('pilot.inspect_screen', { force: true, use_prewarmed: false, include_jpeg_b64: true }).catch(() => null),
     ]);
     const snaps = Array.isArray(recalled?.recent_snapshots) ? recalled.recent_snapshots : [];
     const userParts = [
@@ -3615,6 +3630,8 @@ export const createSuperPilotRuntime = ({
 
   const runSkydiveClosedLoop = async ({ goal, viaVoice = false, maxSteps = 12 } = {}) => {
     const myRunToken = ++activeLoopToken;
+    const scope = inputScope.getStore();
+    scope.run = myRunToken;
     lastUniHubPlannerError = null;
     const executedHistory = [];
     let keepOcrNextStep = false;
@@ -3627,17 +3644,25 @@ export const createSuperPilotRuntime = ({
     let driverDiff = '';
     let agentTab = null;
     let visualFallback = false;
-    const readPage = (win, tab = agentTab) => readBrowserPage(win, tab, async (args) => {
+    const independentGoal = getActiveUnresolvedGoals(goal).length === 0;
+    let localEffect = null;
+    const runBrowser = async (args) => {
       const bin = discoverBskBinary({ env, platform, resourcesPath, excludedDirs: [shimDir] });
       if (!bin.found) return null;
       const { stdout } = await execFileImpl(bin.binaryPath, args, {
         env: { BSK_HOME: resolveBskHome(env), BSK_SCOPE: 'superpilot', BSK_SESSION: '', BSK_AUTO_START: '0' },
-        timeout: 4000, maxBuffer: 256 * 1024, windowsHide: true, shell: false,
+        timeout: ['status', 'cooperate'].includes(args[0]) ? 900 : 4000,
+        maxBuffer: 256 * 1024, windowsHide: true, shell: false,
+      }).catch(error => {
+        if (args[0] === 'cooperate' && /human_hold|human_active|user_active|human_takeover/i.test(
+          [error?.stdout, error?.stderr].join(' '))) return { stdout: '{"mode":"human_hold"}' };
+        throw error;
       });
       const rawOut = String(stdout || '').trim();
       const jsonStart = rawOut.search(/[{[]/);
       return JSON.parse(jsonStart >= 0 ? rawOut.slice(jsonStart) : rawOut);
-    });
+    };
+    const readPage = (win, tab = agentTab) => readBrowserPage(win, tab, runBrowser);
     let prevStepWasClick = false;
     let prevClickStalled = false;
     let prevClickSummary = '';
@@ -3648,7 +3673,6 @@ export const createSuperPilotRuntime = ({
     let prevFocusedSig = '';
     let consecutiveClickSteps = 0;
     let consecutiveNoopSteps = 0;
-    let browserRefVetoCount = 0;
     let openUrlFailCount = 0;
     const recentClickSpots = [];
     let keepHudAnnotationVisible = false;
@@ -3662,19 +3686,25 @@ export const createSuperPilotRuntime = ({
     let confirmedBlankOrNewDoc = false;
 
     try {
-      const initStatus = await rpcCall('pilot.status').catch(() => null);
+      const initStatus = await rpcCall('pilot.status', { watch_input: true }).catch(() => null);
+      if (myRunToken !== activeLoopToken) return { handled: true, completed: false };
       const currentMode = initStatus?.mode || 'smart_hybrid';
       loopMode = currentMode;
       const recovery = createHybridRecovery(currentMode, rpcCall, myRunToken, () => activeLoopToken === myRunToken);
       const initialTakeoverEpoch = Number(initStatus?.human_takeover?.epoch || 0);
       const initialInterruptEpoch = Number(initStatus?.human_takeover?.interrupt_epoch || 0);
       lastSeenInterruptEpoch = Math.max(lastSeenInterruptEpoch, initialInterruptEpoch);
+      if (['smart_hybrid', 'drive'].includes(currentMode) && initStatus?.human_takeover) {
+        scope.guard = { run: myRunToken, epoch: initialTakeoverEpoch, interrupt: initialInterruptEpoch };
+        liveInputWatch = scope.guard;
+      }
 
       // Full-duplex speech-onset hold: if user is mid-sentence speaking a barge-in correction or "停",
       // freeze screen mutations until speech finishes + 220ms drain window so we never click mid-barge-in!
       const waitIfUserSpeakingBargeIn = async () => {
-        if (!voiceSessionStartedAt || myRunToken !== activeLoopToken) return;
+        if ((!voiceSessionStartedAt && !scope.guard) || myRunToken !== activeLoopToken) return;
         let stNow = await rpcCall('pilot.status').catch(() => null);
+        if (yieldIfChanged(scope.guard, stNow)) return;
         if (Number(stNow?.human_takeover?.interrupt_epoch || 0) > initialInterruptEpoch) {
           abortAllInFlightActivity();
           return;
@@ -3708,26 +3738,13 @@ export const createSuperPilotRuntime = ({
         }
         if (step > 1) {
           const stCheck = await rpcCall('pilot.status').catch(() => null);
+          if (yieldIfChanged(scope.guard, stCheck)) break;
           if (
             stCheck?.human_takeover?.emergency_stopped
             || Number(stCheck?.human_takeover?.interrupt_epoch || 0) > initialInterruptEpoch
           ) {
             finalSummary = '已响应打断/Esc 制动，立即停止后续操作。';
             reachedDone = true;
-            break;
-          }
-          // In explicit foreground `drive` mode (where agent physically moves visible cursor), yield on human takeover;
-          // in `smart_hybrid` / `background`, casual pointer nudges during VLM thinking must NOT abort the user's task!
-          if (currentMode === 'drive' && Number(stCheck?.human_takeover?.epoch || 0) > initialTakeoverEpoch) {
-            finalSummary = '检测到你正在接管键鼠，小傻犇已自动礼让并停止前台接管步骤。';
-            reachedDone = true;
-            pushFeedItem({
-              kind: 'action',
-              role: 'assistant',
-              lane: '人机鼠标自动礼让',
-              ok: true,
-              text: finalSummary,
-            });
             break;
           }
         }
@@ -3738,7 +3755,7 @@ export const createSuperPilotRuntime = ({
         const textOnlyPlannerActive = Boolean(cachedAuthorizedPlanner && !cachedAuthorizedPlanner.supportsImage);
         const snap = await inspectForPlan({
           force: true,
-          use_prewarmed: false,
+          use_prewarmed: viaVoice && step === 1 && !textOnlyPlannerActive,
           planner_history: trajectory.history(),
           include_jpeg_b64: true,
           include_ax: true,
@@ -3777,9 +3794,16 @@ export const createSuperPilotRuntime = ({
         if (activeTargetOwner && !isSelfOrProtectedIDE(activeTargetOwner, '')) {
           lastTargetAppName = activeTargetOwner;
         }
-        const page = !visualFallback && !['guide', 'dry_run'].includes(currentMode) ? await readPage(targetWin) : null;
+        let page = !visualFallback && !['guide', 'dry_run'].includes(currentMode)
+          ? await readActionablePage(targetWin, agentTab, runBrowser) : null;
+        if (page?.held) {
+          finalSummary = '检测到你在操作，我先等你。';
+          showAgentSubtitle(finalSummary);
+          pushFeedItem({ kind: 'action', role: 'assistant', ok: false, text: finalSummary });
+          break;
+        }
         if (myRunToken !== activeLoopToken) break;
-        if (!page && agentTab && (!targetWin || (await readPage(targetWin, null))?.tab !== agentTab)) {
+        if (!page && agentTab) {
           finalSummary = '后台标签页暂时无法读取，已停止操作，以免误触其他窗口。';
           break;
         }
@@ -3959,12 +3983,20 @@ export const createSuperPilotRuntime = ({
         );
 
         const tPlan0 = Date.now();
+        let captionMs = null;
+        const onCaption = (label) => {
+          if (myRunToken !== activeLoopToken) return;
+          captionMs ??= Date.now() - tPlan0;
+          showAgentSubtitle('第 ' + step + ' 步 ' + label,
+            { tone: 'thinking', ttlMs: 3600 });
+        };
         let rawPlan = continuation ? null : await callUniHubMultimodalJson({
           systemPrompt: systemPromptText,
           userParts: userPromptParts,
           history,
           maxTokens: step === 1 ? 760 : 560,
           timeoutMs: 22_000,
+          onCaption,
           useThinkingPlanner: useSystem2Thinking,
         });
         const planMs = Date.now() - tPlan0;
@@ -3979,13 +4011,14 @@ export const createSuperPilotRuntime = ({
             history,
             maxTokens: 480,
             timeoutMs: 22_000,
+            onCaption,
             useThinkingPlanner: useSystem2Thinking,
           });
           if (myRunToken !== activeLoopToken) break;
           plan = extractJsonFromText(rawPlan);
         }
         if (!plan || typeof plan !== 'object') break;
-        console.info(`[superpilot-loop] step=${step} inspect_ms=${inspectMs} plan_ms=${planMs} s2=${useSystem2Thinking} model=${lastPlannerModelUsed} intent=${String(plan.intent || '')} done=${Boolean(plan.done)} acts=${Array.isArray(plan.actions) ? plan.actions.map((a) => a?.type).join(',') : 'none'}`);
+        console.info(`[superpilot-loop] step=${step} inspect_ms=${inspectMs} prewarmed=${Boolean(snap.prewarmed)} ax_cache=${Boolean(snap.ax_cache_hit)} plan_ms=${planMs} caption_ms=${captionMs ?? '-'} s2=${useSystem2Thinking} model=${lastPlannerModelUsed} intent=${String(plan.intent || '')} done=${Boolean(plan.done)} acts=${Array.isArray(plan.actions) ? plan.actions.map((a) => a?.type).join(',') : 'none'}`);
 
         prevExpectedChange = typeof plan.expected_change === 'string' ? plan.expected_change.trim().slice(0, 60) : '';
         const plannerModelThisTurn = lastPlannerModelUsed;
@@ -4081,6 +4114,20 @@ export const createSuperPilotRuntime = ({
           return readyForInput(end, field);
         };
 
+        const recordEffect = (type, result, field, text) => {
+          localEffect = null;
+          if (!independentGoal || !result?.ok || rawActions.length !== 1 || usingBgTarget || page || agentTab) return;
+          const sheet = snap.focused_sheets === 1 && snap.surfaces?.length === 1
+            && snap.surfaces[0].role === 'AXSheet' && ['press', 'click'].includes(type)
+            ? snap.surfaces[0].title : null;
+          const editors = axElements.filter(el => text && field && el.editable && el.value_exact
+            && el.value !== text && ['x', 'y', 'w', 'h'].every(k => field[k] === el[k]));
+          const editor = editors.length === 1 && editors[0];
+          if (sheet || editor) {
+            localEffect = { pid: targetWin.pid, id: targetWin.window_id, title: targetWin.window_title,
+              sheet, field: editor, text: editor && text };
+          }
+        };
         const typeTextPreservingNewlines = async (rawText, { trailingEnter = false, field } = {}) => {
           const commands = [];
           for (const [index, line] of String(rawText).split(/\r?\n|↵/).entries()) {
@@ -4093,6 +4140,7 @@ export const createSuperPilotRuntime = ({
             if (rep && !(await readyForInput(rep, field))) return null;
             rep = await executeNormalized({ commands: [cmd], deterministic_only: true });
           }
+          if (!trailingEnter && commands.length === 1) recordEffect('type', rep?.outcomes?.[0], field, rawText);
           return rep;
         };
 
@@ -4277,6 +4325,7 @@ export const createSuperPilotRuntime = ({
             break;
           }
 
+          localEffect = null;
           if (actType === 'local_tool') {
             const tool = allowLocalTool && rawActions.length === 1 && requestedTool(act.tool, goal, wins);
             if (!tool || (tool.owner && isSelfOrProtectedIDE(tool.owner, goal))) {
@@ -4299,26 +4348,105 @@ export const createSuperPilotRuntime = ({
               lane: 'SafetyGate', text: '是否允许' + clean + '？仅批准本次操作，30 秒内有效。' });
             return { handled: true, ignoredAmbient: false };
           }
-          if (actType.startsWith('web_')) {
-            const cmd = await checkedBrowserCommand({ ...act, type: actType }, page, () => readPage(targetWin));
+          // Review the observed target, even if the model calls it a harmless step.
+          const observed = somTargets.find(t => t.id === Number(act.target_id ?? act.som_id ?? act.ax_id));
+          const row = page?.refs.get(act.ref_id || act.ref);
+          const label = row?.label || observed?.label || act.menu || act.target_desc || stepLabel;
+          const risky = /(?:发送|发邮件|提交|付款|支付|下单|移到废纸篓|移入回收站|删除|永久移除|清空全部|\b(?:send|submit|pay|purchase|delete|trash)\b)/i;
+          const clicks = ['click', 'double_click', 'triple_click', 'modifier_click', 'click_menu', 'web_click'].includes(actType);
+          const confirms = ['press', 'web_press'].includes(actType) && /(?:enter|return)$/i.test(String(act.keys || act.key));
+          if (act.press_enter && (risky.test(goal) || risky.test(stepLabel) || risky.test(label))) act.press_enter = false;
+          if (!['guide', 'dry_run'].includes(currentMode) && (clicks || confirms)
+              && (risky.test(label) || risky.test(stepLabel) || ((confirms || !observed && !row) && risky.test(goal)))) {
+            const summary = activeTargetOwner + ' · ' + (confirms ? '按回车确认「' + String(label).slice(0, 40) + '」' : '点击「' + String(label).slice(0, 45) + '」');
+            const accepted = await confirmPlannerAction(summary, myRunToken);
+            if (!accepted || myRunToken !== activeLoopToken) {
+              finalSummary = '已取消这次操作。';
+              stoppedLoopEarly = true;
+              break;
+            }
+            // DOM actions run checkedBrowserCommand below. For desktop actions
+            // demand the same foreground window and a stable, unique target.
+            if (!page) {
+              const check = await inspectForPlan({ force: true, use_prewarmed: false, force_fresh_ax: true,
+                include_jpeg_b64: true, include_som: true, include_ax: true, prefer_target_window: true }).catch(() => null);
+              const sameTarget = observed?.label && check?.som_targets?.filter(t => t.label === observed.label
+                && t.role === observed.role && t.cx === observed.cx && t.cy === observed.cy
+                && t.w === observed.w && t.h === observed.h && t.enabled !== false && !t.masked).length === 1;
+              if (myRunToken !== activeLoopToken || !freshGoalFrame(snap, check)
+                  || check.foreground_confirmed !== true || check.using_background_target !== false
+                  || check.outcome.masked_windows !== 0 || check.frontmost_window?.window_id !== targetWin.window_id
+                  || check.frontmost_window?.window_title !== targetWin.window_title
+                  || check.frontmost_window?.pid !== targetWin.pid || check.frontmost_window?.masked !== false
+                  || (clicks && actType !== 'click_menu' ? !sameTarget : snap.jpeg_b64 !== check.jpeg_b64)) {
+                finalSummary = '确认时窗口或控件已变化，请重新发起操作。';
+                stoppedLoopEarly = true;
+                break;
+              }
+            }
+          }
+          const mapped = !agentTab && !usingBgTarget && matchingWebClick(act, somTargets, page);
+          if (actType.startsWith('web_') || mapped) {
+            const web = mapped || { ...act, type: actType };
+            const cmd = await checkedBrowserCommand(web, page, () => readPage(targetWin));
             if (myRunToken !== activeLoopToken) break;
             reobserve = true;
             if (!cmd) {
+              if (!page) {
+                finalSummary = '没有可用的网页引用，已停止，避免误点。';
+                stoppedLoopEarly = true;
+                break;
+              }
               executedHistory.push(`${step}.无效网页引用或参数，请重新观察`);
               break;
             }
             const rep = await executeNormalized({ commands: [cmd], deterministic_only: true });
             const out = rep?.outcomes?.[0];
             console.info(`[superpilot-act] step=${step} type=${actType} ok=${Boolean(out?.ok)} detail=${String(out?.detail || '').slice(0, 80)}`);
-            if (!out?.ok && !canRetryBrowserVisually(out, snap)) {
+            if (out?.detail === 'browser_human_hold') {
+              finalSummary = '检测到你在操作，我先等你。';
+              showAgentSubtitle(finalSummary);
+              stoppedLoopEarly = true;
+              break;
+            }
+            if (!out?.ok && (agentTab || !canRetryBrowserVisually(out, snap))) {
               finalSummary = '网页操作结果无法确认，已停止，避免重复执行。';
               stoppedLoopEarly = true;
               break;
             }
-            if (out?.ok && actType === 'web_click') consecutiveClickSteps += 1;
+            if (!out.ok && web.type === 'web_click' && !risky.test(label) && !risky.test(stepLabel)
+                && !risky.test(goal) && !isSelfOrProtectedIDE(activeTargetOwner, goal)) {
+              const fresh = await inspectForPlan({ force: true, use_prewarmed: false, force_fresh_ax: true,
+                include_jpeg_b64: true, include_som: true, include_driver: true, include_ax: true,
+                prefer_target_window: true }).catch(() => null);
+              const native = retryBrowserButton(web, page, snap, fresh, out);
+              if (myRunToken !== activeLoopToken) break;
+              if (native && await checkedBrowserCommand(web, page, () => readPage(fresh.frontmost_window))) {
+                if (myRunToken !== activeLoopToken) break;
+                page = null;
+                pendingBatch = null;
+                visualFallback = true;
+                const result = await executeNormalized({ commands: [native], deterministic_only: true });
+                if (!result?.outcomes?.[0]?.ok) {
+                  finalSummary = '无法确认控件操作结果，已暂停，避免重复执行。';
+                  stoppedLoopEarly = true;
+                  break;
+                }
+                mutatedUiThisTurn = true;
+                consecutiveClickSteps += 1;
+                executedHistory.push(step + '.web_click(AX ok)');
+                pushFeedItem({ kind: 'action', role: 'assistant', lane: '网页控件 AX', ok: true, text: stepLabel });
+                break;
+              }
+            }
+            if (out?.ok && web.type === 'web_click') consecutiveClickSteps += 1;
             else consecutiveClickSteps = 0;
             mutatedUiThisTurn = out.ok;
             visualFallback = !out.ok;
+            if (!out.ok) {
+              page = null;
+              pendingBatch = null;
+            }
             executedHistory.push(`${step}.${actType}(${out.ok ? 'ok' : 'guard failed, inspect visually'})`);
             pushFeedItem({ kind: 'action', role: 'assistant', lane: LANE_LABELS.browser_skill_dom, ok: out.ok, text: stepLabel });
             break;
@@ -4336,21 +4464,9 @@ export const createSuperPilotRuntime = ({
             showAgentSubtitle(`第 ${step} 步：${stepLabel}`, { tone: 'thinking', subtext: subHint, ttlMs: 4200 });
           }
           if (page && requiresBrowserRef(actType)) {
-            const isForegroundSameBrowserWindow =
-              agentTab == null
-              && !usingBgTarget
-              && Boolean(targetWin?.window_id)
-              && targetWin?.window_id === snap?.frontmost_window?.window_id;
-            browserRefVetoCount += 1;
-            if (isForegroundSameBrowserWindow && browserRefVetoCount >= 2) {
-              console.info(`[superpilot-act] step=${step} type=${actType} fallback=foreground_visual_after_ref_veto`);
-              visualFallback = true;
-            } else {
-              console.info(`[superpilot-act] step=${step} type=${actType} veto=requires_browser_ref count=${browserRefVetoCount}`);
-              reobserve = true;
-              executedHistory.push(`${step}.网页须从当前引用表选择 @eN`);
-              break;
-            }
+            reobserve = true;
+            executedHistory.push('网页须从当前引用表选择 @eN，不能使用桌面坐标');
+            break;
           }
           const resolvedPt = resolveSomTargetOrPoint(act, somTargets, axElements, capW, capH, capX, capY, imageSize);
           if (!resolvedPt) {
@@ -4584,6 +4700,7 @@ export const createSuperPilotRuntime = ({
             reobserve = true;
             if (out?.ok) {
               mutatedUiThisTurn = true;
+              recordEffect(actType, out, somTarget, !act.press_enter && (act.text || act.value));
               pendingBatch = speculate(rawActions, somTargets, targetWin, snap.outcome?.stored?.frame_id);
               const observation = extractJsonFromText(out.detail);
               driverDiff = observation?.diff || JSON.stringify(observation?.counts || {});
@@ -4978,7 +5095,7 @@ export const createSuperPilotRuntime = ({
               if (rep?.blocked_approval_ticket) {
                 const ticketId = rep.blocked_approval_ticket;
                 const approvalNote = (rep?.notifications || []).find((n) => n?.event === 'approval_required');
-                rememberProposal(ticketId, { execParams: { commands: [dslCmd], deterministic_only: true }, clean: displayLabel });
+                rememberProposal(ticketId, { execParams: { commands: [dslCmd], deterministic_only: true }, clean: displayLabel, summary: approvalNote?.summary });
                 pushFeedItem({
                   kind: 'approval',
                   role: 'assistant',
@@ -4990,6 +5107,7 @@ export const createSuperPilotRuntime = ({
                 return { handled: true, ignoredAmbient: false };
               }
               const out = rep?.outcomes?.[0];
+              recordEffect(actType, out);
               const outDetail = String(out?.detail || '');
               if (
                 !out?.ok
@@ -5167,12 +5285,18 @@ export const createSuperPilotRuntime = ({
           const requiredTab = agentTab || page?.tab;
           const fresh = requiredTab ? null : await inspectForPlan({
             force: true, use_prewarmed: false, include_jpeg_b64: true, include_ax: true,
+            force_fresh_ax: true, verify_sheet: Boolean(localEffect?.sheet),
             include_som: true, include_ocr: true, prefer_target_window: true,
           }).catch(() => null);
           const freshPage = requiredTab ? await readPage(targetWin, requiredTab) : null;
           if (myRunToken !== activeLoopToken) break;
           const scoped = requiredTab ? freshPage?.tab === requiredTab : freshGoalFrame(snap, fresh);
-          const verified = scoped && await verifyObservedGoal(buildVerificationGoal(goal), fresh, freshPage, requiredTab);
+          const verificationGoal = buildVerificationGoal(goal);
+          const local = scoped && !requiredTab && independentGoal && verificationGoal === goal
+            && localGoalProof(goal, snap, fresh, localEffect);
+          const verifyStarted = Date.now();
+          const verified = local || (scoped && await verifyObservedGoal(verificationGoal, fresh, freshPage, requiredTab));
+          console.info(`[superpilot-loop] verification=${local ? 'local' : scoped ? 'remote' : 'unscoped'} verdict_ms=${Date.now() - verifyStarted} ok=${Boolean(verified)}`);
           if (myRunToken !== activeLoopToken) break;
           if (!verified) {
             // If this turn ALSO executed a UI mutation (e.g. model bundled click + done:true in one step),
@@ -5244,6 +5368,8 @@ export const createSuperPilotRuntime = ({
     } finally {
       if (myRunToken === activeLoopToken) {
         activeLoopStepText = '';
+        if (liveInputWatch === scope.guard) liveInputWatch = null;
+        void rpcCall('pilot.status', { watch_input: false }).catch(() => null);
         if (!keepHudAnnotationVisible && loopMode !== 'guide') {
           setTimeout(() => {
             if (myRunToken === activeLoopToken) {
@@ -5465,6 +5591,37 @@ export const createSuperPilotRuntime = ({
     }
   };
 
+  let lesson = null;
+  const teachStep = async (question, viaVoice, generation, previous) => {
+    const step = previous ? previous.step + 1 : 1;
+    const task = previous?.task || question;
+    const queryText = '只教学，不执行。用户想知道「' + task + '」。根据当前画面，定位第 ' + step
+      + ' 步应操作的可见控件，reply 只描述这一步，不声称已完成。'
+      + (previous ? '上一步指向「' + previous.label + '」，先核对画面再继续。' : '');
+    const grounded = await locateElementOnScreenWithVlm({ queryText });
+    if (generation !== chatGeneration) return;
+    const found = grounded?.found && !grounded.usingBackgroundTarget
+      && Number.isFinite(grounded.cx) && Number.isFinite(grounded.cy)
+      && grounded.cx > 0 && grounded.cy > 0 && grounded.cx <= grounded.screenW && grounded.cy <= grounded.screenH;
+    let text = '当前画面里没找到对应控件。请切到要操作的窗口，再问我一次。';
+    if (found) {
+      const { cx, cy, label, radius, screenW, screenH } = grounded;
+      const x1 = cx + (cx > screenW / 2 ? -1 : 1) * Math.min(120, screenW / 3);
+      const y1 = cy + (cy > screenH / 2 ? -1 : 1) * Math.min(84, screenH / 3);
+      const ttl_ms = 12000;
+      await Promise.all([
+        rpcCall('pilot.hud_draw', { op: 'circle', x: cx, y: cy, radius, label, ttl_ms }),
+        rpcCall('pilot.hud_draw', { op: 'arrow', x1, y1, x2: cx, y2: cy, ttl_ms }),
+      ]).catch(() => null);
+      if (generation !== chatGeneration) return;
+      text = '第 ' + step + ' 步 ' + (grounded.reply || '请点击「' + label + '」。');
+      lesson = { step, task, label, until: Date.now() + 90_000 };
+    }
+    recordConversationTurn('assistant', text);
+    pushFeedItem({ kind: 'action', role: 'assistant', lane: '画笔教学', ok: Boolean(found), text });
+    void maybeSpeakReply(text, { viaVoice, subtext: found ? '操作后说“下一步”继续' : '' });
+  };
+
   const sendChat = async ({ text = '', attachScreen = true, viaVoice = false, async: asyncExecution = false } = {}) => {
     const rawClean = String(text || '').trim();
     let clean = viaVoice ? cleanSpokenCorrections(rawClean) : rawClean;
@@ -5595,6 +5752,8 @@ export const createSuperPilotRuntime = ({
 
     const lower = clean.toLowerCase();
 
+    if (stopping) lesson = null;
+
     // 0a. Instant voice/text Stop & Cancel ("停", "停止", "别动", "算了", "取消")
     if (stopping) {
       const ack = await requestStop();
@@ -5661,6 +5820,18 @@ export const createSuperPilotRuntime = ({
         text: endMsg,
       });
       void maybeSpeakReply('已退出输入模式。', { viaVoice });
+      return getStatus();
+    }
+
+    // Teaching runs outside the planner and every deterministic write path.
+    const previousLesson = lesson?.until > Date.now() && /^(?:继续教学|下一步|然后呢)[。？?！!]*$/.test(clean) ? lesson : null;
+    lesson = null;
+    const asksForGuide = /^(?:请|麻烦|能不能|可以|你能|帮我|告诉我|我想知道|请问|小[傻美]犇[，, ]*)*(?:教我|指导我|演示一下|怎么操作|在哪里设置|在哪儿设置|如何操作|怎么(?:打开|设置|修改|点击|添加|切换|导出|使用|删除|提交)|如何(?:打开|设置|修改|添加|切换|导出|使用|删除|提交))/.test(clean)
+      || /^(?!.*(?:输入|写入|填写|键入|复制|粘贴|搜索|发送|帮我点|替我点|[「“"])).{1,40}(?:怎么操作|怎么设置|在哪里设置|在哪儿设置)[呢啊呀？?！!。]*$/.test(clean);
+    if (previousLesson || asksForGuide) {
+      if (lastVoiceTurn?.generation === generation) lastVoiceTurn.resolved = true;
+      if (activeGoalContext?.generation === generation) activeGoalContext = null;
+      await teachStep(clean, viaVoice, generation, previousLesson);
       return getStatus();
     }
 
@@ -6043,7 +6214,7 @@ export const createSuperPilotRuntime = ({
       if (report?.blocked_approval_ticket) {
         const ticketId = report.blocked_approval_ticket;
         const approvalNote = (report?.notifications || []).find((n) => n?.event === 'approval_required');
-        rememberProposal(ticketId, { execParams, clean });
+        rememberProposal(ticketId, { execParams, clean, summary: approvalNote?.summary });
         pushFeedItem({
           kind: 'approval',
           role: 'assistant',
@@ -6114,15 +6285,9 @@ export const createSuperPilotRuntime = ({
         const isCreateGoal = /(新建|创建|写篇|建个|记个).*(?:笔记|文章|文档|页面)/.test(clean);
         const budget = stepBudget(compoundOrReasoning, isCreateGoal || /\b(?:create|new) (?:a )?(?:note|document)\b/i.test(clean));
         const runLoopAndFinalize = async () => {
-          // Three-slot fast path: for non-obvious/ambiguous turns without screen attachment, run
-          // text-only `intentModel` in parallel with metadata pre-warm so QA/chat/cancel turns
-          // return in ~0.5s with zero image upload or visual model calls.
-          if (!attachScreen && !isEarlyDslLine && !isObviousScreenActionGoal(clean) && !isEnterpriseMode({ env })) {
-            const prewarm = rpcCall('pilot.inspect_screen', {
-              force: false,
-              include_jpeg_b64: false,
-              prefer_target_window: true,
-            }).catch(() => null);
+          // A pending computer goal needs the live screen, even for a short correction.
+          if (!attachScreen && !isEarlyDslLine && !isObviousScreenActionGoal(clean)
+              && !getActiveUnresolvedGoals(clean).length && !isEnterpriseMode({ env })) {
             const routed = await classifyIntentTextOnly({ text: clean, viaVoice });
             if (generation !== chatGeneration) {
               if (!lastPreemptWasStop && !stitchedVoiceGenerations.has(generation) && !INSTANT_STOP_RE.test(clean)) {
@@ -6185,20 +6350,13 @@ export const createSuperPilotRuntime = ({
               void maybeSpeakReply(routed.reply, { viaVoice });
               return;
             }
-            await prewarm;
-            if (generation !== chatGeneration) {
-              if (!lastPreemptWasStop && !stitchedVoiceGenerations.has(generation) && !INSTANT_STOP_RE.test(clean)) {
-                recordUnresolvedGoal(clean, '尚未执行即被新指令打断');
-              }
-              return;
-            }
           }
 
           if (viaVoice && !INSTANT_STOP_RE.test(clean)) {
             const ackText = mascotPersona === 'female' ? '好呀，我看一下。' : '好的，我看一下。';
             void maybeSpeakReply(ackText, { viaVoice: true, cacheKey: `ack:${mascotPersona}` });
           }
-          const loopRes = await runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: budget });
+          const loopRes = await inputScope.run({}, () => runSkydiveClosedLoop({ goal: clean, viaVoice, maxSteps: budget }));
           if (activeGoalContext?.generation === generation) {
             activeGoalContext = null;
           }
@@ -6343,6 +6501,13 @@ export const createSuperPilotRuntime = ({
       return getStatus();
     }
     const card = feedItems.find((item) => item.ticketId === ticketId);
+    closeReview(pending);
+    if (pending.decide) {
+      pendingApprovals.delete(ticketId);
+      if (card) card.approvalState = approve === true ? 'approved' : 'rejected';
+      pending.decide(approve === true && pending.runId === activeLoopToken);
+      return getStatus();
+    }
     if (approve !== true) {
       pendingApprovals.delete(ticketId);
       if (card) card.approvalState = 'rejected';
@@ -6974,13 +7139,17 @@ export const createSuperPilotRuntime = ({
   const ensureMascotBackgroundLoop = () => {
     if (!mascotLoopTimer) {
       mascotLoopTimer = setInterval(async () => {
-        if (mascotSyncBusy || !daemonChild) return;
+        if (mascotSyncBusy || (!daemonChild && !liveInputWatch && !pendingApprovals.size)) return;
         mascotSyncBusy = true;
         try {
           const drained = await rpcCall('pilot.drain_mascot_actions').catch(() => null);
           const actions = Array.isArray(drained?.actions) ? drained.actions : [];
           for (const act of actions) {
-            if (act === 'toggle_voice') {
+            const review = /^review:(yes|no):([a-f0-9]{32})$/.exec(act);
+            if (review) {
+              const entry = [...pendingApprovals].find(([, pending]) => pending.nonce === review[2]);
+              if (entry) void resolveApproval({ ticketId: entry[0], approve: review[1] === 'yes' }).catch(() => null);
+            } else if (act === 'toggle_voice') {
               const st = await rpcCall('pilot.status').catch(() => null);
               const currentlyOn = Boolean(st?.live_streams?.microphone_active);
               await setVoiceSession({ active: !currentlyOn, triggeredFromMascot: true });
@@ -7010,7 +7179,9 @@ export const createSuperPilotRuntime = ({
             }
           }
 
-          const st = await rpcCall('pilot.status').catch(() => null);
+          const watch = liveInputWatch;
+          const st = await rpcCall('pilot.status', watch ? { watch_input: !pendingApprovals.size } : {}).catch(() => null);
+          yieldIfChanged(watch, st);
           if (st?.paused_reason && voiceSessionStartedAt) {
             abortAllInFlightActivity();
             voiceSessionStartedAt = 0;
@@ -7027,6 +7198,7 @@ export const createSuperPilotRuntime = ({
           const curIntEpoch = Number(st?.human_takeover?.interrupt_epoch || 0);
           if (curIntEpoch > lastSeenInterruptEpoch) {
             lastSeenInterruptEpoch = curIntEpoch;
+            expireProposals();
             if (activeLoopStepText || inFlightAborts.size > 0) {
               abortAllInFlightActivity();
               pushFeedItem({
@@ -7155,6 +7327,7 @@ export const createSuperPilotRuntime = ({
     stitchedVoiceGenerations.clear();
     lastVoiceTurn = null;
     lastGroundedTarget = null;
+    lesson = null;
     void rpcCall('pilot.clear_memory').catch(() => null);
   };
 

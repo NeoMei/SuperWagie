@@ -120,3 +120,108 @@ export const createStreamingActionParser = () => {
     },
   };
 };
+
+// Only public, top-level planner labels are captions. Nested tool arguments,
+// JSON embedded in a quoted string and provider reasoning deltas stay private.
+export const createCaptionParser = (display, now = Date.now) => {
+  let depth = 0;
+  let quoted = false;
+  let escaped = false;
+  let token = '';
+  let key = '';
+  let previous = '';
+  let last = '';
+  let lastAt = -Infinity;
+  let hasLabel = false;
+  const publish = (complete) => {
+    if (!key || (key !== 'step_label' && (key !== 'thought' || hasLabel))) return;
+    if (!complete && (escaped || now() - lastAt < 90)) return;
+    let value;
+    try { value = JSON.parse('"' + token + '"').trim().slice(0, 80); } catch { return; }
+    if (!value || value === last || (!complete && value.length < 4)) return;
+    if (key === 'step_label') hasLabel = true;
+    lastAt = now();
+    last = value;
+    display(value);
+  };
+  return (piece) => {
+    for (const ch of piece) {
+      if (quoted) {
+        if (!escaped && ch === '"') {
+          if (depth === 1) {
+            if (previous === ':') {
+              publish(true);
+              key = '';
+            } else key = token;
+          }
+          previous = '"';
+          quoted = false;
+        } else {
+          if (token.length < 512) token += ch;
+          escaped = !escaped && ch === '\\';
+        }
+        continue;
+      }
+      if (/\s/.test(ch)) continue;
+      if (ch === '"') {
+        quoted = true;
+        token = '';
+        escaped = false;
+        continue;
+      }
+      if (ch === '{' || ch === '[') { depth++; key = ''; }
+      if (ch === '}' || ch === ']') depth--;
+      previous = ch;
+    }
+    if (quoted && depth === 1 && previous === ':') publish(false);
+  };
+};
+
+export const readPlannerStream = async (body, signal, checkOwner, onCaption) => {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const caption = onCaption && createCaptionParser(onCaption);
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener('abort', cancel, { once: true });
+  let buffer = '';
+  const parser = createStreamingActionParser();
+  let tool = null;
+  // Retain the compact protocol and consume its text only. All writes must
+  // go through the completed plan and normal action checks.
+  const finish = () => ({ content: parser.flush().fullText, tool });
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      checkOwner();
+      buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      for (const line of lines) {
+        if (!line.trimStart().startsWith('data:')) continue;
+        const payload = line.trimStart().slice(5).trim();
+        if (!payload) continue;
+        if (payload === '[DONE]') return finish();
+        const event = JSON.parse(payload);
+        if (event.error) {
+          if (Number(event.error.status ?? event.error.code ?? event.status) === 402) return { billing: true };
+          throw new Error('Planner stream error');
+        }
+        const delta = event.choices?.[0]?.delta;
+        const part = delta?.tool_calls?.[0];
+        if (part?.function && !part.index) {
+          tool ??= { type: 'function', function: { name: '', arguments: '' } };
+          tool.function.name += part.function.name || '';
+          tool.function.arguments += part.function.arguments || '';
+        }
+        if (typeof delta?.content === 'string') {
+          parser.push(delta.content);
+          caption?.(delta.content);
+        }
+      }
+      if (done) return finish();
+    }
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    cancel();
+  }
+};

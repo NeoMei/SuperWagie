@@ -2,9 +2,9 @@ import { EventEmitter } from 'node:events';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, it } from 'vitest';
-import { assertGoal } from './superpilot-assert.js';
-import { cleanSpokenCorrections, createSuperPilotRuntime, extractContextualForegroundIntent, extractPointingTargetProbe, hasComputerDirectedSignal, isUnrequestedDestructiveAction } from './superpilot-runtime.js';
+import { expect, it, vi } from 'vitest';
+import { assertGoal, localGoalProof } from './superpilot-assert.js';
+import { speechClauses, cleanSpokenCorrections, createSuperPilotRuntime, extractContextualForegroundIntent, extractPointingTargetProbe, hasComputerDirectedSignal, isUnrequestedDestructiveAction } from './superpilot-runtime.js';
 
 const win = { pid: 20, window_id: 3, owner_name: 'Editor', masked: false };
 const frame = (id, targets = []) => ({
@@ -19,6 +19,10 @@ const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecu
   const bin = path.join(dir, 'superpilot');
   writeFileSync(bin, '');
   chmodSync(bin, 0o700);
+  if (overrides.env?.OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR === 'fixture') {
+    overrides.env.OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR = dir;
+    writeFileSync(path.join(dir, 'bsk'), '', { mode: 0o700 });
+  }
   const calls = [];
   const requests = [];
   const actions = [];
@@ -27,6 +31,8 @@ const simulate = async ({ plans, frames, verdict, mode = 'smart_hybrid', onExecu
   let turns = 0;
   let connected = true;
   const reply = ({ method, params }) => {
+    const override = overrides.observeRpc?.(method, params);
+    if (override !== undefined) return override;
     if (method === 'pilot.approve') {
       calls.push('approval');
       return { approved: true };
@@ -631,9 +637,10 @@ it('does not hijack GUI form/search submission phrases containing 提交 into co
   let turns = 0;
   let connected = true;
   const frames = [
-    frame(1, [{ id: 4, label: '提交审核', role: 'AXButton', cx: 240, cy: 180, nx: 240, ny: 180 }]),
-    frame(2, [{ id: 9, label: '审核已受理', role: 'AXStaticText', cx: 240, cy: 180, nx: 240, ny: 180 }]),
+    foreground(1, { som_targets: [{ id: 4, label: '提交审核', role: 'AXButton', cx: 240, cy: 180, nx: 240, ny: 180 }] }),
+    foreground(2, { som_targets: [{ id: 4, label: '提交审核', role: 'AXButton', cx: 240, cy: 180 }] }),
     frame(3, [{ id: 9, label: '审核已受理', role: 'AXStaticText', cx: 240, cy: 180, nx: 240, ny: 180 }]),
+    frame(4, [{ id: 9, label: '审核已受理', role: 'AXStaticText', cx: 240, cy: 180, nx: 240, ny: 180 }]),
   ];
   const plans = [
     { intent: 'execute', done: false, thought: '点击提交审核按钮', actions: [{ type: 'click', target_id: 4 }] },
@@ -683,7 +690,11 @@ it('does not hijack GUI form/search submission phrases containing 提交 into co
     },
   });
   try {
-    const guiRes = await runtime.sendChat({ text: '点击页面上的提交审核按钮并按回车提交', attachScreen: false });
+    const task = runtime.sendChat({ text: '点击页面上的提交审核按钮并按回车提交', attachScreen: false });
+    const ticket = await waitForReview(runtime);
+    expect(executed).toHaveLength(0);
+    await runtime.resolveApproval({ ticketId: ticket, approve: true });
+    const guiRes = await task;
     expect(delegated).toHaveLength(0);
     expect(executed.some((c) => c.startsWith('click '))).toBe(true);
     expect(guiRes.feed.at(-1).kind).not.toBe('workspace');
@@ -1288,4 +1299,278 @@ it('draws expressive heart/path overlays without browser-ref veto and reopens pr
       expect(hudDraws().some((d) => d.op === 'subtitle' && d.text.includes('已经帮你画好啦'))).toBe(true);
     },
   });
+});
+
+const foreground = (id, changes) => {
+  const window = { ...win, width: 900, height: 600, window_title: 'Note' };
+  const snap = frame(id);
+  return { ...snap, foreground_confirmed: true, using_background_target: false, frontmost_window: window,
+    target_window: window, outcome: { ...snap.outcome, masked_windows: 0 }, surfaces: [], ax_cache_hit: false, ...changes };
+};
+
+it('reuses speech pixels only on the first planning read and proves exact foreground app without a second model', async () => {
+  const reads = [];
+  const result = await simulate({
+    plans: [done], frames: [foreground(1), foreground(2)],
+    overrides: { observeRpc(method, params) { if (method === 'pilot.inspect_screen') reads.push(params); } },
+    exercise: async (runtime, calls) => {
+      const status = await runtime.sendChat({ text: '打开Editor', viaVoice: true });
+      return { feed: status.feed, models: calls.filter(c => Array.isArray(c) && c[0] !== 'hud_draw') };
+    },
+  });
+  expect(result.feed.at(-1).ok).toBe(true);
+  expect(result.models).toHaveLength(1);
+  expect(reads.map(r => r.use_prewarmed)).toEqual([true, false]);
+  expect(reads[1].force_fresh_ax).toBe(true);
+});
+
+it('requires a changed exact value in a unique matching focused editor or positive sheet evidence', () => {
+  const field = { role: 'AXTextArea', value: '甲乙', value_exact: true, focused: true, editable: true, x: 20, y: 30, w: 200, h: 80 };
+  const effect = { text: '甲乙', field: { ...field, value: '' }, pid: 20, id: 3 };
+  const proof = (change, receipt = effect) => localGoalProof('输入「甲乙」', foreground(2),
+    foreground(3, { ax_elements: [field], ...change }), receipt);
+  expect(proof({})).toBe(true);
+  expect(proof({}, null)).toBe(false);
+  expect(proof({}, { ...effect, field })).toBe(false);
+  const rich = { ...field, role: 'AXEditableArea' };
+  expect(proof({ ax_elements: [rich] }, { ...effect, field: { ...rich, value: '' } })).toBe(true);
+  for (const change of [{ prewarmed: true }, { ax_cache_hit: true }, { ax_elements: [field, field] },
+    { foreground_confirmed: false }, { using_background_target: true }, { surfaces: [{}] },
+    ...[{ x: 60 }, { focused: false }, { value: '甲' }, { value_exact: false }, { subrole: 'AXSecureTextField' }]
+      .map(edit => ({ ax_elements: [{ ...field, ...edit }] }))]) expect(proof(change)).toBe(false);
+  const sheet = (focused_sheets) => localGoalProof('关闭「导出」弹窗', foreground(1), foreground(2,
+    { focused_sheets, ax_elements: [field] }), { pid: 20, id: 3, sheet: '导出', title: 'Note' });
+  expect(sheet(0)).toBe(true);
+  expect(sheet(null)).toBe(false);
+  expect(sheet(1)).toBe(false);
+  expect(localGoalProof('打开Editor并保存', foreground(1), foreground(2))).toBe(false);
+});
+
+it('skips text routing on an explicit screen question and a follow-up to an unfinished goal', async () => {
+  const prompts = [];
+  await simulate({
+    frames: [frame(1), frame(2), frame(3), frame(4)],
+    overrides: { fetchImpl: async (_, opts) => {
+      if (opts.method === 'GET') return Response.json({ data: [] });
+      const { messages } = JSON.parse(opts.body);
+      prompts.push(messages);
+      return Response.json({ choices: [{ message: { content: JSON.stringify(done) } }] });
+    } },
+    exercise: async (runtime) => {
+      await runtime.sendChat({ text: '屏幕里有什么' });
+      await runtime.sendChat({ text: '还差一点' });
+    },
+  });
+  expect(prompts).toHaveLength(4);
+  expect(prompts.every(messages => JSON.stringify(messages).includes('data:image/jpeg'))).toBe(true);
+});
+
+it('starts synthesis of the tail before the first playback finishes and binds it to that player', async () => {
+  const text = '已经打开了编辑器。接下来请在这里填写新的标题，然后按下保存按钮。';
+  expect(speechClauses(text)).toEqual(['已经打开了编辑器。', '接下来请在这里填写新的标题，然后按下保存按钮。']);
+  for (const input of ['短句，继续。', '无'.repeat(24), 'a test, with a longer English sentence']) {
+    expect(speechClauses(input)).toEqual([input]);
+  }
+  const clips = [];
+  await simulate({
+    overrides: {
+      env: { SUPERPILOT_TTS_DISABLED: '0' },
+      resolveUniHubBinding: async () => null,
+      observeRpc(method, params) {
+        if (method === 'pilot.status') return { ok: true, mode: 'smart_hybrid', live_streams: { tts_clause_queue: true } };
+        if (method === 'pilot.speak') {
+          clips.push(params);
+          return { speaking: true, playback_id: clips.length };
+        }
+      },
+    },
+    exercise: async runtime => runtime.setTts({ enable: true, text }),
+  });
+  expect(clips.map(c => c.text).join('')).toBe(text);
+  expect(clips.map(c => c.after_playback)).toEqual([undefined, 1]);
+});
+
+async function waitForReview(runtime) {
+  for (let i = 0; i < 100; i++) {
+    const status = await runtime.getStatus();
+    const ticket = status.feed.find(item => item.approvalState === 'pending');
+    if (ticket) return ticket.ticketId;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  throw new Error('Missing approval ticket');
+}
+
+it('keeps teaching questions and their next step read-only in SmartHybrid, even if grounding fails', async () => {
+  const attempted = [];
+  const plans = [
+    { found: true, point: [300, 240], label: '设置', reply: '点击设置' },
+    { found: true, point: [500, 500], label: '声音', reply: '点击声音' },
+    { found: false, actions: [{ type: 'click', point: [50, 100] }] },
+  ];
+  await simulate({
+    plans,
+    overrides: { observeRpc(method, params) {
+      if (method === 'pilot.inspect_screen') return frame(1);
+      if (['pilot.execute', 'pilot.click_menu', 'pilot.semantic_action', 'pilot.request_tool'].includes(method)) attempted.push(params);
+    } },
+    exercise: async (runtime, calls) => {
+      const first = await runtime.sendChat({ text: '教我怎么设置声音' });
+      expect(first.feed.at(-1).text).toContain('第 1 步');
+      const second = await runtime.sendChat({ text: '下一步' });
+      expect(second.feed.at(-1).text).toContain('第 2 步');
+      const missed = await runtime.sendChat({ text: '在哪里设置壁纸' });
+      expect(missed.feed.at(-1).ok).toBe(false);
+      const ink = calls.filter(c => c[0] === 'hud_draw').map(c => c[1].op);
+      expect(ink).toEqual(['circle', 'arrow', 'circle', 'arrow']);
+      expect(attempted).toEqual([]);
+    },
+  });
+});
+
+it('checks for physical intervention between thinking and a write without a microphone session', async () => {
+  let planning = false;
+  const { actions, feed } = await simulate({
+    goal: '点击设置按钮', frames: [frame(1)],
+    overrides: {
+      observeRpc(method) {
+        if (method === 'pilot.status') return { ok: true, mode: 'smart_hybrid',
+          human_takeover: { epoch: planning ? 5 : 4, interrupt_epoch: 1 } };
+      },
+      fetchImpl: async (_, opts) => {
+        if (opts.method === 'GET') return Response.json({ data: [] });
+        planning = true;
+        return Response.json({ choices: [{ message: { content: JSON.stringify({
+          done: false, actions: [{ type: 'click', point: [300, 300] }],
+        }) } }] });
+      },
+    },
+  });
+  expect(actions).toEqual([]);
+  expect(feed.at(-1).text).toContain('检测到你在操作');
+});
+
+it.each(['no', 'stale', 'clear', 'timeout', 'yes'])('consumes only one live native review event (%s)', async kind => {
+  let review;
+  let now;
+  let delivered = false;
+  const button = { id: 7, role: 'AXButton', label: '发送邮件', cx: 200, cy: 110 };
+  await simulate({
+    frames: [foreground(1, { som_targets: [button] }),
+      foreground(2, { som_targets: [kind === 'stale' ? { ...button, cx: 225 } : button] }),
+      foreground(3), foreground(4)],
+    plans: [{ done: false, actions: [{ type: 'click', target_id: 7 }] }, done],
+    verdict: { satisfied: false },
+    overrides: {
+      env: { SUPERPILOT_HUD_DISABLED: '0' },
+      observeRpc(method, params) {
+        if (method === 'pilot.review' && !params.close) { review = params; now = Date.now(); }
+        if (method === 'pilot.drain_mascot_actions' && review && !delivered) {
+          delivered = true;
+          const id = review.ticket;
+          const decision = kind === 'no' ? 'no' : 'yes';
+          return { actions: ['review:yes:' + '0'.repeat(32), 'review:' + decision + ':' + id, 'review:yes:' + id] };
+        }
+      },
+    },
+    exercise: async (runtime, calls, actions) => {
+      const task = runtime.sendChat({ text: '点击发送邮件按钮', attachScreen: false });
+      await waitForReview(runtime);
+      expect(actions).toHaveLength(0);
+      expect(review.ticket).toMatch(/^[a-f0-9]{32}$/);
+      expect(review.expires_at - now).toBeGreaterThan(29000);
+      if (kind === 'clear') runtime.clearFeed();
+      const clock = kind === 'timeout' ? vi.spyOn(Date, 'now').mockReturnValue(review.expires_at) : null;
+      try {
+        await task;
+      } finally {
+        clock?.mockRestore();
+      }
+      expect(actions).toHaveLength(kind === 'yes' ? 1 : 0);
+    },
+  });
+});
+
+it('streams planner subtitles before the response ends and waits for a complete plan to click', async () => {
+  let stream;
+  let requestedStream;
+  const encoder = new TextEncoder();
+  const chunk = content => stream.enqueue(encoder.encode('data: ' + JSON.stringify({
+    choices: [{ delta: { content } }],
+  }) + '\n\n'));
+  const button = { id: 8, role: 'AXButton', label: '偏好设置', cx: 200, cy: 110 };
+  await simulate({
+    frames: [foreground(1, { som_targets: [button] }), foreground(2), foreground(3)],
+    overrides: {
+      env: { SUPERPILOT_HUD_DISABLED: '0' },
+      fetchImpl: async (_, opts) => {
+        if (opts.method === 'GET') return Response.json({ data: [] });
+        if (stream) return Response.json({ choices: [{ message: { content: JSON.stringify(done) } }] });
+        requestedStream = JSON.parse(opts.body).stream;
+        const body = new ReadableStream({ start(controller) {
+          stream = controller;
+          chunk('{"step_label":"查看偏好设置","actions":[{"type":"click","target_id":8}]');
+        } });
+        return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+      },
+    },
+    exercise: async (runtime, calls, actions) => {
+      const turn = runtime.sendChat({ text: '点击偏好设置按钮', attachScreen: false });
+      try {
+        await vi.waitFor(() => expect(calls.some(([op, payload]) => op === 'hud_draw'
+          && payload.op === 'subtitle' && payload.text.includes('查看偏好设置'))).toBe(true));
+        expect(requestedStream).toBe(true);
+        expect(actions).toEqual([]);
+      } finally {
+        if (stream) {
+          chunk(',"done":false}');
+          stream.enqueue(encoder.encode('data: [DONE]\n\n'));
+          stream.close();
+        }
+        await turn;
+      }
+      expect(actions).toHaveLength(1);
+    },
+  });
+});
+
+it.each(['ready', 'changed', 'held', 'unknown'])('recovers a refused DOM click only with same-tab proof (%s)', async kind => {
+  const win = { pid: 21, window_id: 12, owner_name: 'Google Chrome', window_title: 'Form - Google Chrome',
+    masked: false, width: 900, height: 600 };
+  const frames = [1, 2, 3, 4].map(id => foreground(id, { target_window: win, frontmost_window: win,
+    som_targets: [{ id: 5, label: 'Next', role: 'AXButton', driver_role: 'AXButton', driver_label: 'Next',
+      cx: 80, cy: 80, w: 100, h: 24, element_token: 's0000000' + id + ':0' }] }));
+  let refused = false;
+  const { actions, requests } = await simulate({
+    frames, goal: '点击 Next 按钮',
+    plans: [{ thought: '下一页', done: false, actions: [{ type: 'click', target_id: 5 }] }, done],
+    verdict: { satisfied: true, source: 'visual', evidence: 'Page 2' },
+    overrides: {
+      env: { OPENCHAMBER_BUNDLED_BROWSERSKILL_DIR: 'fixture' },
+      execFileImpl: async (_, args) => {
+        const url = 'https://example.test/' + (refused && kind === 'changed' ? 'other' : 'form');
+        const data = {
+          status: { browsers: [{}] },
+          tab: { tabs: [{ tab_id: 12, scope: 'agent', active: true, title: 'Form', url }] },
+          snapshot: { tab_id: 12, text: '@e1 button "Next"' },
+          cooperate: { context_id: 'test', state: { mode: kind === 'held' ? 'human_hold' : 'ready' } },
+        };
+        return { stdout: JSON.stringify(data[args[0]] || {}) };
+      },
+    },
+    onExecute: index => {
+      refused = true;
+      return index === 1 ? { ok: false, detail: kind === 'unknown' ? 'effect_unknown' : 'browser_unavailable' } : { ok: true };
+    },
+  });
+  if (kind === 'held') {
+    expect(actions).toEqual([]);
+    expect(requests).toHaveLength(0);
+    return;
+  }
+  expect(actions[0]).toMatch(/^web_action /);
+  if (kind === 'ready') {
+    expect(actions).toHaveLength(2);
+    expect(actions[1]).toMatch(/^cua_steps .*s00000002:0/);
+    expect(requests).toHaveLength(3);
+  } else expect(actions).toHaveLength(1);
 });

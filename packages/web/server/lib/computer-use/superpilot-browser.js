@@ -1,8 +1,39 @@
 import { z } from 'zod';
+import { freshGoalFrame } from './superpilot-assert.js';
+import { nativeCommand } from './superpilot-native.js';
 
 const chromium = /^(?:Google Chrome(?: Canary| Beta)?|Chromium|Microsoft Edge(?: Beta)?|Arc|Brave Browser|Vivaldi|Opera|Chrome|Edge)$/i;
 const webActions = new Set(['web_click', 'web_fill', 'web_select', 'web_press']);
 const keys = ['Enter', 'Tab', 'Escape', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+
+// Ask the same scoped CLI used for writes. A snapshot alone is read access.
+// Do not acquire control for assertions or for a tab we cannot identify.
+export const readActionablePage = async (window, agentTab, run) => {
+  if (window?.masked || (!agentTab && !chromium.test(window?.owner_name || ''))) return null;
+  const status = await run(['status', '--json']).catch(() => null);
+  if (!Array.isArray(status?.browsers) || !status.browsers.length || status.ok === false) return null;
+  const page = await readBrowserPage(window, agentTab, run);
+  if (!page) return null;
+  const sync = await run(['cooperate', 'sync', '--scope', 'superpilot', '--tab-id', String(page.tab),
+    '--max-tokens', '200', '--json']).catch(() => null);
+  if (!sync) return null;
+  const states = [sync, sync.state, sync.data, sync.error, sync.error?.data, sync.observation_origin].filter(Boolean);
+  if (states.some(s => [s.mode, s.reason, s.code].some(v => /human|held|hold|user_active/i.test(String(v))))) return { held: true };
+  if (sync.error || states.some(s => s.ok === false || s.ready === false || (s.mode && s.mode !== 'ready')
+    || (s.tab_id != null && s.tab_id !== page.tab) || (s.scope && !['agent', 'superpilot'].includes(s.scope)))) return null;
+  const context = states.some(s => [s.context_id, s.ctx, s.context, s.control_context, s.capture_context_id]
+    .some(value => z.string().trim().min(1).safeParse(value).success));
+  return context ? page : null;
+};
+
+export const matchingWebClick = (act, targets, page) => {
+  if (act.type !== 'click' || act.text || !page || !Number.isSafeInteger(act.target_id)) return null;
+  const matches = targets.filter(t => t.id === act.target_id);
+  const [target] = matches;
+  if (matches.length !== 1 || !target.label || target.masked || target.enabled === false) return null;
+  const rows = [...page.refs].filter(([, row]) => row.label === target.label && /^(button|link)$/.test(row.role));
+  return rows.length === 1 ? { type: 'web_click', ref: rows[0][0] } : null;
+};
 
 export const readBrowserPage = async (window, agentTab, run) => {
   if (window?.masked || (!agentTab && !chromium.test(window?.owner_name || ''))) return null;
@@ -136,4 +167,26 @@ export const canRetryBrowserVisually = (outcome, snapshot) => {
     && target?.masked === false && front?.masked === false
     && target.pid > 0 && target.window_id > 0
     && target.pid === front.pid && target.window_id === front.window_id;
+};
+
+// A no-effect DOM refusal may still leave the foreground AX button usable.
+// Never manufacture a pixel click from the planner's old coordinates.
+export const retryBrowserButton = (action, page, before, after, outcome) => {
+  const row = page?.refs.get(action.ref_id || action.ref);
+  if (action.type !== 'web_click' || row?.role !== 'button' || !row.label
+      || [...page.refs.values()].filter(item => item.label === row.label).length !== 1
+      || !canRetryBrowserVisually(outcome, before) || !canRetryBrowserVisually(outcome, after)
+      || !freshGoalFrame(before, after) || after.foreground_confirmed !== true
+      || after.outcome.masked_windows !== 0 || after.surfaces?.length !== 0
+      || before.frontmost_window.window_title !== after.frontmost_window.window_title) return null;
+  const match = snapshot => snapshot.som_targets?.filter(t => t.label === row.label) || [];
+  const old = match(before);
+  const fresh = match(after);
+  if (old.length !== 1 || fresh.length !== 1) return null;
+  const [target] = fresh;
+  if (!old[0].element_token || target.element_token === old[0].element_token
+      || ![old[0], target].every(t => t.driver_role === 'AXButton' && t.driver_label === row.label
+        && t.enabled !== false && !t.masked && t.w > 0 && t.h > 0)
+      || !['cx', 'cy', 'w', 'h'].every(k => Number.isFinite(target[k]) && target[k] === old[0][k])) return null;
+  return nativeCommand({ type: 'click' }, target, after.frontmost_window, '');
 };

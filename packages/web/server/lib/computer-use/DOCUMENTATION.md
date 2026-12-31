@@ -69,6 +69,14 @@ ends the run to prevent replay. Guide and dry run skip live browser probes.
 
 ### Why recheck browser refs
 
+Before publishing a DOM table the host checks the connected browsers and
+a scoped control context for the identified agent tab. A uniquely labeled
+desktop click can resolve to its matching button or link. The host clears
+the DOM table and pending batch on a proven no-effect refusal. An immediate
+retry also needs an unchanged URL and reference, a fresh foreground capture
+and a new token for the same unique AX button. Ambiguous effects, human
+control and unavailable background tabs stop the run.
+
 An agent tab can navigate or reuse a field number during planning. Before a
 write, the host compares the tab, URL and full row to a fresh read.
 BrowserSkill 0.6 omits the URL from snapshots. The host brackets each
@@ -168,7 +176,12 @@ A first-turn answer to a conversational question with no actions can go
 straight to the user. For computer tasks, even a plan labeled as an answer
 must pass the completion check.
 
-A planner's done flag requests verification. A separate UniHub call sees the
+A planner's done flag requests verification. A single literal desktop
+request can be proven locally with a fresh unmasked foreground observation.
+The supported proofs are an exact application name, a changed complete value
+in the same focused editor, and the confirmed disappearance of one named
+sheet. AX values must be untruncated. A failed sheet enumeration cannot
+prove absence. Other requests use the independent UniHub verifier with the
 goal and a fresh capture or the exact agent tab. It receives no prior success
 claim. DOM and AX evidence must quote observed content. Missing, masked or
 inconclusive evidence stops execution without replay. Dry runs report a
@@ -402,7 +415,7 @@ and map normalized `0..1000` points back to global desktop coordinates.
 `hotkey command+BackSpace` was verified to be intentionally gated by
 `SafetyGate` (`approval_required`), not a bug.
 
-### Three-slot L1 routing with text-only intent pre-warm
+### Three-slot L1 routing
 
 SuperPilot now separates user intent routing from visual planning and pixel
 grounding while keeping all macOS native L0 paths first (`AXUIElement`,
@@ -411,10 +424,43 @@ grounding while keeping all macOS native L0 paths first (`AXUIElement`,
 
 - **`intentModel`** (text-only, no screenshot): `deepseek-flash` (~493 ms)
   handles ambiguous/conversational turns (`answer` / `cancel` /
-  `ignore_ambient`) in parallel with metadata pre-warm, skipping image upload
-  and visual planners completely.
+  `ignore_ambient`). Explicit screen commands and unresolved computer
+  tasks go directly to visual planning.
 - **`grounderModel`** (cropped target-window pixels):
   `doubao-seed-2-1-lite-260915` (1.4 px avg err, ¥0.80/¥2.70) →
   `gui-plus-2026-02-26` → `deepseek-flash`.
 - **`plannerModel`** (multi-step planning & recovery):
   `doubao-seed-2-2-turbo-261215` (`reasoning_effort: "none"`) → `qwen4-max`.
+
+### Speech and desktop interaction
+
+The daemon can warm one masked frame and the foreground AX cache during
+speech. Only the first voice planning read can reuse pixels younger than
+300 ms for the same utterance, action epoch, display and window. Reuse
+still runs OCR, target binding and the normal frame gate. Verification
+requests fresh pixels and AX. On compatible daemons, long Chinese replies
+start with a short clause. Tail playback requires the first player's id.
+Barge-in, mute or a replacement player invalidates it.
+
+During SmartHybrid and Drive planning the host renews a 1.2 s passive input
+watch. Guarded writes carry the initial input and interrupt epochs. A
+changed epoch stops the plan. The nonactivating review panel and the host
+card share a single decision with a 30 s deadline. Esc, cancellation and
+expiry deny the request. A sensitive click needs fresh target evidence
+after approval. Existing native SafetyGate checks still apply.
+
+Both planner billing routes can show incremental top-level step labels
+and short observations from SSE. Partial actions and provider reasoning
+deltas cannot trigger desktop input. Teaching questions enter a read-only
+path with circles, arrows and step captions. A follow-up within 90 s reads
+the current screen again.
+
+### Optional live transport
+
+Keep the current request path as the default. A future opt-in WebSocket
+session could send VAD-gated audio and low-rate, masked screen changes
+through the existing authenticated gateway. Bind usage to one session id
+and cancel it before switching transports. Keep action validation, review,
+physical input priority and final evidence checks local to the host and
+daemon. Measure first caption, first audio, interruption latency, model
+cost and bytes uploaded before enabling it for users.
