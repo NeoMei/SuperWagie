@@ -1902,3 +1902,46 @@ it('redacts sensitive typed/clipboard diagnostics and blocks unanchored hostUrl 
     },
   });
 });
+
+it('discovers a permitted fast model before the first default gui-plus request', async () => {
+  const { calls } = await simulate({ goal: '点击蓝色按钮', catalog: [lite],
+    frames: [frame(1), frame(2)], plans: [done], verdict: { satisfied: false } });
+  expect(calls[0][0]).toBe(lite);
+});
+
+it.each(['elapsed', 'early', 'expired', 'cancel', 'high', 'takeover'])('accepts a visible medium countdown only on time (%s)', async kind => {
+  let review;
+  let sent = false;
+  const button = { id: 7, role: 'AXButton', label: kind === 'high' ? '发送邮件' : '导出', cx: 200, cy: 110 };
+  await simulate({
+    frames: [foreground(1, { som_targets: [button] }), foreground(2, { som_targets: [button] }),
+      foreground(3), foreground(4)],
+    plans: [{ done: false, actions: [{ type: 'click', target_id: 7 }] }, done],
+    verdict: { satisfied: false },
+    overrides: {
+      env: { SUPERPILOT_HUD_DISABLED: '0' },
+      observeRpc(method, params) {
+        if (method === 'pilot.status') return { ok: true, mode: 'smart_hybrid',
+          human_takeover: { epoch: sent && kind === 'takeover' ? 2 : 1, interrupt_epoch: 0 } };
+        if (method === 'pilot.review' && !params.close) review = params;
+        if (method === 'pilot.drain_mascot_actions' && review && !sent) {
+          sent = true;
+          return { actions: ['review:' + (kind === 'cancel' ? 'no' : 'elapsed') + ':' + review.ticket] };
+        }
+      },
+    },
+    exercise: async (runtime, calls, actions) => {
+      const task = runtime.sendChat({ text: '点击' + button.label + '按钮', attachScreen: false });
+      await waitForReview(runtime);
+      expect(review.countdown_sec).toBe(kind === 'high' ? undefined : 3);
+      const now = kind === 'expired' ? review.expires_at : review.expires_at - 1000;
+      const clock = kind === 'early' ? null : vi.spyOn(Date, 'now').mockReturnValue(now);
+      try {
+        await task;
+      } finally {
+        clock?.mockRestore();
+      }
+      expect(actions).toHaveLength(kind === 'elapsed' ? 1 : 0);
+    },
+  });
+});

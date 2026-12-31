@@ -10,9 +10,10 @@ const keys = ['Enter', 'Tab', 'Escape', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowL
 // Do not acquire control for assertions or for a tab we cannot identify.
 export const readActionablePage = async (window, agentTab, run) => {
   if (window?.masked || (!agentTab && !chromium.test(window?.owner_name || ''))) return null;
-  const status = await run(['status', '--json']).catch(() => null);
-  if (!Array.isArray(status?.browsers) || !status.browsers.length || status.ok === false) return null;
-  const page = await readBrowserPage(window, agentTab, run);
+  // Status and the first read-only tab listing are independent. Keep both
+  // URL checks around the snapshot and acquire control only after validation.
+  const status = run(['status', '--json']).catch(() => null);
+  const page = await readBrowserPage(window, agentTab, run, status);
   if (!page) return null;
   const sync = await run(['cooperate', 'sync', '--scope', 'superpilot', '--tab-id', String(page.tab),
     '--max-tokens', '200', '--json']).catch(() => null);
@@ -35,7 +36,7 @@ export const matchingWebClick = (act, targets, page) => {
   return rows.length === 1 ? { type: 'web_click', ref: rows[0][0] } : null;
 };
 
-export const readBrowserPage = async (window, agentTab, run) => {
+export const readBrowserPage = async (window, agentTab, run, statusProbe) => {
   if (window?.masked || (!agentTab && !chromium.test(window?.owner_name || ''))) return null;
   try {
     // bsk 0.6 snapshots identify the tab but omit the URL. A navigation
@@ -43,18 +44,22 @@ export const readBrowserPage = async (window, agentTab, run) => {
     const title = String(window?.window_title || '').replace(/ (?:-|—) (?:Google Chrome(?: Canary| Beta)?|Microsoft Edge(?: Beta)?|Arc|Brave(?: Browser)?|Chromium|Vivaldi|Opera|Chrome|Edge).*$/i, '').trim();
     if (agentTab == null && !title) return null;
     const locate = async () => {
-      const { tabs } = await run(['tab', 'list', '--scope', 'agent', '--json']);
+      const result = await run(['tab', 'list', '--scope', 'agent', '--json']);
+      if (result?.ok === false || result?.error || !Array.isArray(result?.tabs)) return null;
+      const { tabs } = result;
       const matching = tabs.filter((t) => t.scope === 'agent' && (agentTab == null
         ? t.active && t.title === title : t.tab_id === agentTab));
       return matching.length === 1 ? matching[0] : null;
     };
-    const before = await locate();
+    const [before, status] = await Promise.all([locate(), statusProbe]);
+    if (statusProbe && (status?.ok === false || status?.error || !Array.isArray(status?.browsers)
+      || !status.browsers.length)) return null;
     const tab = before?.tab_id;
     if (!Number.isSafeInteger(tab) || tab <= 0 || !before.url) return null;
     const address = new URL(before.url);
     if (!['https:', 'http:'].includes(address.protocol) || address.username || address.password) return null;
     const snap = await run(['snapshot', '--scope', 'superpilot', '--tab-id', String(tab), '--max-tokens', '3500', '--json']);
-    if (snap.tab_id !== tab || snap.dialogs?.length || !snap.text || (snap.scope && !['superpilot', 'agent'].includes(snap.scope))) return null;
+    if (snap?.ok === false || snap?.error || snap.tab_id !== tab || snap.dialogs?.length || !snap.text || (snap.scope && !['superpilot', 'agent'].includes(snap.scope))) return null;
     const after = await locate();
     if (after?.tab_id !== tab || after.url !== before.url || (snap.url != null && snap.url !== before.url)) return null;
     const refs = new Map();

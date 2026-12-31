@@ -1601,6 +1601,7 @@ export const createSuperPilotRuntime = ({
   const feedItems = [];
   const pendingApprovals = new Map();
   const closeReview = (ticket) => {
+    clearTimeout(ticket?.expiryTimer);
     if (ticket?.nonce) void rpcCall('pilot.review', { ticket: ticket.nonce, close: true }).catch(() => null);
   };
   const expireProposal = (id) => {
@@ -1615,30 +1616,40 @@ export const createSuperPilotRuntime = ({
     for (const id of pendingApprovals.keys()) expireProposal(id);
   };
   const rememberProposal = (id, proposal) => {
-    const ticket = { ...proposal, expiresAt: Date.now() + 30_000 };
+    const now = Date.now();
+    const countdown = proposal.countdown || 0;
+    const ticket = { ...proposal, readyAt: now + countdown * 1000,
+      expiresAt: now + (countdown ? countdown + 2 : 30) * 1000 };
     pendingApprovals.set(id, ticket);
     if (platform === 'darwin' && env.OPENCHAMBER_RUNTIME === 'desktop' && env.SUPERPILOT_HUD_DISABLED !== '1') {
       ticket.nonce = crypto.randomBytes(16).toString('hex');
       void rpcCall('pilot.review', {
-        ticket: ticket.nonce, expires_at: ticket.expiresAt,
+        ticket: ticket.nonce, expires_at: ticket.expiresAt, countdown_sec: countdown || undefined,
         text: String(proposal.summary || proposal.clean).replace(/\s+/g, ' ').trim().slice(0, 180),
       }).then(() => {
         if (pendingApprovals.get(id) !== ticket) closeReview(ticket);
       }).catch(() => null);
     }
-    setTimeout(() => {
+    ticket.expiryTimer = setTimeout(() => {
       if (pendingApprovals.get(id) === ticket) expireProposal(id);
-    }, 30_000).unref?.();
+    }, ticket.expiresAt - now);
+    ticket.expiryTimer.unref?.();
   };
 
-  const confirmPlannerAction = (clean, runId) => new Promise((decide) => {
+  const confirmPlannerAction = (clean, runId, medium) => new Promise((decide) => {
     const ticketId = crypto.randomUUID();
-    rememberProposal(ticketId, { clean, runId, decide });
-    if (liveInputWatch) {
+    // Only the visible native clock can signal elapsed. A missing HUD or
+    // lost event never authorizes an action through a host timeout.
+    const countdown = medium && platform === 'darwin' && env.OPENCHAMBER_RUNTIME === 'desktop'
+      && env.SUPERPILOT_HUD_DISABLED !== '1' ? mediumRiskCountdownSec : 0;
+    rememberProposal(ticketId, { clean, runId, decide, countdown });
+    if (liveInputWatch && !countdown) {
       void rpcCall('pilot.status', { watch_input: false }, 350).catch(() => null);
     }
     pushFeedItem({ kind: 'approval', role: 'assistant', lane: '操作复核', ticketId,
-      approvalState: 'pending', text: clean + '，30 秒内未确认将取消。' });
+      approvalState: 'pending', text: clean + (countdown
+        ? `，浮窗倒计时 ${countdown} 秒后执行，按 Esc 取消。`
+        : '，30 秒内未确认将取消。') });
   });
 
   const normalizeEchoComparable = (raw) =>
@@ -3036,7 +3047,7 @@ export const createSuperPilotRuntime = ({
           const list = Array.isArray(mJson?.data) ? mJson.data : [];
           const chatModels = list.filter((m) => {
             if (
-              !m?.id
+              !m?.id || !String(m.id).trim() || m.id !== String(m.id)
               || deniedSet.has(String(m.id).toLowerCase())
               || m.category === 'embedding'
               || m.category === 'rerank'
@@ -3075,7 +3086,8 @@ export const createSuperPilotRuntime = ({
             }
             return chatModels[0];
           };
-          const fastPicked = pickByRank(PREFERRED_FAST_CUA_MODELS);
+          const fastPicked = (resolvedSlot === 'fast' && requestedFast === 'gui-plus' && byLower.get('gui-plus'))
+            || pickByRank(PREFERRED_FAST_CUA_MODELS);
           const grounderPicked = pickByRank(PREFERRED_GROUNDER_MODELS);
           const intentPicked = pickTextByRank(PREFERRED_INTENT_MODELS);
           const thinkingPicked = pickByRank(PREFERRED_THINKING_CUA_MODELS);
@@ -3124,7 +3136,7 @@ export const createSuperPilotRuntime = ({
 
       const deniedModels = getDeniedModelsForKey(keySig);
       let rawCached = matchingPlanner(binding);
-      if (!rawCached && (deniedModels.size || resolvedSlot === 'intent' || resolvedSlot === 'grounder' || model !== 'gui-plus')) {
+      if (!rawCached) {
         rawCached = await discoverAuthorizedChatPlanner(deniedModels);
       }
       checkOwner();
@@ -3851,8 +3863,10 @@ export const createSuperPilotRuntime = ({
     let visualFallback = false;
     const independentGoal = getActiveUnresolvedGoals(goal).length === 0;
     let localEffect = null;
+    let browserBinary;
     const runBrowser = async (args) => {
-      const bin = discoverBskBinary({ env, platform, resourcesPath, excludedDirs: [shimDir] });
+      if (myRunToken !== activeLoopToken || !localToolsEnabled()) return null;
+      const bin = browserBinary ??= discoverBskBinary({ env, platform, resourcesPath, excludedDirs: [shimDir] });
       if (!bin.found) return null;
       const { stdout } = await execFileImpl(bin.binaryPath, args, {
         env: { BSK_HOME: resolveBskHome(env), BSK_SCOPE: 'superpilot', BSK_SESSION: '', BSK_AUTO_START: '0' },
@@ -4582,10 +4596,12 @@ export const createSuperPilotRuntime = ({
           const clicks = ['click', 'double_click', 'triple_click', 'modifier_click', 'click_menu', 'web_click'].includes(actType);
           const confirms = ['press', 'web_press'].includes(actType) && /(?:enter|return)$/i.test(String(act.keys || act.key));
           if (act.press_enter && (risky.test(goal) || risky.test(stepLabel) || risky.test(label))) act.press_enter = false;
-          if (!['guide', 'dry_run'].includes(currentMode) && (clicks || confirms)
-              && (risky.test(label) || risky.test(stepLabel) || ((confirms || !observed && !row) && risky.test(goal)))) {
+          const highRisk = risky.test(label) || risky.test(stepLabel) || risky.test(goal);
+          const medium = !highRisk && mediumRiskCountdownSec > 0 && ['click', 'web_click'].includes(actType)
+            && /^(?:打印|下载|导出|重命名|print|download|export|rename)$/i.test(String(row?.label || observed?.label || '').trim());
+          if (!['guide', 'dry_run'].includes(currentMode) && (clicks || confirms) && (highRisk || medium)) {
             const summary = activeTargetOwner + ' · ' + (confirms ? '按回车确认「' + String(label).slice(0, 40) + '」' : '点击「' + String(label).slice(0, 45) + '」');
-            const accepted = await confirmPlannerAction(summary, myRunToken);
+            const accepted = await confirmPlannerAction(summary, myRunToken, medium);
             if (!accepted || myRunToken !== activeLoopToken) {
               finalSummary = '已取消这次操作。';
               stoppedLoopEarly = true;
@@ -4593,19 +4609,20 @@ export const createSuperPilotRuntime = ({
             }
             // DOM actions run checkedBrowserCommand below. For desktop actions
             // demand the same foreground window and a stable, unique target.
-            if (!page) {
-              if (liveInputWatch) {
-                const postApprovalSt = await rpcCall('pilot.status', { watch_input: true }, 400).catch(() => null);
-                const postInt = Number(postApprovalSt?.human_takeover?.interrupt_epoch || 0);
-                if (postInt > liveInputWatch.interrupt) {
-                  finalSummary = '已取消这次操作。';
-                  stoppedLoopEarly = true;
-                  break;
-                }
-                if (postApprovalSt?.human_takeover) {
-                  liveInputWatch.epoch = Number(postApprovalSt.human_takeover.epoch || liveInputWatch.epoch);
-                }
+            if (liveInputWatch) {
+              const watch = liveInputWatch;
+              const post = await rpcCall('pilot.status', { watch_input: true }, 400).catch(() => null);
+              const input = post?.human_takeover;
+              if (watch !== liveInputWatch || myRunToken !== activeLoopToken || post?.paused_reason
+                  || input?.interrupt_epoch !== watch.interrupt || !Number.isSafeInteger(input?.epoch)
+                  || (medium && input.epoch !== watch.epoch)) {
+                finalSummary = '已取消这次操作。';
+                stoppedLoopEarly = true;
+                break;
               }
+              watch.epoch = input.epoch;
+            }
+            if (!page) {
               const check = await inspectForPlan({ force: true, use_prewarmed: false, force_fresh_ax: true,
                 include_jpeg_b64: true, include_som: true, include_ax: true, include_driver: true,
                 prefer_target_window: true }).catch(() => null);
@@ -7249,6 +7266,9 @@ export const createSuperPilotRuntime = ({
           try {
             const sttStartMs = Date.now();
             const sttTimeoutMs = localFallbackTranscript ? 3_500 : 9_000;
+            if (localFallbackTranscript && utt === list.at(-1) && !queuedSpeech.length) {
+              refreshSpeechFrame(utt.speech_epoch, localFallbackTranscript);
+            }
             const cloudText = await transcribeVoiceWav(utt.wav_b64, myEpoch, sttTimeoutMs, asrMeta);
             if (cloudText) {
               transcript = cloudText;
@@ -7266,6 +7286,12 @@ export const createSuperPilotRuntime = ({
           }
         }
         if (myEpoch !== voiceSessionEpoch || !voiceSessionStartedAt) break;
+        // Drain arrivals during cloud ASR before issuing a stale first plan.
+        // The same eight-utterance cap bounds work even with continuous input.
+        if (utt === list.at(-1) && queuedSpeech.length && list.length < 8
+            && !INSTANT_STOP_RE.test(transcript || '')) {
+          list.push(...queuedSpeech.splice(0, 8 - list.length));
+        }
         if (transcript) {
           transcriptEpoch = utt.speech_epoch || 0;
           batchTranscripts.push(transcript.trim().replace(/[。]+$/, ''));
@@ -7307,7 +7333,7 @@ export const createSuperPilotRuntime = ({
               clearTimeout(pendingVoiceTimer);
               pendingVoiceTimer = null;
             }
-            const shouldWaitForMore = merged.length < 240 && (
+            const shouldWaitForMore = queuedSpeech.length > 0 || merged.length < 240 && (
               speechActiveNow
               || (tinyasrReadyNow && !eotReadyNow && !hasComputerDirectedSignal(merged, { interrupting: true }))
               || isLikelyIncompleteVoiceFragment(combinedTranscript)
@@ -7537,10 +7563,14 @@ export const createSuperPilotRuntime = ({
           const drained = await rpcCall('pilot.drain_mascot_actions').catch(() => null);
           const actions = Array.isArray(drained?.actions) ? drained.actions : [];
           for (const act of actions) {
-            const review = /^review:(yes|no):([a-f0-9]{32})$/.exec(act);
+            const review = /^review:(yes|no|elapsed):([a-f0-9]{32})$/.exec(act);
             if (review) {
               const entry = [...pendingApprovals].find(([, pending]) => pending.nonce === review[2]);
-              if (entry) void resolveApproval({ ticketId: entry[0], approve: review[1] === 'yes' }).catch(() => null);
+              if (entry) {
+                const [ticketId, ticket] = entry;
+                const elapsed = review[1] === 'elapsed' && ticket.countdown > 0 && Date.now() >= ticket.readyAt;
+                void resolveApproval({ ticketId, approve: review[1] === 'yes' || elapsed }).catch(() => null);
+              }
             } else if (act === 'toggle_voice') {
               const st = await rpcCall('pilot.status').catch(() => null);
               const currentlyOn = Boolean(st?.live_streams?.microphone_active);
@@ -7574,7 +7604,7 @@ export const createSuperPilotRuntime = ({
           }
 
           const watch = liveInputWatch;
-          const st = await rpcCall('pilot.status', watch ? { watch_input: !pendingApprovals.size } : {}).catch(() => null);
+          const st = await rpcCall('pilot.status', watch ? { watch_input: ![...pendingApprovals.values()].some(p => !p.countdown) } : {}).catch(() => null);
           yieldIfChanged(watch, st);
           if (st?.paused_reason && voiceSessionStartedAt) {
             abortAllInFlightActivity();

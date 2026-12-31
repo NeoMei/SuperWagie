@@ -172,3 +172,27 @@ it('recovers only a proven no-effect click on the same unique AX button with a n
     expect(retry(changes)).toBeNull();
   }
 });
+
+it('overlaps the read-only probes, then brackets the snapshot and refuses failed payloads', async () => {
+  for (const failure of ['status', 'tab', 'snapshot', 'none']) {
+    const calls = [];
+    let release;
+    const status = new Promise(resolve => { release = resolve; });
+    const page = readActionablePage(window, null, async args => {
+      calls.push(args[0]);
+      if (args[0] === 'status') return status;
+      if (args[0] === 'cooperate') return { mode: 'ready', context_id: 'ctx', tab_id: 21 };
+      return { ...await read(args), ok: failure !== args[0] };
+    });
+    expect(calls).toEqual(['status', 'tab']);
+    release({ browsers: [{}], ok: failure !== 'status' });
+    if (failure === 'none') {
+      expect((await page).tab).toBe(21);
+      expect(calls).toEqual(['status', 'tab', 'snapshot', 'tab', 'cooperate']);
+    } else {
+      expect(await page).toBeNull();
+      expect(calls).not.toContain('cooperate');
+      if (failure !== 'snapshot') expect(calls).not.toContain('snapshot');
+    }
+  }
+});

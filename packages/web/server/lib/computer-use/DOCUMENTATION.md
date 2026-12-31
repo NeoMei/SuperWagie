@@ -464,3 +464,24 @@ and cancel it before switching transports. Keep action validation, review,
 physical input priority and final evidence checks local to the host and
 daemon. Measure first caption, first audio, interruption latency, model
 cost and bytes uploaded before enabling it for users.
+
+### Review timing and cancellation
+
+Sending, paying, deleting and other high-risk confirmations require an
+explicit decision. The optional countdown applies only to an observed
+Print, Download, Export or Rename button. Only the native panel can report
+that its visible countdown elapsed. The host requires a live matching
+ticket within its time window and rechecks input ownership and the target.
+A missing or late event cancels the proposal. An elapsed event never
+approves a high-risk ticket.
+
+The Account Key route consults the authorized catalog on a cold fast slot,
+including the default GUI model. A plan resolves the BrowserSkill binary
+once. Status and the first tab listing can overlap. A failed read cannot
+supply actionable rows. The two URL reads still bracket each snapshot.
+
+For speech, a local screen command can warm a frame while cloud transcription
+runs. New clauses arriving during that request join the same bounded batch.
+The daemon reserves RPC code `-32009` for input interruption. ASR load,
+dictation target change, superseded speech capture and a busy driver use
+`-32014` through `-32017` respectively.
