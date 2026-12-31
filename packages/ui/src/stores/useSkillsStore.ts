@@ -16,7 +16,7 @@ import { useProjectsStore } from "@/stores/useProjectsStore";
 
 import { opencodeClient } from '@/lib/opencode/client';
 import type { IntegrationPolicy } from '@/lib/opencode/projection';
-import { filterSkillsByRuntimeFlags } from './skillVisibility';
+import { filterSkillsByRuntimeFlags, filterVisibleUiSkills } from './skillVisibility';
 import {
   applySkillSwitch,
   filterAvailableSkills,
@@ -325,17 +325,25 @@ const removeSkillLocal = (
 };
 
 const EMPTY_SKILLS: DiscoveredSkill[] = [];
+const visibleSkillsCache = new WeakMap<DiscoveredSkill[], DiscoveredSkill[]>();
 
 /**
- * Skills of one project. Returns a stored array so components can select it
- * directly; an omitted directory means the project the app is on.
+ * Skills of one project. Returns a stored (or WeakMap-cached) array so
+ * components can select it directly; an omitted directory means the project
+ * the app is on. Upstream OpenCode built-in skills (`opencode`, `report`) are
+ * hidden from UI lists while remaining untouched in the runtime store.
  */
 export const selectSkillsForDirectory = (
   state: Pick<SkillsStore, 'skillsByDirectory'>,
   directory?: string | null,
 ): DiscoveredSkill[] => {
   const cacheKey = getSkillsCacheKey(resolveDirectory(directory));
-  return state.skillsByDirectory[cacheKey] ?? EMPTY_SKILLS;
+  const raw = state.skillsByDirectory[cacheKey] ?? EMPTY_SKILLS;
+  const cached = visibleSkillsCache.get(raw);
+  if (cached) return cached;
+  const visible = filterVisibleUiSkills(raw);
+  visibleSkillsCache.set(raw, visible);
+  return visible;
 };
 
 /**
