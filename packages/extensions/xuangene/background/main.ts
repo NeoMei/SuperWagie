@@ -23,6 +23,9 @@ import {
 } from './taskEvents.ts';
 import { ackGroupDeliveryBody, readGroupDeliveries, readGroupEvents } from './group.ts';
 import { createAutoUpdate, type AutoUpdateEffects } from './update.ts';
+import {
+  createAutoInstall, type AutoInstallEffects, type AutoInstallOutcome,
+} from './auto-install.ts';
 
 const host = connectHost();
 
@@ -249,6 +252,148 @@ const autoUpdateEffects: AutoUpdateEffects = {
 
 const autoUpdate = createAutoUpdate(autoUpdateEffects);
 
+const INSTALL_FIRST_MS = 30_000;
+const INSTALL_RETRY_IDLE_MS = 60_000;
+const INSTALL_RETRY_FAIL_MS = 5 * 60_000;
+const INSTALL_JOB_POLL_MS = 5_000;
+// Longer than the service's 15-minute install script timeout.
+const INSTALL_JOB_LIMIT_MS = 20 * 60_000;
+
+let installTimer: ReturnType<typeof setTimeout> | null = null;
+let installSleepTimer: ReturnType<typeof setTimeout> | null = null;
+let installSleepResolve: (() => void) | null = null;
+let installStarted = false;
+let installDisposed = false;
+
+const sleepInstall = (ms: number): Promise<void> => new Promise((resolve) => {
+  if (installDisposed) {
+    resolve();
+    return;
+  }
+  installSleepResolve = resolve;
+  installSleepTimer = setTimeout(() => {
+    installSleepTimer = null;
+    installSleepResolve = null;
+    resolve();
+  }, ms);
+});
+
+const wakeInstallSleep = (): void => {
+  if (installSleepTimer !== null) clearTimeout(installSleepTimer);
+  installSleepTimer = null;
+  const resolveSleep = installSleepResolve;
+  installSleepResolve = null;
+  resolveSleep?.();
+};
+
+const readInstallStatus: AutoInstallEffects['readStatus'] = async () => {
+  const answer = await getJson('/status');
+  if (!answer || answer.ok === false) return null;
+  return {
+    ok: answer.ok === true,
+    hasBinary: jsonRow(answer.binary) !== null,
+    busy: jsonRow(answer.busy) !== null,
+    installAvailable: answer.installAvailable === true,
+    probing: answer.probing === true,
+  };
+};
+
+const autoInstallEffects: AutoInstallEffects = {
+  readStatus: readInstallStatus,
+  readHostSignedIn: async () => {
+    try {
+      const result = await host.request({ method: 'GET', path: '/api/xuangene/cli-identity' });
+      if (result.status !== 200) return null;
+      const payload = jsonRow(result.body ? parseJson(result.body) : null);
+      const status = jsonText(payload?.status);
+      if (status === 'signed-in') return true;
+      if (status === 'signed-out' || status === 'unsupported') return false;
+      return null;
+    } catch {
+      return null;
+    }
+  },
+  fetchHandoff: async () => {
+    try {
+      const result = await host.request({ method: 'POST', path: '/api/xuangene/cli-handoff' });
+      if (result.status !== 200) return { kind: 'unavailable' };
+      const payload = jsonRow(result.body ? parseJson(result.body) : null);
+      const code = jsonText(payload?.handoffCode)?.trim();
+      return code ? { kind: 'code', code } : { kind: 'unavailable' };
+    } catch {
+      return { kind: 'unavailable' };
+    }
+  },
+  startInstall: async () => {
+    try {
+      const reply = await postJson('/install', {});
+      if (reply.ok === true) {
+        const jobId = jsonText(reply.jobId);
+        return jobId ? { kind: 'started', jobId } : { kind: 'failed' };
+      }
+      return jsonText(reply.code) === 'busy' ? { kind: 'busy' } : { kind: 'failed' };
+    } catch {
+      return { kind: 'failed' };
+    }
+  },
+  startSetup: async (handoffCode) => {
+    try {
+      const reply = await postJson('/setup', { handoffCode });
+      if (reply.ok === true) {
+        const jobId = jsonText(reply.jobId);
+        return jobId ? { kind: 'started', jobId } : { kind: 'failed' };
+      }
+      return jsonText(reply.code) === 'busy' ? { kind: 'busy' } : { kind: 'failed' };
+    } catch {
+      return { kind: 'failed' };
+    }
+  },
+  pollJob: async (jobId) => {
+    const deadline = Date.now() + INSTALL_JOB_LIMIT_MS;
+    for (;;) {
+      await sleepInstall(INSTALL_JOB_POLL_MS);
+      if (installDisposed) return 'cancelled';
+      if (Date.now() > deadline) return 'timeout';
+      const answer = await getJson(`/job/${encodeURIComponent(jobId)}`);
+      if (!answer) continue;
+      if (answer.ok === false) return 'failed';
+      const state = jsonText(answer.state);
+      if (state === 'done') return 'done';
+      if (state === 'cancelled') return 'cancelled';
+      if (state !== 'running') return 'failed';
+    }
+  },
+  hasBinaryNow: async () => {
+    const answer = await getJson('/status');
+    return jsonRow(answer?.binary) !== null;
+  },
+  readCliAuthenticated: async () => {
+    const answer = await getJson('/identity');
+    if (!answer || answer.ok !== true) return null;
+    return answer.authenticated === true;
+  },
+};
+
+const autoInstall = createAutoInstall(autoInstallEffects);
+
+const nextInstallDelay = (outcome: AutoInstallOutcome): number | null => {
+  if (outcome === 'installed' || outcome === 'already-installed' || outcome === 'cancelled' || outcome === 'gave-up') {
+    return null;
+  }
+  return outcome === 'failed' ? INSTALL_RETRY_FAIL_MS : INSTALL_RETRY_IDLE_MS;
+};
+
+const runAutoInstall = async (): Promise<void> => {
+  const outcome = await autoInstall.runOnce();
+  if (installDisposed) return;
+  const delay = nextInstallDelay(outcome);
+  if (delay === null) return;
+  installTimer = setTimeout(() => {
+    installTimer = null;
+    void runAutoInstall();
+  }, delay);
+};
+
 const POLL_MS = 30_000;
 const DELIVERY_FIRST_MS = 4_000;
 const DELIVERY_EVERY_MS = 12_000;
@@ -442,6 +587,17 @@ host.onReady(() => {
   }, UPDATE_FIRST_MS);
 });
 
+// First install runs once per app session; a self-scheduling timeout chain
+// waits for the service to come up and retries at a slower pace after failures.
+host.onReady(() => {
+  if (installStarted || installDisposed) return;
+  installStarted = true;
+  installTimer = setTimeout(() => {
+    installTimer = null;
+    void runAutoInstall();
+  }, INSTALL_FIRST_MS);
+});
+
 window.addEventListener('pagehide', () => {
   stopTeamEvents();
   stopGroupEvents();
@@ -456,5 +612,9 @@ window.addEventListener('pagehide', () => {
   updateTimer = null;
   if (updateLoop !== null) clearInterval(updateLoop);
   updateLoop = null;
+  installDisposed = true;
+  if (installTimer !== null) clearTimeout(installTimer);
+  installTimer = null;
+  wakeInstallSleep();
   host.dispose();
 });
