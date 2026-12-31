@@ -35,7 +35,7 @@ const pendingTask = (directory: string | null) => ({
 /** Only the show-payload fields a handoff case needs to override. */
 type ShowTaskOverrides = { project?: unknown; workflowName?: string | null };
 
-const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown; storage?: Record<string, JsonValue>; releasePending?: boolean; storageFail?: boolean; autostartOk?: boolean; activities?: GuestSessionActivitiesSnapshot['activities']; openSession?: 'hold' | { code: 'HOST_UNAVAILABLE' | 'NO_SESSION' | 'NOT_FOUND' | 'REQUEST_FAILED' | 'HOST_REJECTED' }; cliIdentity?: JsonRow; cliHandoff?: JsonRow; identityProbe?: JsonRow; respondService?: (method: string, path: string, body: JsonRow | null) => JsonRow | null; failService?: (method: string, path: string) => string | null; holdIdentity?: boolean; setupJobId?: string; jobFor?: (id: string) => JsonRow | null | undefined; taskEvents?: (path: string, respond: (body: JsonRow) => void) => void; startSession?: (request: StartSessionRequest) => StartSessionResult }) => {
+const mountPanel = async (options: { state: GuestLoadState; projects: GuestProject[]; tasks?: unknown[]; running?: unknown[]; pending?: unknown[]; roles?: unknown[]; workspaces?: unknown[]; daemonName?: string | null; daemonStatus?: string; features?: HostReadyContext['features']; models?: GuestModelOption[]; context?: string; showTask?: ShowTaskOverrides; bindOk?: boolean; directoryKind?: string; status?: unknown; release?: unknown; job?: unknown; storage?: Record<string, JsonValue>; releasePending?: boolean; storageFail?: boolean; autostartOk?: boolean; activities?: GuestSessionActivitiesSnapshot['activities']; openSession?: 'hold' | { code: 'HOST_UNAVAILABLE' | 'NO_SESSION' | 'NOT_FOUND' | 'REQUEST_FAILED' | 'HOST_REJECTED' }; cliIdentity?: JsonRow; cliHandoff?: JsonRow; identityProbe?: JsonRow; respondService?: (method: string, path: string, body: JsonRow | null) => JsonRow | null; failService?: (method: string, path: string) => string | null; holdIdentity?: boolean; holdInviteAction?: boolean; setupJobId?: string; jobFor?: (id: string) => JsonRow | null | undefined; taskEvents?: (path: string, respond: (body: JsonRow) => void) => void; startSession?: (request: StartSessionRequest) => StartSessionResult }) => {
   const bundle = await Bun.build({
     entrypoints: [fileURLToPath(new URL('./main.ts', import.meta.url))],
     target: 'browser', format: 'iife', write: false,
@@ -87,12 +87,14 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
   const opened: string[] = [];
   const openedUrls: string[] = [];
   const toasts: string[] = [];
+  const toastKinds: Array<{ message: string; kind: string }> = [];
   const hostRequests: JsonRow[] = [];
   const serviceCalls: Array<{ method: string; path: string; body: JsonRow | null }> = [];
   let heldHost: Extract<GuestMessage, { type: 'request' }> | null = null;
   let heldOpenSession: Extract<GuestMessage, { type: 'open-session' }> | null = null;
   let holdTasksNow = false;
   const heldTasks: Extract<GuestMessage, { type: 'service-request' }>[] = [];
+  let heldInviteAction: Extract<GuestMessage, { type: 'service-request' }> | null = null;
   let logOpens = 0;
   const send = (message: HostMessage) => window.dispatchEvent(new window.MessageEvent('message', { source: parent, data: message }));
   const reply = (message: GuestMessage, payload?: HostResultPayload) => {
@@ -152,6 +154,7 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
       }
       if (message.type === 'toast') {
         toasts.push(message.payload.message);
+        toastKinds.push({ message: message.payload.message, kind: message.payload.kind });
         reply(message);
         return;
       }
@@ -237,6 +240,13 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
           if ('id' in message) {
             send({ channel: 'openchamber.sdk', v: 1, type: 'result', id: message.id, ok: false, code: 'REQUEST_FAILED', error: failMessage });
           }
+          return;
+        }
+        if (
+          isPost && options.holdInviteAction && !heldInviteAction
+          && (path === '/workspace/invites/accept' || path === '/workspace/invites/decline')
+        ) {
+          heldInviteAction = message;
           return;
         }
         const custom = options.respondService?.(message.payload.method, path, body);
@@ -342,9 +352,18 @@ const mountPanel = async (options: { state: GuestLoadState; projects: GuestProje
     opened,
     openedUrls,
     toasts,
+    toastKinds,
     hostRequests,
     serviceCalls,
     storageSets,
+    releaseInviteAction: (override?: JsonRow) => {
+      const held = heldInviteAction;
+      heldInviteAction = null;
+      if (!held) return;
+      const custom = override ?? options.respondService?.(held.payload.method, held.payload.path, held.payload.body ? jsonRow(parseJson(held.payload.body)) : null)
+        ?? { ok: false, code: 'server' };
+      reply(held, { status: 200, body: JSON.stringify(custom) });
+    },
     releaseHostRequest: () => {
       const held = heldHost;
       heldHost = null;
@@ -3876,5 +3895,272 @@ describe('项目组工作台', () => {
     expect(openButton?.classList.contains('link')).toBe(false);
     expect(rejoinButton?.classList.contains('link')).toBe(true);
     expect(rejoinButton?.classList.contains('pri')).toBe(false);
+  });
+});
+
+describe('workspace invitation card', () => {
+  const inviteRow = (id: string, extra: JsonRow = {}): JsonRow => ({
+    id,
+    workspaceId: `ws-${id}`,
+    workspaceName: `空间${id}`,
+    inviterName: '小王',
+    inviterEmail: 'wang@example.com',
+    role: 'member',
+    status: 'pending',
+    createdAt: '2026-12-31T00:00:00Z',
+    expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+    ...extra,
+  });
+
+  const rowButton = (row: ParentNode, text: string): HTMLButtonElement => {
+    const found = [...row.querySelectorAll('button')].find((button) => button.textContent === text);
+    if (!found) throw new Error(`Missing row button: ${text}`);
+    return found;
+  };
+
+  const refreshPanel = async (panel: Awaited<ReturnType<typeof mountPanel>>): Promise<void> => {
+    Object.defineProperty(panel.document, 'visibilityState', { value: 'visible', configurable: true });
+    panel.document.dispatchEvent(new panel.window.Event('visibilitychange'));
+    await settle(16);
+  };
+
+  const invitesService = (
+    overrides: {
+      get?: () => JsonRow | null;
+      accept?: (body: JsonRow | null) => JsonRow;
+      decline?: (body: JsonRow | null) => JsonRow;
+    } = {},
+  ) => (method: string, path: string, body: JsonRow | null): JsonRow | null => {
+    if (path === '/workspace/invites') {
+      return overrides.get ? overrides.get() : { ok: true, payload: { invitations: [] } };
+    }
+    if (method === 'POST' && path === '/workspace/invites/accept') {
+      return overrides.accept ? overrides.accept(body) : { ok: true, payload: { invitationId: 'a', workspaceName: '空间a' } };
+    }
+    if (method === 'POST' && path === '/workspace/invites/decline') {
+      return overrides.decline ? overrides.decline(body) : { ok: true, payload: { invitationId: 'a', status: 'declined' } };
+    }
+    return null;
+  };
+
+  test('no invites renders no section', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: invitesService(),
+    });
+    await settle();
+    expect(panel.document.querySelector('[data-role="workspace-invites"]')).toBe(null);
+  });
+
+  test('renders before tasksView with count, row content and primary-first actions', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: invitesService({
+        get: () => ({
+          ok: true,
+          payload: {
+            invitations: [
+              inviteRow('a', { workspaceName: '主空间', inviterName: '小王', inviterEmail: 'wang@example.com', role: 'admin' }),
+              inviteRow('b'),
+            ],
+          },
+        }),
+      }),
+    });
+    await settle();
+    const section = mustFind<HTMLElement>(panel.document, '[data-role="workspace-invites"]');
+    expect(mustFind<HTMLElement>(section, '.sh b').textContent).toBe('空间邀请');
+    expect(mustFind<HTMLElement>(section, '.sh .n').textContent).toBe('2');
+    const todoHead = [...panel.document.querySelectorAll<HTMLElement>('.sh')]
+      .find((head) => head.querySelector('b')?.textContent === '待办');
+    if (!todoHead?.parentElement) throw new Error('Missing tasksView');
+    const panelEl = mustFind<HTMLElement>(panel.document, '.panel');
+    const children = [...panelEl.children];
+    expect(children.indexOf(section)).toBeLessThan(children.indexOf(todoHead.parentElement));
+
+    const rows = [...section.querySelectorAll<HTMLElement>('[data-role="workspace-invite"]')];
+    expect(rows).toHaveLength(2);
+    const first = rows[0]!;
+    const name = mustFind<HTMLElement>(first, '.t b');
+    expect(name.textContent).toBe('主空间');
+    expect(name.title).toBe('主空间');
+    expect(mustFind<HTMLElement>(first, '.tags .tag').textContent).toBe('管理员');
+    const meta = mustFind<HTMLElement>(first, '.m');
+    expect(meta.textContent).toBe('小王 邀请你加入 · 1 小时内过期');
+    expect(meta.title).toBe('小王（wang@example.com）');
+    const accept = rowButton(first, '接受');
+    const decline = rowButton(first, '拒绝');
+    expect(accept.classList.contains('pri')).toBe(true);
+    expect(decline.classList.contains('pri')).toBe(false);
+    expect(decline.classList.contains('danger')).toBe(false);
+    expect(accept.dataset.focus).toBe('wsinvite-accept:a');
+    expect(decline.dataset.focus).toBe('wsinvite-decline:a');
+    expect(accept.compareDocumentPosition(decline) & panel.window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test('renders with an empty workspace list or a stopped daemon', async () => {
+    const emptyWorkspaces = await mountPanel({
+      state: 'ready', projects: [], workspaces: [],
+      respondService: invitesService({ get: () => ({ ok: true, payload: { invitations: [inviteRow('a')] } }) }),
+    });
+    await settle();
+    expect(emptyWorkspaces.document.querySelector('[data-role="workspace-invites"]')).not.toBe(null);
+
+    const stopped = await mountPanel({
+      state: 'ready', projects: [], pending: [],
+      status: { ok: true, binary: { path: 'xuangene', installedVersion: '1.0.0' }, running: { running: false, state: 'stopped' } },
+      respondService: (method, path, body) => {
+        if (method === 'POST' && path === '/daemon/start') return { ok: true };
+        return invitesService({ get: () => ({ ok: true, payload: { invitations: [inviteRow('a')] } }) })(method, path, body);
+      },
+    });
+    await settle(16);
+    expect(stopped.document.querySelector('[data-role="workspace-invites"]')).not.toBe(null);
+  });
+
+  test('accept keeps button width while busy, posts invitationId, removes locally and toasts success', async () => {
+    let invites: JsonRow[] = [inviteRow('a', { workspaceName: '主空间' })];
+    const panel = await mountPanel({
+      state: 'ready', projects: [], holdInviteAction: true,
+      respondService: (method, path, body) => {
+        if (method === 'POST' && path === '/workspace/invites/accept') {
+          invites = [];
+          return {
+            ok: true,
+            payload: {
+              invitationId: jsonRow(body)?.invitationId,
+              workspaceId: 'ws-a',
+              workspaceName: '主空间',
+              role: 'member',
+            },
+          };
+        }
+        return invitesService({ get: () => ({ ok: true, payload: { invitations: invites } }) })(method, path, body);
+      },
+    });
+    await settle();
+    const row = mustFind<HTMLElement>(panel.document, '[data-role="workspace-invite"]');
+    const accept = rowButton(row, '接受');
+    accept.click();
+    await settle(2);
+
+    const post = panel.serviceCalls.find((call) => call.method === 'POST' && call.path === '/workspace/invites/accept');
+    expect(post?.body).toEqual({ invitationId: 'a' });
+    const busyRow = mustFind<HTMLElement>(panel.document, '[data-role="workspace-invite"]');
+    const busyAccept = rowButton(busyRow, '接受');
+    const busyDecline = rowButton(busyRow, '拒绝');
+    expect(busyAccept.disabled).toBe(true);
+    expect(busyDecline.disabled).toBe(true);
+    expect(busyAccept.textContent).toBe('接受');
+    expect(busyDecline.textContent).toBe('拒绝');
+
+    const getsBefore = panel.requests.filter((path) => path === '/workspace/invites').length;
+    panel.releaseInviteAction();
+    await settle(16);
+    expect(panel.document.querySelector('[data-role="workspace-invites"]')).toBe(null);
+    expect(panel.document.querySelector('[data-role="workspace-invite"]')).toBe(null);
+    expect(panel.toastKinds).toContainEqual({ message: '已加入空间 主空间', kind: 'success' });
+    expect(panel.requests.filter((path) => path === '/workspace/invites').length).toBeGreaterThan(getsBefore);
+    expect(panel.serviceCalls.some((call) => call.path === '/daemon/restart')).toBe(false);
+  });
+
+  test('decline removes the invite and shows an info toast without notifying membership', async () => {
+    let invites: JsonRow[] = [inviteRow('a')];
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: (method, path, body) => {
+        if (method === 'POST' && path === '/workspace/invites/decline') {
+          invites = [];
+          return { ok: true, payload: { invitationId: 'a', status: 'declined' } };
+        }
+        return invitesService({ get: () => ({ ok: true, payload: { invitations: invites } }) })(method, path, body);
+      },
+    });
+    await settle();
+    const row = mustFind<HTMLElement>(panel.document, '[data-role="workspace-invite"]');
+    rowButton(row, '拒绝').click();
+    await settle(16);
+    const post = panel.serviceCalls.find((call) => call.method === 'POST' && call.path === '/workspace/invites/decline');
+    expect(post?.body).toEqual({ invitationId: 'a' });
+    expect(panel.document.querySelector('[data-role="workspace-invite"]')).toBe(null);
+    expect(panel.toastKinds).toContainEqual({ message: '已拒绝空间邀请', kind: 'info' });
+  });
+
+  test('gone and already_member failures remove the row without an error banner', async () => {
+    const scenarios = [
+      { code: 'expired', kind: 'info', message: '该邀请已被处理或已过期' },
+      { code: 'invitation_not_pending', kind: 'info', message: '该邀请已被处理或已过期' },
+      { code: 'not-found', kind: 'info', message: '该邀请已被处理或已过期' },
+      { code: 'already_member', kind: 'success', message: '你已是该空间成员' },
+    ];
+    for (const scenario of scenarios) {
+      let handled = false;
+      const panel = await mountPanel({
+        state: 'ready', projects: [],
+        respondService: (method, path, body) => {
+          if (method === 'POST' && path === '/workspace/invites/accept') {
+            handled = true;
+            return { ok: false, code: scenario.code, message: 'x' };
+          }
+          return invitesService({
+            get: () => ({ ok: true, payload: { invitations: handled ? [] : [inviteRow('a')] } }),
+          })(method, path, body);
+        },
+      });
+      await settle();
+      rowButton(mustFind<HTMLElement>(panel.document, '[data-role="workspace-invite"]'), '接受').click();
+      await settle(16);
+      expect(panel.document.querySelector('[data-role="workspace-invite"]')).toBe(null);
+      expect(panel.document.querySelector('.error')).toBe(null);
+      expect(panel.toastKinds).toContainEqual({ message: scenario.message, kind: scenario.kind });
+      expect(panel.toastKinds.some((toast) => toast.kind === 'error')).toBe(false);
+    }
+  });
+
+  test('no_seats keeps the invite, re-enables buttons and shows an error toast', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: invitesService({
+        get: () => ({ ok: true, payload: { invitations: [inviteRow('a')] } }),
+        accept: () => ({ ok: false, code: 'no_seats', message: '席位已满' }),
+      }),
+    });
+    await settle();
+    rowButton(mustFind<HTMLElement>(panel.document, '[data-role="workspace-invite"]'), '接受').click();
+    await settle(14);
+    const row = mustFind<HTMLElement>(panel.document, '[data-role="workspace-invite"]');
+    expect(rowButton(row, '接受').disabled).toBe(false);
+    expect(rowButton(row, '拒绝').disabled).toBe(false);
+    expect(panel.toastKinds).toContainEqual({ message: '席位已满', kind: 'error' });
+  });
+
+  test('other failures keep the invite and toast the detail', async () => {
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: invitesService({
+        get: () => ({ ok: true, payload: { invitations: [inviteRow('a')] } }),
+        accept: () => ({ ok: false, code: 'server', message: '平台 500' }),
+      }),
+    });
+    await settle();
+    rowButton(mustFind<HTMLElement>(panel.document, '[data-role="workspace-invite"]'), '接受').click();
+    await settle(14);
+    expect(panel.document.querySelector('[data-role="workspace-invite"]')).not.toBe(null);
+    expect(panel.toastKinds).toContainEqual({ message: '操作未完成，请稍后重试：平台 500', kind: 'error' });
+  });
+
+  test('a disabled reply hides the whole section on the next refresh', async () => {
+    let disabled = false;
+    const panel = await mountPanel({
+      state: 'ready', projects: [],
+      respondService: invitesService({
+        get: () => (disabled ? { ok: true, disabled: true } : { ok: true, payload: { invitations: [inviteRow('a')] } }),
+      }),
+    });
+    await settle();
+    expect(panel.document.querySelector('[data-role="workspace-invites"]')).not.toBe(null);
+    disabled = true;
+    await refreshPanel(panel);
+    expect(panel.document.querySelector('[data-role="workspace-invites"]')).toBe(null);
   });
 });

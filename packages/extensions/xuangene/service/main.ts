@@ -29,6 +29,7 @@ import {
   type BindRequest, type TaskReply, type WorkspaceProbe,
 } from './tasks.ts';
 import { createGroupRoutes } from './groupRoutes.ts';
+import { createWorkspaceInviteRoutes } from './workspaceInvites.ts';
 import { clampWait, createTeamEventsClient, readDaemonStatus } from './teamEvents.ts';
 import {
   clampServiceWait, createTaskEventsDaemonClient, createTaskEventsHub, createTaskEventsLoop,
@@ -535,6 +536,25 @@ const groupRoutes = createGroupRoutes({
   groupEvents: groupEventsClient,
   cooldown: groupDeliveryCooldown,
 });
+const runWorkspaceInviteCli = async (args: string[]): Promise<RunResult> => {
+  const binary = resolveBinary();
+  if (!binary) {
+    return {
+      code: 2,
+      stdout: '',
+      stderr: JSON.stringify({ error: 'no xuangene binary to run invitation commands', code: 'cli-not-installed' }),
+      timedOut: false,
+    };
+  }
+  return runCli(binary, args, TASK_TIMEOUT_MS, await managedByOf(binary));
+};
+const workspaceInviteRoutes = createWorkspaceInviteRoutes({
+  runCli: runWorkspaceInviteCli,
+  onWorkspaceMembershipChanged: () => {
+    workspaceProbeCache = null;
+    tasksCache.invalidate();
+  },
+});
 
 const taskEventsHub = createTaskEventsHub({ invalidate: () => tasksCache.invalidate() });
 const taskEventsLoop = createTaskEventsLoop({
@@ -729,6 +749,19 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
     const method = req.method ?? 'GET';
     const body = method === 'POST' ? await readBody(req) : null;
     const result = await groupRoutes({ method, path: url.pathname, query: url.searchParams, body });
+    if (result) {
+      if (result.headers) {
+        for (const [name, value] of Object.entries(result.headers)) res.setHeader(name, value);
+      }
+      json(res, result.status, result.body);
+      return;
+    }
+  }
+
+  if (url.pathname.startsWith('/workspace/invites')) {
+    const method = req.method ?? 'GET';
+    const body = method === 'POST' ? await readBody(req) : null;
+    const result = await workspaceInviteRoutes({ method, path: url.pathname, query: url.searchParams, body });
     if (result) {
       if (result.headers) {
         for (const [name, value] of Object.entries(result.headers)) res.setHeader(name, value);

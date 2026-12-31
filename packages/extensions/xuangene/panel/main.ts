@@ -31,6 +31,10 @@ import {
   applyGroupBindings, applyGroupInvites, bindingRoleLabel, createGroupListsState, groupBindingTitle, groupBindings,
   normalizeGroupInviteDetail,
 } from './groupsView.ts';
+import {
+  applyWorkspaceInvites, createInitialWorkspaceInvitesState, workspaceInviteExpiry, workspaceInviteRoleLabel,
+  type PanelWorkspaceInvite, type WorkspaceInvitesState,
+} from './workspaceInvites.ts';
 
 const host = connectHost();
 const root = document.querySelector<HTMLElement>('#root');
@@ -109,6 +113,7 @@ button{font:inherit;color:inherit}
 .it .t .tag{font-size:10px;color:var(--oc-muted);white-space:nowrap}
 .it .t .tag.stale{color:var(--oc-warning-text)}
 .it .m{font-size:10.5px;color:var(--oc-muted);margin-top:2px}
+.wsinv-role{font-size:10px;color:var(--oc-muted);background:var(--oc-muted-surface);border-radius:5px;padding:0 5px;line-height:16px}
 .it .w{font-size:10.5px;color:var(--oc-warning-text);margin-top:2px}
 .it .e{font-size:10.5px;color:var(--oc-error-text);margin-top:2px}
 .sdot{width:8px;height:8px;border-radius:50%;background:var(--oc-success);flex:none}
@@ -356,6 +361,10 @@ let pickerMount: HTMLElement | null = null;
 let modelOptions: GuestModelOption[] | null = null;
 let submitting = false;
 let groupLists = createGroupListsState();
+let workspaceInvitesState: WorkspaceInvitesState = createInitialWorkspaceInvitesState();
+let wsInviteBusyId: string | null = null;
+let wsInvitesInflight = false;
+let wsInvitesEpoch = 0;
 type GroupJoinTarget = {
   memberId: string;
   workspaceId: string;
@@ -567,6 +576,30 @@ const loadGroups = async (): Promise<boolean> => {
   return invites.changed || bindings.changed;
 };
 
+const loadWorkspaceInvites = async (): Promise<boolean> => {
+  if (wsInvitesInflight) return false;
+  wsInvitesInflight = true;
+  const epoch = wsInvitesEpoch;
+  try {
+    const reply = await requestJson('GET', '/workspace/invites').catch((): JsonRow => ({}));
+    if (epoch !== wsInvitesEpoch) return false;
+    const update = applyWorkspaceInvites(workspaceInvitesState, reply);
+    workspaceInvitesState = update.state;
+    return update.changed;
+  } finally {
+    wsInvitesInflight = false;
+  }
+};
+
+const removeWorkspaceInvite = (id: string): void => {
+  wsInvitesEpoch += 1;
+  workspaceInvitesState = {
+    ...workspaceInvitesState,
+    items: workspaceInvitesState.items.filter((item) => item.id !== id),
+  };
+  render();
+};
+
 const loadTasks = async (): Promise<void> => {
   // A dialog must never repaint under itself: its inputs would lose focus.
   if (tasksInflight || screenOwned()) return;
@@ -576,21 +609,23 @@ const loadTasks = async (): Promise<void> => {
   // Failures always repaint; a successful body that has not changed does not.
   let changed = true;
   const groupsPromise = loadGroups().catch(() => false);
+  const wsInvitesPromise = loadWorkspaceInvites().catch(() => false);
   try {
     const payload = await requestJson('GET', '/tasks');
     const groupsChanged = await groupsPromise;
+    const wsInvitesChanged = await wsInvitesPromise;
     // The service answers 200 even for a failed CLI run; `ok: false` is the
     // discriminant. Never turn this into a status-code check.
     if (payload.ok === false) {
       const code = jsonText(payload.code) ?? 'task-list-failed';
       // The same code in a row has nothing new to draw.
-      changed = code !== tasksCode || groupsChanged;
+      changed = code !== tasksCode || groupsChanged || wsInvitesChanged;
       tasksCode = code;
       return;
     }
     const body = JSON.stringify(payload);
     // A recovered read repaints too: the error line has to go away.
-    changed = body !== lastTasksBody || tasksCode !== null || groupsChanged;
+    changed = body !== lastTasksBody || tasksCode !== null || groupsChanged || wsInvitesChanged;
     lastTasksBody = body;
     tasksCode = null;
     const view = normalizeTaskList(taskData(payload));
@@ -607,6 +642,7 @@ const loadTasks = async (): Promise<void> => {
     for (const taskId of failuresToClear(view.pending, failuresById)) void handoffEffects.clearFailure(taskId);
   } catch {
     await groupsPromise;
+    await wsInvitesPromise;
     tasksCode = 'service-unavailable';
   } finally {
     tasksInflight = false;
@@ -3229,6 +3265,114 @@ const groupSectionsView = (): HTMLElement | null => {
   return wrap;
 };
 
+const runWorkspaceInviteAction = async (kind: 'accept' | 'decline', invite: PanelWorkspaceInvite): Promise<void> => {
+  if (wsInviteBusyId !== null) return;
+  wsInviteBusyId = invite.id;
+  render();
+  let reply: JsonRow;
+  try {
+    reply = await requestJson(
+      'POST',
+      kind === 'accept' ? '/workspace/invites/accept' : '/workspace/invites/decline',
+      { invitationId: invite.id },
+    );
+  } catch {
+    reply = { ok: false, code: 'service-unavailable' };
+  } finally {
+    wsInviteBusyId = null;
+  }
+  const code = jsonText(reply.code) ?? '';
+  if (reply.ok === true) {
+    removeWorkspaceInvite(invite.id);
+    if (kind === 'accept') {
+      const name = jsonText(jsonRow(reply.payload)?.workspaceName) || invite.workspaceName;
+      toast(t('wsinvite.toast.accepted', { name }), 'success');
+      refreshWithTasks();
+    } else {
+      toast(t('wsinvite.toast.declined'), 'info');
+      void loadTasks();
+    }
+    return;
+  }
+  if (code === 'already_member') {
+    removeWorkspaceInvite(invite.id);
+    toast(t('wsinvite.toast.alreadyMember'), 'success');
+    refreshWithTasks();
+    return;
+  }
+  if (code === 'expired' || code === 'invitation_not_pending' || code === 'not-found') {
+    removeWorkspaceInvite(invite.id);
+    toast(t('wsinvite.toast.gone'), 'info');
+    return;
+  }
+  if (code === 'cli-too-old') {
+    wsInvitesEpoch += 1;
+    workspaceInvitesState = { items: [], disabled: true };
+    render();
+    return;
+  }
+  render();
+  const message = jsonText(reply.message)?.trim() ?? '';
+  if ((code === 'no_seats' || code === 'forbidden') && message) {
+    toast(message.slice(0, 200), 'error');
+  } else {
+    toast(t('toast.withDetail', {
+      message: t('wsinvite.toast.failed'),
+      detail: (message || code).slice(0, 160),
+    }), 'error');
+  }
+};
+
+const workspaceInvitesView = (): HTMLElement | null => {
+  if (workspaceInvitesState.disabled || workspaceInvitesState.items.length === 0) return null;
+  const section = el('section', 'rgroup');
+  section.dataset.role = 'workspace-invites';
+  section.append(sectionHead(t('wsinvite.title'), workspaceInvitesState.items.length, false));
+  const now = Date.now();
+  for (const invite of workspaceInvitesState.items) {
+    const row = el('div', 'it');
+    row.dataset.role = 'workspace-invite';
+    const title = el('div', 't');
+    const spaceName = invite.workspaceName || invite.workspaceId;
+    const nameEl = el('b', '', spaceName);
+    nameEl.title = spaceName;
+    title.append(nameEl);
+    const roleLabel = workspaceInviteRoleLabel(invite.role, t);
+    if (roleLabel) {
+      const tags = el('div', 'tags');
+      tags.append(el('span', 'tag wsinv-role', roleLabel));
+      title.append(tags);
+    }
+    row.append(title);
+    const inviterName = invite.inviterName.trim();
+    const inviterEmail = invite.inviterEmail.trim();
+    const inviterLabel = inviterName || inviterEmail;
+    const metaParts: string[] = [];
+    if (inviterLabel) metaParts.push(t('wsinvite.metaInviter', { inviter: inviterLabel }));
+    const expiry = workspaceInviteExpiry(invite.expiresAt, now);
+    if (expiry) metaParts.push(t(expiry.key, expiry.params));
+    if (metaParts.length > 0) {
+      const metaText = metaParts.join(' · ');
+      const meta = el('div', 'm', metaText);
+      meta.title = inviterName && inviterEmail && inviterName !== inviterEmail
+        ? `${inviterName}（${inviterEmail}）`
+        : metaText;
+      row.append(meta);
+    }
+    const acts = el('div', 'acts');
+    const accept = button(t('wsinvite.accept'), 'pri', () => { void runWorkspaceInviteAction('accept', invite); });
+    accept.disabled = wsInviteBusyId !== null;
+    accept.dataset.focus = `wsinvite-accept:${invite.id}`;
+    const decline = button(t('wsinvite.decline'), '', () => { void runWorkspaceInviteAction('decline', invite); });
+    decline.disabled = wsInviteBusyId !== null;
+    decline.dataset.focus = `wsinvite-decline:${invite.id}`;
+    acts.append(accept, decline);
+    row.append(acts);
+    section.append(row);
+  }
+  return section;
+};
+
 const groupJoinDialog = (view: GroupJoinState): HTMLElement => {
   const mask = el('div', 'mask');
   mask.setAttribute('data-role', 'group-join');
@@ -3341,6 +3485,8 @@ const render = (): void => {
     panel.append(serviceCard(status));
     const problem = tasksProblem();
     if (problem) panel.append(el('div', 'error', problem));
+    const wsInvites = workspaceInvitesView();
+    if (wsInvites) panel.append(wsInvites);
     if (taskState.list) panel.append(tasksView(taskState.list, failuresById, preparingTasks, pendingDirectories, taskHandlers, activities));
     const groups = groupSectionsView();
     if (groups) panel.append(groups);
