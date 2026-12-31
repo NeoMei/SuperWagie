@@ -114,6 +114,7 @@ button{font:inherit;color:inherit}
 .it .t .tag.stale{color:var(--oc-warning-text)}
 .it .m{font-size:10.5px;color:var(--oc-muted);margin-top:2px}
 .wsinv-role{font-size:10px;color:var(--oc-muted);background:var(--oc-muted-surface);border-radius:5px;padding:0 5px;line-height:16px}
+.wsinv-meta{font-size:10.5px;color:var(--oc-muted);margin-top:2px;line-height:1.45;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .it .w{font-size:10.5px;color:var(--oc-warning-text);margin-top:2px}
 .it .e{font-size:10.5px;color:var(--oc-error-text);margin-top:2px}
 .sdot{width:8px;height:8px;border-radius:50%;background:var(--oc-success);flex:none}
@@ -3353,7 +3354,7 @@ const workspaceInvitesView = (): HTMLElement | null => {
     if (expiry) metaParts.push(t(expiry.key, expiry.params));
     if (metaParts.length > 0) {
       const metaText = metaParts.join(' · ');
-      const meta = el('div', 'm', metaText);
+      const meta = el('div', 'wsinv-meta', metaText);
       meta.title = inviterName && inviterEmail && inviterName !== inviterEmail
         ? `${inviterName}（${inviterEmail}）`
         : metaText;

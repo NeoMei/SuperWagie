@@ -3985,9 +3985,11 @@ describe('workspace invitation card', () => {
     expect(name.textContent).toBe('主空间');
     expect(name.title).toBe('主空间');
     expect(mustFind<HTMLElement>(first, '.tags .tag').textContent).toBe('管理员');
-    const meta = mustFind<HTMLElement>(first, '.m');
+    const meta = mustFind<HTMLElement>(first, '.wsinv-meta');
     expect(meta.textContent).toBe('小王 邀请你加入 · 1 小时内过期');
     expect(meta.title).toBe('小王（wang@example.com）');
+    expect(meta.classList.contains('m')).toBe(false);
+    expect(panel.document.getElementById('xg-style')?.textContent ?? '').toContain('.wsinv-meta{');
     const accept = rowButton(first, '接受');
     const decline = rowButton(first, '拒绝');
     expect(accept.classList.contains('pri')).toBe(true);
