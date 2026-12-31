@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.8.26 · 29 December 2026</p>
+    <p class="lead">Current stable release 2.8.28 · 31 December 2026</p>
+    <h2>2.8.28 · Silent Xuangene setup, continuous UniHub identity sync, and workspace invite reminders</h2>
+    <ul>
+      <li>Signed-in UniHub desktop users without a local Xuangene CLI now get silent background installation, one-time UniHub handoff sign-in without opening a browser, daemon startup, and autostart enabled automatically.</li>
+      <li>Quieter workbench setup and identity alignment: opening the workbench during a background install no longer pops the wizard (progress stays in the top status card); manual installs auto-close 2 seconds after completion; a resident 60-second identity guard switches the local CLI cleanly when idle if the UniHub account changes; and transient <code>not-found</code> responses no longer show an error banner.</li>
+      <li>Added a Workspace Invites card in the Xuangene workbench with one-click Accept/Decline (supporting zero-workspace accounts without restarting the daemon), paired with bottom-right arrival cards, native OS notifications, and sidebar/rail unread badges.</li>
+      <li>The Apple silicon macOS package is signed with a Developer ID certificate (<code>QUUKK LLC.</code>, <code>UJ9QW86MZ3</code>) and notarized by Apple. The Windows x64 installer and app executable are formally signed via Certum SimplySign with an RFC 3161 timestamp.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.28">View the full 2.8.28 release information</a> (previous release <a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.27">v2.8.27</a>)</p>
     <h2>2.8.26 · Free model fallback, automatic post-checkout model setup, and realtime refresh</h2>
     <ul>
       <li>Free and unprovisioned accounts automatically fall back to built-in free models on startup, including when no default model is saved or a stale <code>superwagie/*</code> configuration remains from another account, while preserving BYOK providers.</li>
