@@ -26,6 +26,10 @@ import { createAutoUpdate, type AutoUpdateEffects } from './update.ts';
 import {
   createAutoInstall, type AutoInstallEffects, type AutoInstallOutcome,
 } from './auto-install.ts';
+import {
+  createIdentitySync, SYNC_FAILURE_RETRY_MS,
+  type CliIdentity, type HostIdentity, type IdentitySyncEffects, type IdentitySyncOutcome, type SyncStatus,
+} from './identity-sync.ts';
 
 const host = connectHost();
 
@@ -394,6 +398,142 @@ const runAutoInstall = async (): Promise<void> => {
   }, delay);
 };
 
+const SYNC_FIRST_MS = 45_000;
+const SYNC_EVERY_MS = 60_000;
+const SYNC_STOP_POLL_MS = 2_000;
+const SYNC_STOP_ATTEMPTS = 4;
+
+let syncTimer: ReturnType<typeof setTimeout> | null = null;
+let syncSleepTimer: ReturnType<typeof setTimeout> | null = null;
+let syncSleepResolve: (() => void) | null = null;
+let syncStarted = false;
+let syncDisposed = false;
+
+const sleepSync = (ms: number): Promise<void> => new Promise((resolve) => {
+  if (syncDisposed) {
+    resolve();
+    return;
+  }
+  syncSleepResolve = resolve;
+  syncSleepTimer = setTimeout(() => {
+    syncSleepTimer = null;
+    syncSleepResolve = null;
+    resolve();
+  }, ms);
+});
+
+const wakeSyncSleep = (): void => {
+  if (syncSleepTimer !== null) clearTimeout(syncSleepTimer);
+  syncSleepTimer = null;
+  const resolveSleep = syncSleepResolve;
+  syncSleepResolve = null;
+  resolveSleep?.();
+};
+
+const readHostIdentity: IdentitySyncEffects['readHostIdentity'] = async (): Promise<HostIdentity> => {
+  try {
+    const result = await host.request({ method: 'GET', path: '/api/xuangene/cli-identity' });
+    if (result.status !== 200) return { kind: 'other' };
+    const payload = jsonRow(result.body ? parseJson(result.body) : null);
+    const centralUserId = jsonText(payload?.centralUserId)?.trim() ?? '';
+    if (jsonText(payload?.status) !== 'signed-in' || !centralUserId) return { kind: 'other' };
+    return { kind: 'signed-in', centralUserId, serverUrl: jsonText(payload?.serverUrl) ?? '' };
+  } catch {
+    return { kind: 'other' };
+  }
+};
+
+const readSyncStatus: IdentitySyncEffects['readStatus'] = async (): Promise<SyncStatus | null> => {
+  const answer = await getJson('/status');
+  if (!answer) return null;
+  const run = jsonRow(answer.running);
+  return {
+    ok: answer.ok !== false,
+    hasBinary: jsonRow(answer.binary) !== null,
+    busy: jsonRow(answer.busy) !== null,
+    running: run?.running === true,
+    state: jsonText(run?.state) ?? '',
+    activeTasks: jsonNumber(run?.activeTasks),
+  };
+};
+
+const readCliIdentity: IdentitySyncEffects['readCliIdentity'] = async (): Promise<CliIdentity> => {
+  const answer = await getJson('/identity');
+  if (!answer || answer.ok !== true) return { kind: 'unknown' };
+  if (answer.authenticated === true) {
+    return {
+      kind: 'authenticated',
+      unihubUserId: jsonText(answer.unihubUserId),
+      serverUrl: jsonText(answer.serverUrl) ?? '',
+    };
+  }
+  return { kind: 'unauthenticated', code: jsonText(answer.code) ?? '' };
+};
+
+const identitySyncEffects: IdentitySyncEffects = {
+  readHostIdentity,
+  readStatus: readSyncStatus,
+  readCliIdentity,
+  stopDaemon: async () => {
+    try {
+      const reply = await postJson('/daemon/stop', {});
+      return reply.ok === true;
+    } catch {
+      return false;
+    }
+  },
+  confirmStopped: async () => {
+    for (let attempt = 0; attempt < SYNC_STOP_ATTEMPTS; attempt += 1) {
+      await sleepSync(SYNC_STOP_POLL_MS);
+      if (syncDisposed) return false;
+      const answer = await getJson('/status');
+      const run = jsonRow(answer?.running);
+      if (run?.running === false && jsonText(run.state) === 'stopped') return true;
+    }
+    return false;
+  },
+  fetchHandoff: autoInstallEffects.fetchHandoff,
+  loginIdentity: async (input) => {
+    try {
+      const reply = await postJson('/identity/login', {
+        handoffCode: input.handoffCode,
+        expectedUserId: input.expectedUserId,
+        expectedServerUrl: input.expectedServerUrl,
+      });
+      if (reply.ok === true) return { ok: true };
+      return { ok: false, code: jsonText(reply.code) ?? 'login_failed' };
+    } catch {
+      return { ok: false, code: 'login_failed' };
+    }
+  },
+  startDaemon: async (expected) => {
+    try {
+      const body: JsonRow = expected
+        ? { expectedUserId: expected.expectedUserId, expectedServerUrl: expected.expectedServerUrl }
+        : {};
+      const reply = await postJson('/daemon/start', body);
+      return reply.ok === true;
+    } catch {
+      return false;
+    }
+  },
+};
+
+const identitySync = createIdentitySync(identitySyncEffects);
+
+const nextSyncDelay = (outcome: IdentitySyncOutcome): number => (
+  outcome === 'failed' || outcome === 'cooldown' ? SYNC_FAILURE_RETRY_MS : SYNC_EVERY_MS
+);
+
+const runIdentitySync = async (): Promise<void> => {
+  const outcome = await identitySync.runOnce();
+  if (syncDisposed) return;
+  syncTimer = setTimeout(() => {
+    syncTimer = null;
+    void runIdentitySync();
+  }, nextSyncDelay(outcome));
+};
+
 const POLL_MS = 30_000;
 const DELIVERY_FIRST_MS = 4_000;
 const DELIVERY_EVERY_MS = 12_000;
@@ -598,6 +738,17 @@ host.onReady(() => {
   }, INSTALL_FIRST_MS);
 });
 
+// Identity guard starts after the first-install attempt so both never race on
+// the service at startup, then follows the same self-scheduling chain.
+host.onReady(() => {
+  if (syncStarted || syncDisposed) return;
+  syncStarted = true;
+  syncTimer = setTimeout(() => {
+    syncTimer = null;
+    void runIdentitySync();
+  }, SYNC_FIRST_MS);
+});
+
 window.addEventListener('pagehide', () => {
   stopTeamEvents();
   stopGroupEvents();
@@ -616,5 +767,9 @@ window.addEventListener('pagehide', () => {
   if (installTimer !== null) clearTimeout(installTimer);
   installTimer = null;
   wakeInstallSleep();
+  syncDisposed = true;
+  if (syncTimer !== null) clearTimeout(syncTimer);
+  syncTimer = null;
+  wakeSyncSleep();
   host.dispose();
 });

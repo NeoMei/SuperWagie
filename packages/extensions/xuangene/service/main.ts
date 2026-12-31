@@ -671,6 +671,10 @@ const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Prom
       { ok: false, code: 'identity_busy', message: identityErrorMessage('identity_busy') },
       () => identityService.login(request),
     );
+    if (result.ok === true) {
+      workspaceProbeCache = null;
+      tasksCache.invalidate();
+    }
     json(res, 200, result);
     return;
   }
