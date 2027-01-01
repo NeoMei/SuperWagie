@@ -47,6 +47,7 @@ export const createGracefulShutdownRuntime = (dependencies) => {
     getRelayService,
     getRelayReconcileTimer,
     getSpacesHost = () => null,
+    getSuperBotsProvider = () => null,
     getPlatformModelRuntime = () => null,
     getPlatformCommerceRuntime = () => null,
     getPlatformAccountRuntime = () => null,
@@ -85,6 +86,7 @@ export const createGracefulShutdownRuntime = (dependencies) => {
     // Both embedded stop() and daemon exits use this sequence. Close admission
     // synchronously above, then stop viewers before draining their services.
     const cleanupOperations = [
+      () => getSuperBotsProvider()?.close(),
       () => stopOpenCodeRuntimeUpdater(),
       () => clearInterval(getRelayReconcileTimer()),
       () => getPlatformAccountRuntime()?.close(),
