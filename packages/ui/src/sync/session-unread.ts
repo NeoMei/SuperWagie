@@ -24,7 +24,7 @@ export const hasManualUnread = (session: Session | undefined): boolean => (
   Boolean(session) && manualUnreadSchema.safeParse(session?.metadata).success
 )
 
-export type UnreadBoundary = {
+type UnreadBoundary = {
   previousViewed: number | undefined
   idle: number
   scrollPending: boolean

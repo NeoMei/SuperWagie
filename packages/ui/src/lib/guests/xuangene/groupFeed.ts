@@ -8,7 +8,7 @@ import {
 
 const POLL_INTERVAL_MS = 5_000;
 
-export type XuangeneGroupBinding = {
+type XuangeneGroupBinding = {
   groupId: string;
   groupName: string;
   memberId: string;

@@ -18,7 +18,7 @@ export type XuangeneGroupInvite = {
   workspaceName: string;
 };
 
-export type XuangeneGroupInviteSnapshot = {
+type XuangeneGroupInviteSnapshot = {
   invites: XuangeneGroupInvite[];
   revision: number;
 };
