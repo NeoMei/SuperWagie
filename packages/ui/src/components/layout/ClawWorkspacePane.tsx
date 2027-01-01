@@ -11,9 +11,11 @@ import { invokeDesktopCommand } from '@/lib/desktopNative';
 import { proxyGuestServiceRequest } from '@/lib/guests/service';
 import { useI18n } from '@/lib/i18n';
 import { useInputStore } from '@/sync/input-store';
-import { applyXiashuoStreamUpdate, parseXiashuoAttachPayload, parseXiashuoStreamUpdate } from '@/lib/xiashuoRelay';
+import { useGuestBadgeStore } from '@/lib/guests/badge-store';
+import { applyXiashuoStreamUpdate, parseXiashuoAttachPayload, parseXiashuoStreamUpdate, parseXiashuoUnreadCount } from '@/lib/xiashuoRelay';
 import { readPlatformIdentitySession, subscribePlatformAccountState } from '@/lib/platformAccount';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { runtimeFetch } from '@/lib/runtime-fetch';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import {
@@ -36,6 +38,7 @@ const MAX_CONSECUTIVE_AUTO_RELOGINS = 2;
 const BENMA_ADD_AGENT_REQUEST = '__OC_BENMA_ADD_AGENT__';
 const BENMA_ATTACH_PREFIX = '__OC_BENMA_ATTACH__::';
 const BENMA_STREAM_PREFIX = '__OC_BENMA_STREAM__::';
+const BENMA_UNREAD_PREFIX = '__OC_BENMA_UNREAD__::';
 const ADD_AGENT_HOOK_SCRIPT = [
   '(() => {',
   '  if (window.__ocBenmaAddAgentHook) return;',
@@ -79,7 +82,36 @@ const loginUrlSuccessSchema = z.object({
 
 type ResolvedLoginUrl = { url: string; sub: string | null };
 
-const resolveLoginUrl = async (): Promise<ResolvedLoginUrl | null> => {
+const resolveLoginUrl = async (origin?: string | null): Promise<ResolvedLoginUrl | null> => {
+  const handoffOrigin = resolveXiashuoOrigin(origin);
+  try {
+    const response = await runtimeFetch('/api/platform-account/xiashuo/web-handoff', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ origin: handoffOrigin, returnTo: '/app' }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (response.ok) {
+      const payload = await response.json().catch(() => null) as {
+        status?: string;
+        centralUserId?: string | null;
+        url?: string;
+      } | null;
+      if (payload?.status === 'handoff' && typeof payload.url === 'string' && payload.url) {
+        const target = new URL(payload.url);
+        if (target.hostname !== 'unihub.quukk.com'
+          && target.pathname.replace(/\/+$/, '') !== '/api/auth/unihub/start') {
+          return {
+            url: withXiashuoBenmaEmbed(payload.url),
+            sub: typeof payload.centralUserId === 'string' && payload.centralUserId ? payload.centralUserId : null,
+          };
+        }
+      }
+    }
+  } catch {
+    // Fall back to the local assertion flow below.
+  }
   try {
     const proxy = await proxyGuestServiceRequest(CLAW_GUEST_ID, { method: 'GET', path: '/login-url' });
     if (proxy.ok && 'body' in proxy.result) {
@@ -184,7 +216,7 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
     const epoch = authEpochRef.current;
     reloginInFlightRef.current = true;
     try {
-      const resolved = await resolveLoginUrl();
+      const resolved = await resolveLoginUrl(workspaceOriginRef.current);
       if (!mountedRef.current || authEpochRef.current !== epoch) return false;
       if (!resolved) {
         syncedUserIdRef.current = null;
@@ -246,7 +278,7 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
 
   const openInBrowserWithCurrentUser = React.useCallback(async () => {
     let target = activeUrlRef.current || workspaceOriginRef.current || DEFAULT_XIASHUO_WEB_URL;
-    const resolved = await resolveLoginUrl();
+    const resolved = await resolveLoginUrl(workspaceOriginRef.current);
     if (resolved) target = resolved.url;
     else if (isXiashuoOneShotLoginUrl(target)) target = withXiashuoBenmaEmbed(`${resolveXiashuoOrigin(target)}/`);
     void openExternalUrl(target);
@@ -265,8 +297,9 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
       url && !isXiashuoOneShotLoginUrl(url) ? url : `${resolveXiashuoOrigin(url)}/`,
     );
     const epoch = authEpochRef.current;
+    const handoffOrigin = resolveXiashuoOrigin(url, workspaceOriginRef.current);
     let cancelled = false;
-    void resolveLoginUrl().then(async (resolved) => {
+    void resolveLoginUrl(handoffOrigin).then(async (resolved) => {
       if (cancelled) return;
       if (authEpochRef.current !== epoch) {
         // The platform account was signed out or switched while the login URL
@@ -444,6 +477,16 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
             : '已引用该会话；直接在犇马输入框发送消息即可');
         } catch {
           // Malformed payload: ignore.
+        }
+      }
+      if (message.startsWith(BENMA_UNREAD_PREFIX)) {
+        try {
+          const count = parseXiashuoUnreadCount(JSON.parse(message.slice(BENMA_UNREAD_PREFIX.length)));
+          if (count !== null) {
+            useGuestBadgeStore.getState().setBadge(CLAW_GUEST_ID, count);
+          }
+        } catch {
+          // Malformed unread payload: ignore.
         }
       }
       if (message === '__OC_BENMA_SEND_OK__') {

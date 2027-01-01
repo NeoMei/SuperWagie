@@ -1085,6 +1085,46 @@ describe('UniHub device runtime', () => {
     });
   });
 
+  it('mints a 虾说 web handoff URL through the AgentWiki-compatible device-handoff contract', async () => {
+    const forwarded = [];
+    const originalAuthority = authority;
+    authority = async (url, init) => {
+      if (url.pathname === '/api/auth/unihub/seamless/device-handoff') {
+        forwarded.push({ origin: url.origin, body: JSON.parse(init.body) });
+        return Response.json({ status: 'ready', handoffCode: 'x'.repeat(43), expiresIn: 90 });
+      }
+      return originalAuthority(url, init);
+    };
+    runtime = createDeviceAccountRuntime({ dataDir, env, now: () => clock, fetchImpl: authority });
+    const app = express();
+    registerDeviceAccountRoutes(app, {
+      runtime,
+      resolveIdentity: async () => owner,
+      isRequestOriginAllowed: async () => true,
+    });
+
+    await runtime.begin(owner, 'register');
+    clock += 1500;
+    await runtime.poll(owner);
+
+    const res = await request(app)
+      .post('/api/platform-account/xiashuo/web-handoff')
+      .send({ origin: 'https://agentsbb.quukk.com', returnTo: '/app' })
+      .expect(200);
+    expect(res.body).toEqual({
+      status: 'handoff',
+      centralUserId: 'actor',
+      url: `https://agentsbb.quukk.com/#/app/unihub?seamless_handoff=${'x'.repeat(43)}&returnTo=%2Fapp`,
+      origin: 'https://agentsbb.quukk.com',
+    });
+    expect(forwarded).toEqual([{ origin: 'https://agentsbb.quukk.com', body: { accessToken: grant.accessToken } }]);
+
+    await request(app)
+      .post('/api/platform-account/xiashuo/web-handoff')
+      .send({ origin: 'https://evil.example.com' })
+      .expect(400);
+  });
+
   it('blocks sending a non-production UniHub token to default production AgentWiki and returns environment_mismatch', async () => {
     const forwardedBearers = [];
     const testOrigin = 'https://unihub-test.quukk.com';

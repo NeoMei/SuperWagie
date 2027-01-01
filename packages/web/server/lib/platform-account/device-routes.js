@@ -77,6 +77,7 @@ export function registerDeviceAccountRoutes(app, {
   }));
   app.post(prefix + '/logout', route(async (identity, _req, res) => res.json(await runtime.logout(identity))));
   app.post(prefix + '/agentwiki/web-handoff', body, route(async (identity, req, res) => res.json(await runtime.agentwikiWebHandoff(identity, req.body))));
+  app.post(prefix + '/xiashuo/web-handoff', body, route(async (identity, req, res) => res.json(await runtime.xiashuoWebHandoff(identity, req.body))));
   app.get(prefix + '/xuangene/web-origin', route(async (_identity, _req, res) => res.json({ origin: await runtime.xuangeneWebOrigin() })));
   app.post(prefix + '/xuangene/web-handoff', body, route(async (identity, req, res) => res.json(await runtime.xuangeneWebHandoff(identity, req.body))));
   const forward = (endpoint, afterSuccess, { awaitAfterSuccess = false } = {}) => route(async (identity, req, res) => {
