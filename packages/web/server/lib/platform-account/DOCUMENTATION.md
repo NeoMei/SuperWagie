@@ -616,6 +616,12 @@ isolated proxy in the SuperWagie app process. This is trusted server
 configuration because the origin receives the current UniHub user access
 token. Old installs and instances without that origin retain legacy billing.
 
+### Seamless web handoffs (AgentWiki and Xiashuo)
+
+- `POST /api/platform-account/agentwiki/web-handoff` and `POST /api/platform-account/xiashuo/web-handoff` exchange the current verified UniHub device access token server-side at the target origin's `/api/auth/unihub/seamless/device-handoff` endpoint and return a single-use handoff URL without exposing the bearer to the renderer.
+- Xiashuo handoff defaults to `https://agentsbb.quukk.com`, allows explicit loopback HTTP origins (`localhost`, `127.0.0.1`, `[::1]`), and supports private or staging instances via `OPENCHAMBER_XIASHUO_WEB_ORIGIN` (an `http:` or `https:` origin without credentials, query, or hash). Unknown origins fail with HTTP 400 (`invalid_xiashuo_origin`), and `returnTo` is constrained to safe relative paths (default `/app`). Ready responses return a hash-router handoff URL (`/#/app/unihub?seamless_handoff=...&returnTo=...`).
+- Both handoff endpoints block cross-environment credential forwarding: when `OPENCHAMBER_UNIHUB_API_URL` points to a non-loopback, non-production UniHub authority and the corresponding target override (`OPENCHAMBER_AGENTWIKI_WEB_ORIGIN` or `OPENCHAMBER_XIASHUO_WEB_ORIGIN`) is unset, targeting the default production web origin skips upstream token submission and returns `status: 'direct'` with `reason: 'environment_mismatch'`.
+
 ### Device monitoring
 
 The optional monitor accepts a random installation UUID, platform, version and either a lifecycle event or a batch of up to 20 timestamped feature names from an authenticated workspace. Feature batches carry session creation, message delivery, model changes and completed foreground intervals of 1 to 86400 seconds. Hosted app activity uses the webapp platform. The first visible workspace includes app_started in its existing request. They use the public ingestion endpoint and leave fault state unchanged. It permits only the registered production application. Enterprise mode blocks both reporting channels. The device token goes only to the grant endpoint. A short-lived, session-bound reporting grant signs status requests. The public write key cannot read data or submit verified status. Failures have no effect on product access, wallet or model calls.
