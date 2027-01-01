@@ -62,6 +62,12 @@ async function fixture(options = {}) {
   bridge.get(root + '/work', (req, res) => {
     events.pulls.push(req.query);
     if (events.disconnect) return res.sendStatus(410);
+    if (events.paginate) {
+      const offset = Number(req.query.cursor || 0);
+      const items = events.work.slice(offset, offset + 5);
+      const nextCursor = offset + 5 < events.work.length ? String(offset + 5) : undefined;
+      return res.json({ items, nextCursor, viewRev: 1 });
+    }
     res.json({ items: events.work, viewRev: 1, nextCursor: 'next' });
   });
   bridge.get(root + '/work/:id/context', (req, res) => {
@@ -362,4 +368,17 @@ it('reserves status capacity when four inference slots are busy', async () => {
     state: 'running', meter: { runId: 'run_busy_2', state: 'unknown' },
   });
   expect(f.events.calls).toHaveLength(4);
+});
+
+it('reaches controls on later pages at capacity, then revisits deferred generations', async () => {
+  const f = await fixture();
+  f.events.paginate = true;
+  for (let index = 0; index < 4; index++) f.enqueue('busy_' + index, 'trial', { prompt: 'hold' });
+  f.enqueue('deferred', 'trial');
+  await f.submit();
+  await wait(() => expect(f.events.calls).toHaveLength(4));
+  f.enqueue('stop', 'cancel', { targetRequestId: 'busy_0' }, { deadline: later(2500) });
+  await vi.waitFor(() => expect(f.result('stop')?.result).toBe('cancelled'), { timeout: 3000 });
+  await wait(() => expect(f.result('deferred')?.result).toBe('reply'));
+  expect(f.events.calls).toHaveLength(5);
 });

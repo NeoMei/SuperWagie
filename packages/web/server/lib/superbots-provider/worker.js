@@ -140,16 +140,14 @@ export function createWorker(source, journal) {
           signal.throwIfAborted();
         }
       }
-      let full = false;
       for (const work of response.items) {
         if (work.kind === 'cancel' || work.kind === 'status') continue;
-        if (inflight.size >= 4) {
-          full = true;
-          break;
-        }
+        if (inflight.size >= 4) break;
         schedule(work);
       }
-      if (!full) cursor = response.nextCursor;
+      // Scan the entire view for controls even at capacity. Unstarted
+      // generations remain outstanding and reappear on the next pass.
+      cursor = response.nextCursor;
       await delay(inflight.size ? 250 : 1000, undefined, { signal, ref: false });
     }
   }
