@@ -1,3 +1,4 @@
+import { containsSuperBotsInvite } from './superBotsInvite';
 import { normalizePath } from '@/lib/pathNormalization';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 import { countSyncPersistenceSerialization } from '@/sync/performance-diagnostics';
@@ -101,7 +102,7 @@ export const writeChatDraft = (
   const envelope = readEnvelope();
   const key = getChatDraftIdentityKey(identity);
   const mentions = Array.from(new Set(confirmedMentions));
-  if (!text && mentions.length === 0) {
+  if (containsSuperBotsInvite(text) || (!text && mentions.length === 0)) {
     if (!(key in envelope.drafts)) return;
     delete envelope.drafts[key];
   } else {

@@ -1284,3 +1284,18 @@ Explicitly pasted issue, pull request and tracker links resolve through the curr
 The editor retains the URL as its text and draws the resolved title in place. Clicking the chip opens the escaped captured context; deleting the chip or removing it in the preview removes its outgoing context. Picker and pasted references share composerReferenceKey deduplication, with explicit picker options taking precedence. Both Send and Queue wait for an in-progress paste lookup before consuming context. Repeated Enter during that wait is rejected, and editing the draft during the wait cancels the old send.
 
 The visible composer owns pending reads by runtime instance, draft identity, project, connected account, reader and provider URL matchers. The hook captures those owners together; each manager reads only from its captured scope. Switching any owner withdraws results and pending sends. A late result cannot attach to the new owner. Locale changes preserve resolved context. Web, Electron, hosted mobile and Capacitor use the existing connected server adapters. VS Code preserves ordinary text and its existing picker support limits.
+
+## SuperBots invitations
+
+The four-line SuperBots invitation is an explicit send action for the selected
+agent. The composer reserves that protocol text before queueing, reference
+expansion or model dispatch. Parallel runs, shell input, attachments, presets
+and BTW cannot submit it. Invalid invitations stay in the editor. The draft
+store excludes invitation text because it contains a one-time address.
+
+Web, Electron, hosted mobile and Capacitor send only the service origin,
+invitation ID and selected agent name through runtimeFetch. The server checks
+the owner, service and grant. VS Code has no claim endpoint. No client visits
+the pasted address. Only a 202 with state claimed confirms the handoff.
+SuperBots reports testing and registration. A delayed response can clear only
+the unchanged invitation on the original runtime and draft.
