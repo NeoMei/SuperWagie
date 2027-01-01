@@ -26,7 +26,7 @@ test('user center opens outside Settings, navigation stays read-only and explici
         addon_renewal: { enabled: false, version: 1 }, addon_offers: [], orders: [walletOrder] }] };
     const recordedOrder = { id: walletOrder.id, productId: 'superwagie', offerName: walletOrder.offer_name, amount: walletOrder.amount,
       paymentStatus: walletOrder.payment_status, fulfillmentStatus: walletOrder.fulfillment_status, refundStatus: walletOrder.refund_status, createdAt: walletOrder.created_at };
-    const creditBatches = [['subscription', '180000000', '2027-01-01T00:00:00Z'], ['addon', '60000000', '2027-11-01T00:00:00Z']]
+    const creditBatches = [['subscription', '180000000', '2029-01-01T00:00:00Z'], ['addon', '60000000', '2029-11-01T00:00:00Z']]
       .map(([kind, available, expiresAt]) => ({ id: kind, kind, productId: 'superwagie', sourceScope: 'product', available, expiresAt, reserved: '0', startsAt: '2026-11-01T00:00:00Z', frozen: false }));
     const activityStart = '2025-11-25T00:00:00Z';
     const activityAsOf = '2026-11-24T12:00:00Z';
@@ -101,8 +101,8 @@ test('user center opens outside Settings, navigation stays read-only and explici
     const personal = { id: 'fixture-personal', name: 'My account', kind: 'personal', role: 'owner' };
     let payer = team;
     const accountState = () => ({
-      status: 'signed-in', user, accounts: walletScenario ? [team, personal] : [team], accountId: payer.id, expiresAt: '2027-01-01T12:00:00Z',
-      membership: [{ id: 'fixture-membership', product_id: 'superwagie', status: 'active', paid_through: payer === team ? '2027-01-01T00:00:00Z' : '2027-02-01T00:00:00Z',
+      status: 'signed-in', user, accounts: walletScenario ? [team, personal] : [team], accountId: payer.id, expiresAt: '2029-01-01T12:00:00Z',
+      membership: [{ id: 'fixture-membership', product_id: 'superwagie', status: 'active', paid_through: payer === team ? '2029-01-01T00:00:00Z' : '2029-02-01T00:00:00Z',
         offer: { name: payer === team ? 'Fixture membership' : 'Personal membership' } }],
       credits: { available: payer === team ? '240000000' : '80000000', reserved: '8000000', ...(walletScenario && { batches: creditBatches }) },
       consoleUrl: walletScenario ? null : 'https://unihub.example.test/console', modelService: 'available', ...(walletScenario && { productCreditWallet: true }),
@@ -159,7 +159,7 @@ test('user center opens outside Settings, navigation stays read-only and explici
         if (accountId !== payer.id) return Response.json({ error: 'platform_account_changed' }, { status: 409 });
         return Response.json({ ...keyState, accountId });
       }
-      if (url.pathname.endsWith('/api/platform-account/session')) return Response.json({ status: 'signed-in', user, expiresAt: '2027-01-01T12:00:00Z' });
+      if (url.pathname.endsWith('/api/platform-account/session')) return Response.json({ status: 'signed-in', user, expiresAt: '2029-01-01T12:00:00Z' });
       if (url.pathname.endsWith('/api/platform-account/profile')) return Response.json({ id: user.id, username: 'fixture-reviewer', displayName: user.name, email: user.email, avatarAvailable: false, version: '1' });
       if (url.pathname.endsWith('/api/platform-account')) return Response.json(accountState());
       if (url.pathname.endsWith('/api/platform-account/commerce')) return Response.json({
@@ -418,7 +418,7 @@ test('user center opens outside Settings, navigation stays read-only and explici
         assert.equal(await evaluate(`(() => {
           const summary = document.querySelector('[data-platform-account-summary]');
           return summary?.innerText.includes('240') && summary.innerText.includes('Fixture membership')
-            && summary.querySelector('time')?.dateTime === '2027-01-01T00:00:00Z';
+            && summary.querySelector('time')?.dateTime === '2029-01-01T00:00:00Z';
         })()`), true, 'The confirmed payer credits, membership and expiry must remain visible across tabs');
         assert.equal(await evaluate(`document.querySelector('[role="dialog"] .overlay-scrollbar-container').scrollTop`), 0, 'Switching destinations should start at the top');
         if (process.env.PLATFORM_ACCOUNT_EVIDENCE_DIR) {
@@ -445,7 +445,7 @@ test('user center opens outside Settings, navigation stays read-only and explici
     assert.equal(await evaluate(`(() => {
       const summary = document.querySelector('[data-platform-account-summary]');
       return summary?.innerText.includes('80') && summary.innerText.includes('Personal membership')
-        && summary.querySelector('time')?.dateTime === '2027-02-01T00:00:00Z';
+        && summary.querySelector('time')?.dateTime === '2029-02-01T00:00:00Z';
     })()`), true, 'The sidebar must show the confirmed personal credits, plan and expiry');
     await click('[data-platform-account-tab="billing"]');
     await until(`${sectionContent}.innerText.includes('Personal membership')`, 'Membership did not use the personal payer');

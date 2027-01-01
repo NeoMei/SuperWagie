@@ -921,9 +921,9 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     return signedOut;
   }
 
-  const isCrossEnvironmentAgentWikiHandoff = (targetOrigin) => (
-    targetOrigin === DEFAULT_AGENTWIKI_WEB_ORIGIN
-    && !optionalTrimmedString.safeParse(env.OPENCHAMBER_AGENTWIKI_WEB_ORIGIN).success
+  const isCrossEnvironmentDefaultTarget = (targetOrigin, defaultOrigin, configuredOrigin) => (
+    targetOrigin === defaultOrigin
+    && !optionalTrimmedString.safeParse(configuredOrigin).success
     && origin.origin !== DEFAULT_UNIHUB_ORIGIN
     && !isLoopbackHost(origin.hostname)
   );
@@ -994,7 +994,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     return { kind: 'unavailable', diagnostic };
   }
 
-  async function seamlessWebHandoff(identity, targetOrigin, safeReturnTo, { checkDefaultAgentWikiEnvironment = false, handoffPath = '/unihub' } = {}) {
+  async function seamlessWebHandoff(identity, targetOrigin, safeReturnTo, { checkDefaultTargetEnvironment = null, handoffPath = '/unihub' } = {}) {
     const key = keyFor(identity);
     const directUrl = `${targetOrigin}${safeReturnTo}`;
 
@@ -1016,7 +1016,14 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     }
 
     const centralUserId = session.verified.user.id;
-    if (checkDefaultAgentWikiEnvironment && isCrossEnvironmentAgentWikiHandoff(targetOrigin)) {
+    if (
+      checkDefaultTargetEnvironment
+      && isCrossEnvironmentDefaultTarget(
+        targetOrigin,
+        checkDefaultTargetEnvironment.defaultOrigin,
+        checkDefaultTargetEnvironment.configuredOrigin,
+      )
+    ) {
       const diagnostic = {
         code: 'environment_mismatch',
         authorityOrigin: origin.origin,
@@ -1074,14 +1081,25 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     const body = parseInput(agentwikiHandoffInput, input ?? {});
     const targetOrigin = resolveTrustedAgentWikiOrigin(body.origin, env.OPENCHAMBER_AGENTWIKI_WEB_ORIGIN);
     const safeReturnTo = sanitizeAgentWikiReturnTo(body.returnTo);
-    return seamlessWebHandoff(identity, targetOrigin, safeReturnTo, { checkDefaultAgentWikiEnvironment: true });
+    return seamlessWebHandoff(identity, targetOrigin, safeReturnTo, {
+      checkDefaultTargetEnvironment: {
+        defaultOrigin: DEFAULT_AGENTWIKI_WEB_ORIGIN,
+        configuredOrigin: env.OPENCHAMBER_AGENTWIKI_WEB_ORIGIN,
+      },
+    });
   }
 
   async function xiashuoWebHandoff(identity, input = {}) {
     const body = parseInput(xiashuoHandoffInput, input ?? {});
     const targetOrigin = resolveTrustedXiashuoOrigin(body.origin, env.OPENCHAMBER_XIASHUO_WEB_ORIGIN);
     const safeReturnTo = sanitizeXiashuoReturnTo(body.returnTo);
-    const handoff = await seamlessWebHandoff(identity, targetOrigin, safeReturnTo, { handoffPath: '/#/app/unihub' });
+    const handoff = await seamlessWebHandoff(identity, targetOrigin, safeReturnTo, {
+      checkDefaultTargetEnvironment: {
+        defaultOrigin: DEFAULT_XIASHUO_WEB_ORIGIN,
+        configuredOrigin: env.OPENCHAMBER_XIASHUO_WEB_ORIGIN,
+      },
+      handoffPath: '/#/app/unihub',
+    });
     return { ...handoff, origin: targetOrigin };
   }
 

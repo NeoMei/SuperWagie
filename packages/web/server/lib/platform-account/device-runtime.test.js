@@ -1183,6 +1183,24 @@ describe('UniHub device runtime', () => {
       },
     });
     expect(forwardedBearers).toHaveLength(0);
+
+    const xiashuoRes = await request(app)
+      .post('/api/platform-account/xiashuo/web-handoff')
+      .send({ origin: 'https://agentsbb.quukk.com', returnTo: '/app' })
+      .expect(200);
+    expect(xiashuoRes.body).toEqual({
+      status: 'direct',
+      centralUserId: 'actor',
+      url: 'https://agentsbb.quukk.com/app',
+      origin: 'https://agentsbb.quukk.com',
+      reason: 'environment_mismatch',
+      diagnostic: {
+        code: 'environment_mismatch',
+        authorityOrigin: 'https://unihub-test.quukk.com',
+        targetOrigin: 'https://agentsbb.quukk.com',
+      },
+    });
+    expect(forwardedBearers).toHaveLength(0);
   });
 
   it('refreshes and retries AgentWiki device-handoff once after a 401 and surfaces diagnostic on persistent failure', async () => {
