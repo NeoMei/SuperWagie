@@ -165,6 +165,7 @@ To check it worked, open Settings → Providers: an Enterprise mode notice with 
 
 ### What changes
 
+- The server declines SuperBots invitations and stops processing SuperBots requests.
 - Model providers come only from your OpenCode config. Connecting a provider, signing in to one, adding a key or creating a custom provider is turned off in OpenChamber; removing or switching accounts that already exist still works. This only closes the way in through the app; the lock itself is the OpenCode policy described below. Signing in to an MCP server from your OpenCode config still works, since it reaches that server and not a model provider.
 - Account-key activation, automatic model setup and its connection test are disabled; existing setup status remains readable, and native OpenCode model choices remain available.
 - Account-key OCR is disabled; its local adapter refuses external document submissions, status polls and result reads.

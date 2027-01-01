@@ -167,6 +167,7 @@ import { createDispatchResultsRuntime } from './lib/dispatch-results/runtime.js'
 import { createWatchServer } from './lib/watch/server.js';
 import { createPoolServer } from './lib/pools/server.js';
 import { createSessionLeadContext } from './lib/session-lead/composition.js';
+import { registerSuperBotsProvider } from './lib/superbots-provider/runtime.js';
 import { isWorkflowFeatureAvailable } from './lib/workflows/feature-flag.js';
 import { createWorkflowAgentSessions } from './lib/workflows/agent-session.js';
 import { createWorkflowRuntime } from './lib/workflows/runtime.js';
@@ -438,6 +439,7 @@ let agentToolRuntime = null;
 let limitFailoverRuntime = null;
 let managedConfigRuntime = null;
 let platformModelRuntime = null;
+let superBotsProvider = null;
 let productModelProxy = null;
 let platformAccountRuntime = null;
 let platformCommerceRuntime = null;
@@ -2504,6 +2506,7 @@ const setupProxy = (...args) => serverUtilsRuntime.setupProxy(...args);
 const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   process,
   shutdownTimeoutMs: SHUTDOWN_TIMEOUT,
+  getSuperBotsProvider: () => superBotsProvider,
   stopOpenCodeRuntimeUpdater: () => openCodeBundledRuntimeUpdater.stop(),
   getExitOnShutdown: () => exitOnShutdown,
   getIsShuttingDown: () => isShuttingDown,
@@ -3201,6 +3204,15 @@ async function main(options = {}) {
     skipBodyParsing: (req) => spacesHost?.skipsBodyParsing(req) === true || machinesRuntime?.skipsBodyParsing(req) === true,
   });
   uiAuthController = bootstrapResult.uiAuthController;
+  superBotsProvider = await registerSuperBotsProvider(app, {
+    dataDir: OPENCHAMBER_DATA_DIR,
+    isRequestOriginAllowed,
+    resolveOwner: async (req, res) => {
+      const identity = await uiAuthController.resolvePlatformAccessContext(req, res, { allowUrlToken: false });
+      const account = platformServicesEnabled ? platformAccountRuntime : deviceAccount;
+      return identity && account ? account.instancePrincipal(identity) : null;
+    },
+  });
   desktopWork.registerRoute(app, {
     hasDesktopRuntimeConfig: Boolean(getDesktopRuntimeConfig),
     isAuthorized: (req, res) => isRequestAuthorized(req, res, { tunnelAuthController, uiAuthController }),

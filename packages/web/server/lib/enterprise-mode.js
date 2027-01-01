@@ -42,6 +42,8 @@ import { z } from 'zod';
  *   refused at the same boundary; existing activation receipts stay readable.
  *   The local account-key OCR adapter also refuses every external submission,
  *   poll and document read in enterprise mode (`embedded-knowledge`).
+ * - SuperBots invitation claims, background work, inference, and receipt
+ *   uploads are disabled (`superbots-provider`).
  * - UniHub platform model admission and gateway requests are refused
  *   (`platform-model`). Its configured provider is omitted at managed startup.
  * - Jev classification is off, unless the administrator pinned their own

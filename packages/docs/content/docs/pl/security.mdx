@@ -165,6 +165,7 @@ environment:
 
 ### Co się zmienia
 
+- Serwer odrzuca zaproszenia SuperBots i przestaje obsługiwać jego żądania.
 - Raportowanie aktywności urządzenia i błędów jest wyłączone, nawet jeśli wcześniej było włączone.
 - Dostawcy modeli pochodzą wyłącznie z Twojej konfiguracji OpenCode. Podłączanie dostawcy, logowanie się do niego, dodawanie klucza i tworzenie własnego dostawcy są w OpenChamber wyłączone; usuwanie i przełączanie istniejących kont działa dalej. To zamyka tylko drogę przez aplikację; właściwą blokadą jest polityka OpenCode opisana niżej. Logowanie do serwera MCP z Twojej konfiguracji OpenCode działa dalej, bo łączy z tym serwerem, a nie z dostawcą modeli.
 - Wspólne ustawienia modeli nie pozwalają dodawać połączeń, kluczy ani punktów końcowych. Testy i wywołania modeli odrzucają zewnętrzne adresy. Dotychczasowy wybór modeli OpenCode pozostaje dostępny. Aktywacja kluczy z poziomu konta, automatyczna konfiguracja modeli i test połączenia również są wyłączone; dotychczasowy stan konfiguracji pozostaje dostępny do odczytu.
