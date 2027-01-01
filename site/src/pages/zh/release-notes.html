@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>更新说明</h1>
-    <p class="lead">当前正式版本 2.8.29 · 2026年12月31日</p>
+    <p class="lead">当前正式版本 2.8.30 · 2027年1月1日</p>
+    <h2>2.8.30 · 内置虾说面板 HashRouter 统一免登交接修复与未读角标同步</h2>
+    <ul>
+      <li>新增虾说专用 UniHub 免登交接接口，同时识别传统路径与 hash 路由（<code>/#/app</code>、<code>/#/app/unihub</code>）以及一次性 <code>seamless_handoff</code> 链接，避免已登录页面被误判为未登录而反复自动重登，也不再因旧路径兼容重定向打断一次性凭据兑换。</li>
+      <li>在面板初始化请求在途期间发生平台账号切换或退出时，自动清理旧嵌入站点的本地存储再回退，并阻止非生产 UniHub 环境在未显式配置目标地址时向默认生产虾说转发令牌。</li>
+      <li>接入内置虾说未读消息计数上报，实时同步显示到犇马右侧栏对应图标角标。</li>
+      <li>Apple 芯片版 macOS 安装包已使用 Developer ID 证书（<code>QUUKK LLC.</code>，<code>UJ9QW86MZ3</code>）签名并通过 Apple 公证。Windows x64 安装包与主程序已通过 Certum SimplySign 正式签名并附带 RFC 3161 时间戳。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.30">查看 2.8.30 的完整发布信息</a>（历史版本 2.8.29 见 <a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.29">v2.8.29</a>）</p>
     <h2>2.8.29 · 内置虾说面板登录与账号切换稳定性优化、界面技能列表精简</h2>
     <ul>
       <li>优化内置虾说面板登录流程：每次挂载面板重新签发一次性登录链接，避免切换标签页或重新打开时重复使用已消费凭据导致失败；未登录时留在虾说页面而不错误跳转 UniHub 登录页；后台服务绑定当前宿主实例端口，避免多实例并行时探测错误端口。</li>

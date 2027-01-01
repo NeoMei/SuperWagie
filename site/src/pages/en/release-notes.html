@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.8.29 · 31 December 2026</p>
+    <p class="lead">Current stable release 2.8.30 · 1 January 2027</p>
+    <h2>2.8.30 · Embedded Xiashuo HashRouter UniHub handoff and right-rail unread badge</h2>
+    <ul>
+      <li>Added a dedicated Xiashuo UniHub web handoff endpoint and updated route detection to recognize both legacy and hash routes (<code>/#/app</code>, <code>/#/app/unihub</code>) as well as one-shot <code>seamless_handoff</code> links, preventing signed-in views from looping back into auto-login or interrupting one-shot handoff redemption.</li>
+      <li>Cleared stale embedded origin storage before falling back when the platform account switches or signs out while initialization is in flight, and blocked cross-environment credential forwarding from non-production UniHub authorities to default production Xiashuo unless explicitly overridden.</li>
+      <li>Wired embedded Xiashuo unread count updates to the matching right-rail guest icon badge in real time.</li>
+      <li>The Apple silicon macOS package is signed with a Developer ID certificate (<code>QUUKK LLC.</code>, <code>UJ9QW86MZ3</code>) and notarized by Apple. The Windows x64 installer and app executable are formally signed via Certum SimplySign with an RFC 3161 timestamp.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.30">View the full 2.8.30 release information</a> (previous release <a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.29">v2.8.29</a>)</p>
     <h2>2.8.29 · Embedded Xiashuo login stability and cleaner UI skill lists</h2>
     <ul>
       <li>Stabilized embedded Xiashuo sign-in: mints a fresh one-shot login URL on every mount so switching tabs or remounting never replays a consumed assertion, stays on the Xiashuo page instead of falling back to the UniHub login page when signed out, and pins the guest service to the owning host API port when multiple instances run side by side.</li>
