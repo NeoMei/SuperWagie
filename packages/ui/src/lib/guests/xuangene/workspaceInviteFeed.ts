@@ -18,7 +18,7 @@ export type XuangeneWorkspaceInvite = {
   expiresAt: string;
 };
 
-export type XuangeneWorkspaceInviteSnapshot = {
+type XuangeneWorkspaceInviteSnapshot = {
   invites: XuangeneWorkspaceInvite[];
   revision: number;
 };

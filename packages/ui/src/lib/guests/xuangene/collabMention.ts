@@ -40,7 +40,7 @@ const sessionMetadataSchema = z.object({
   }),
 });
 
-export type CollabMention =
+type CollabMention =
   | { kind: 'node'; nodeId: string; nodeName: string }
   | { kind: 'project_group'; groupId: string; memberId: string; memberName: string; workspaceId: string };
 type NodeMention = Extract<CollabMention, { kind: 'node' }>;
