@@ -161,6 +161,10 @@ const agentwikiHandoffInput = z.object({
   origin: z.string().trim().max(256).optional(),
   returnTo: z.string().trim().max(512).optional(),
 }).strict();
+const xiashuoHandoffInput = z.object({
+  origin: z.string().trim().max(256).optional(),
+  returnTo: z.string().trim().max(512).optional(),
+}).strict();
 const xuangeneHandoffInput = z.object({
   origin: z.string().trim().max(256).optional(),
   returnTo: z.string().trim().max(512).optional(),
@@ -175,6 +179,7 @@ const agentwikiLegacyPasswordRequired = z.object({
 });
 const DEFAULT_UNIHUB_ORIGIN = 'https://unihub.quukk.com';
 const DEFAULT_AGENTWIKI_WEB_ORIGIN = 'https://agentwiki.quukk.com';
+const DEFAULT_XIASHUO_WEB_ORIGIN = 'https://agentsbb.quukk.com';
 const isLoopbackHost = (hostname) => ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
 const sanitizeAgentWikiReturnTo = (raw) => {
   const parsed = optionalTrimmedString.safeParse(raw);
@@ -214,6 +219,47 @@ const resolveTrustedAgentWikiOrigin = (requestedOrigin, configuredOrigin) => {
   const isLoopbackHttp = parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname);
   if (!allowed.has(parsed.origin) && !isLoopbackHttp) {
     throw denied('invalid_agentwiki_origin', 400);
+  }
+  return parsed.origin;
+};
+const sanitizeXiashuoReturnTo = (raw) => {
+  const parsed = optionalTrimmedString.safeParse(raw);
+  if (!parsed.success) return '/app';
+  const trimmed = parsed.data;
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/api/') || trimmed.startsWith('/unihub') || trimmed.startsWith('/app/unihub')) {
+    return '/app';
+  }
+  return trimmed;
+};
+const resolveTrustedXiashuoOrigin = (requestedOrigin, configuredOrigin) => {
+  const allowed = new Set([DEFAULT_XIASHUO_WEB_ORIGIN]);
+  const configured = optionalTrimmedString.safeParse(configuredOrigin);
+  let configuredCleanOrigin = null;
+  if (configured.success) {
+    const parsedConfigured = new URL(configured.data);
+    if (parsedConfigured.username || parsedConfigured.password || parsedConfigured.search || parsedConfigured.hash
+      || !['https:', 'http:'].includes(parsedConfigured.protocol)) {
+      throw new Error('Invalid OPENCHAMBER_XIASHUO_WEB_ORIGIN');
+    }
+    configuredCleanOrigin = parsedConfigured.origin;
+    allowed.add(configuredCleanOrigin);
+  }
+  const requested = optionalTrimmedString.safeParse(requestedOrigin);
+  const candidate = requested.success
+    ? requested.data
+    : (configuredCleanOrigin ?? DEFAULT_XIASHUO_WEB_ORIGIN);
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw denied('invalid_xiashuo_origin', 400);
+  }
+  if (parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) {
+    throw denied('invalid_xiashuo_origin', 400);
+  }
+  const isLoopbackHttp = parsed.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname);
+  if (!allowed.has(parsed.origin) && !isLoopbackHttp) {
+    throw denied('invalid_xiashuo_origin', 400);
   }
   return parsed.origin;
 };
@@ -948,7 +994,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     return { kind: 'unavailable', diagnostic };
   }
 
-  async function seamlessWebHandoff(identity, targetOrigin, safeReturnTo, { checkDefaultAgentWikiEnvironment = false } = {}) {
+  async function seamlessWebHandoff(identity, targetOrigin, safeReturnTo, { checkDefaultAgentWikiEnvironment = false, handoffPath = '/unihub' } = {}) {
     const key = keyFor(identity);
     const directUrl = `${targetOrigin}${safeReturnTo}`;
 
@@ -1003,7 +1049,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
       return {
         status: 'handoff',
         centralUserId,
-        url: `${targetOrigin}/unihub?seamless_handoff=${encodeURIComponent(outcome.handoffCode)}&returnTo=${encodeURIComponent(safeReturnTo)}`,
+        url: `${targetOrigin}${handoffPath}?seamless_handoff=${encodeURIComponent(outcome.handoffCode)}&returnTo=${encodeURIComponent(safeReturnTo)}`,
       };
     }
 
@@ -1029,6 +1075,14 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     const targetOrigin = resolveTrustedAgentWikiOrigin(body.origin, env.OPENCHAMBER_AGENTWIKI_WEB_ORIGIN);
     const safeReturnTo = sanitizeAgentWikiReturnTo(body.returnTo);
     return seamlessWebHandoff(identity, targetOrigin, safeReturnTo, { checkDefaultAgentWikiEnvironment: true });
+  }
+
+  async function xiashuoWebHandoff(identity, input = {}) {
+    const body = parseInput(xiashuoHandoffInput, input ?? {});
+    const targetOrigin = resolveTrustedXiashuoOrigin(body.origin, env.OPENCHAMBER_XIASHUO_WEB_ORIGIN);
+    const safeReturnTo = sanitizeXiashuoReturnTo(body.returnTo);
+    const handoff = await seamlessWebHandoff(identity, targetOrigin, safeReturnTo, { handoffPath: '/#/app/unihub' });
+    return { ...handoff, origin: targetOrigin };
   }
 
   async function verifiedPlatformSession(identity) {
@@ -1091,7 +1145,7 @@ export function createDeviceAccountRuntime({ dataDir, env = process.env, fetchIm
     return { ...handoff, origin: targetOrigin };
   }
 
-  return { appId, authMethods, begin, poll, passwordLogin, sendVerificationCode, resendVerificationCode, verifyVerificationCode, authorize, completeMfa, register, identitySession, refreshSession, actor, commerce, profile, logout, agentwikiWebHandoff, xuangeneWebOrigin, xuangeneWebHandoff,
+  return { appId, authMethods, begin, poll, passwordLogin, sendVerificationCode, resendVerificationCode, verifyVerificationCode, authorize, completeMfa, register, identitySession, refreshSession, actor, commerce, profile, logout, agentwikiWebHandoff, xiashuoWebHandoff, xuangeneWebOrigin, xuangeneWebHandoff,
     xuangeneCliIdentity, xuangeneCliHandoff,
     monitor,
     instancePrincipal: (identity) => ({ issuer: origin.origin, userId: actor(identity).actingUserId }),

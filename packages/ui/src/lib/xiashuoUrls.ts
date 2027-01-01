@@ -9,12 +9,75 @@ export const DEFAULT_XIASHUO_WEB_URL = 'https://agentsbb.quukk.com';
 export const withXiashuoBenmaEmbed = (rawUrl: string): string => {
   try {
     const url = new URL(rawUrl);
-    url.searchParams.set('benma', '1');
+    const legacyPath = normalizeRoutePath(url.pathname);
+    // 虾说 Web 使用 HashRouter；旧路径形态的 handoff 入口会先触发一次整页重定向，
+    // 打断正在兑换的一次性 handoffCode。直接改写成 hash 路由再交给 webview。
+    if (!url.hash.startsWith('#/') && (legacyPath === '/app/unihub' || legacyPath === '/unihub')) {
+      const route = `${legacyPath}${url.search}`;
+      url.pathname = '/';
+      url.search = '';
+      url.hash = `#${route}`;
+    }
+    if (url.hash.startsWith('#/')) {
+      const rawRoute = url.hash.slice(1);
+      const queryIndex = rawRoute.indexOf('?');
+      const routePath = queryIndex >= 0 ? rawRoute.slice(0, queryIndex) : rawRoute;
+      const params = new URLSearchParams(queryIndex >= 0 ? rawRoute.slice(queryIndex + 1) : '');
+      params.set('benma', '1');
+      url.hash = `#${routePath}?${params.toString()}`;
+    } else {
+      url.searchParams.set('benma', '1');
+    }
     return url.toString();
   } catch {
     return rawUrl;
   }
 };
+
+const normalizeRoutePath = (value: string): string => {
+  const trimmed = value.replace(/\/+$/, '');
+  return trimmed || '/';
+};
+
+type XiashuoLocation = {
+  url: URL;
+  routePath: string;
+  routeParams: URLSearchParams;
+};
+
+const parseXiashuoLocation = (rawUrl: string): XiashuoLocation | null => {
+  try {
+    const url = new URL(rawUrl);
+    const hash = url.hash || '';
+    if (hash.startsWith('#/')) {
+      const rawRoute = hash.slice(1);
+      const queryIndex = rawRoute.indexOf('?');
+      const rawPath = queryIndex >= 0 ? rawRoute.slice(0, queryIndex) : rawRoute;
+      return {
+        url,
+        routePath: normalizeRoutePath(rawPath),
+        routeParams: new URLSearchParams(queryIndex >= 0 ? rawRoute.slice(queryIndex + 1) : ''),
+      };
+    }
+    return {
+      url,
+      routePath: normalizeRoutePath(url.pathname),
+      routeParams: url.searchParams,
+    };
+  } catch {
+    return null;
+  }
+};
+
+const readXiashuoParam = (location: XiashuoLocation, name: string): string | null => {
+  const routeValue = location.routeParams.get(name);
+  if (routeValue !== null) return routeValue;
+  return location.url.searchParams.get(name);
+};
+
+const hasXiashuoParam = (location: XiashuoLocation, name: string): boolean => (
+  location.routeParams.has(name) || location.url.searchParams.has(name)
+);
 
 const assertionClaimsSchema = z.object({
   sub: z.string().min(1),
@@ -50,8 +113,9 @@ const decodeBase64Url = (input: string): string | null => {
 export const extractXiashuoAssertionSubject = (rawUrl: string | null | undefined): string | null => {
   if (!rawUrl) return null;
   try {
-    const url = new URL(rawUrl);
-    const token = url.searchParams.get('assertion') ?? '';
+    const location = parseXiashuoLocation(rawUrl);
+    if (!location) return null;
+    const token = readXiashuoParam(location, 'assertion') ?? '';
     const dot = token.indexOf('.');
     if (dot <= 0) return null;
     const jsonText = decodeBase64Url(token.slice(0, dot));
@@ -65,10 +129,11 @@ export const extractXiashuoAssertionSubject = (rawUrl: string | null | undefined
 
 /** True when the webview is showing the signed-in 虾说 workbench (`/app`). */
 export const isXiashuoAppUrl = (rawUrl: string, webBase = DEFAULT_XIASHUO_WEB_URL): boolean => {
+  const location = parseXiashuoLocation(rawUrl);
+  if (!location) return false;
   try {
-    const url = new URL(rawUrl);
     const base = new URL(webBase);
-    return url.origin === base.origin && (url.pathname.replace(/\/+$/, '') || '/') === '/app';
+    return location.url.origin === base.origin && location.routePath === '/app';
   } catch {
     return false;
   }
@@ -80,13 +145,14 @@ export const isXiashuoAppUrl = (rawUrl: string, webBase = DEFAULT_XIASHUO_WEB_UR
  * `/?login_ticket=...` landing used by LoginTicketBootstrap is not signed-out.
  */
 export const isXiashuoSignedOutUrl = (rawUrl: string, webBase = DEFAULT_XIASHUO_WEB_URL): boolean => {
+  const location = parseXiashuoLocation(rawUrl);
+  if (!location) return false;
   try {
-    const url = new URL(rawUrl);
     const base = new URL(webBase);
-    if (url.origin !== base.origin) return false;
-    if (url.searchParams.get('login_ticket')) return false;
-    const path = url.pathname.replace(/\/+$/, '') || '/';
-    return path === '/' || path === '/login';
+    if (location.url.origin !== base.origin) return false;
+    if (readXiashuoParam(location, 'login_ticket')) return false;
+    if (readXiashuoParam(location, 'seamless_handoff')) return false;
+    return location.routePath === '/' || location.routePath === '/login';
   } catch {
     return false;
   }
@@ -100,14 +166,12 @@ export const isXiashuoSignedOutUrl = (rawUrl: string, webBase = DEFAULT_XIASHUO_
  */
 export const isXiashuoOneShotLoginUrl = (rawUrl: string | null | undefined): boolean => {
   if (!rawUrl) return false;
-  try {
-    const url = new URL(rawUrl);
-    if (url.searchParams.has('assertion') || url.searchParams.has('login_ticket')) return true;
-    const path = url.pathname.replace(/\/+$/, '');
-    return path === '/api/auth/benma/assert' || path === '/api/auth/unihub/start';
-  } catch {
-    return false;
-  }
+  const location = parseXiashuoLocation(rawUrl);
+  if (!location) return false;
+  if (hasXiashuoParam(location, 'assertion')
+    || hasXiashuoParam(location, 'login_ticket')
+    || hasXiashuoParam(location, 'seamless_handoff')) return true;
+  return location.routePath === '/api/auth/benma/assert' || location.routePath === '/api/auth/unihub/start';
 };
 
 /** True when the embedded webview landed on the external UniHub sign-in page. */

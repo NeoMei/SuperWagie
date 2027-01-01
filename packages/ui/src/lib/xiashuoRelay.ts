@@ -274,6 +274,19 @@ export const parseXiashuoAttachPayload = (value: JsonValue): XiashuoAttachPayloa
   return parsed.success ? parsed.data : null;
 };
 
+export const parseXiashuoUnreadCount = (value: JsonValue): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.min(999, Math.max(0, Math.floor(value)));
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const parsed = value.count;
+    if (typeof parsed === 'number' && Number.isFinite(parsed)) {
+      return Math.min(999, Math.max(0, Math.floor(parsed)));
+    }
+  }
+  return null;
+};
+
 /**
  * 拼出发给某一成员的转发内容。多成员时把本轮全部成员和发言顺序告诉每个成员，
  * 让先发言的智能体也知道后面/前面还有哪些成员（例如 OpenCode 要能认出 Qwen 是队友）。
