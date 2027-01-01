@@ -40,6 +40,7 @@ import { usePublishMainComposerDraftTarget } from './composer/comment/mainCompos
 import { useSnippetsStore } from '@/stores/useSnippetsStore';
 import { loadMagicPrompts } from '@/lib/magicPrompts';
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
+import { containsSuperBotsInvite, submitSuperBotsInvite } from '@/lib/superBotsInvite';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import {
     createChatDraftIdentity,
@@ -1622,8 +1623,13 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     // made while admission was waiting for a file read.
     const launchParallelAfterIntake = React.useCallback(async () => {
         const admission = waitForAttachmentIntake();
-        if (!admission || await admission) await launchParallel();
-    }, [launchParallel, waitForAttachmentIntake]);
+        if (admission && !await admission) return;
+        if (containsSuperBotsInvite(composerRef.current?.getValue() ?? messageRef.current)) {
+            toast.error(t('chat.chatInput.toast.superBotsInvalid'));
+            return;
+        }
+        await launchParallel();
+    }, [launchParallel, waitForAttachmentIntake, t]);
     const parallelRun = React.useMemo(() => (parallelActive ? {
         runCount: parallelRunCount,
         launching: parallelLaunching,
@@ -1702,6 +1708,11 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         }
         const inputSnapshot = getCurrentInputSnapshot();
         if (!inputSnapshot.hasContent || !currentSessionId || !messageQueueTarget) return;
+
+        if (containsSuperBotsInvite(inputSnapshot.message)) {
+            void handleSubmitRef.current();
+            return;
+        }
 
         // A message composed with a 虾说 agent reference talks to that agent
         // directly instead of waiting in the local model queue.
@@ -1993,6 +2004,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             : message || fallback;
     };
 
+    const claimingSuperBots = React.useRef(false);
     const handleSubmit = async (options?: SubmitOptions) => {
         // Comment mode's only submit is attach; every other send path must be
         // inert while it is open.
@@ -2051,6 +2063,39 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         if (queuedOnly) {
             if (!composerQueuedMessages.some((message) => !queuedMessageId || message.id === queuedMessageId) || !currentSessionId) return;
         } else if ((!inputSnapshot.hasContent && !takesQueue) || (!currentSessionId && !newSessionDraftOpen)) {
+            return;
+        }
+
+        if (!queuedOnly && containsSuperBotsInvite(inputSnapshot.message)) {
+            if (claimingSuperBots.current || !isCurrentSubmitRuntime()) return;
+            if (isVSCodeRuntime() || useAuthSessionStore.getState().state !== 'ok') {
+                toast.error(t('chat.chatInput.toast.superBotsUnavailable'));
+                return;
+            }
+            if (options?.presetText != null || isBtwActive || inputMode !== 'normal' || !currentAgentName
+                || submissionFiles.length || hasDrafts || hasLinkedReferences) {
+                toast.error(t('chat.chatInput.toast.superBotsInvalid'));
+                return;
+            }
+            const lifetime = attachmentDraftLifetimeRef.current;
+            claimingSuperBots.current = true;
+            try {
+                const result = await submitSuperBotsInvite(inputSnapshot.message, currentAgentName, runtimeFetch);
+                if (!isCurrentSubmitRuntime() || lifetime !== attachmentDraftLifetimeRef.current) return;
+                if (result !== 'claimed') {
+                    toast.error(t(result === 'invalid' ? 'chat.chatInput.toast.superBotsInvalid' : 'chat.chatInput.toast.superBotsUnavailable'));
+                    return;
+                }
+                if (getCurrentInputSnapshot().message === inputSnapshot.message) {
+                    setMessage('');
+                    messageRef.current = '';
+                    persistDraftImmediately(chatDraftIdentity, '');
+                    messageHistory.reset();
+                }
+                toast.success(t('chat.chatInput.toast.superBotsClaimed'));
+            } finally {
+                claimingSuperBots.current = false;
+            }
             return;
         }
 
