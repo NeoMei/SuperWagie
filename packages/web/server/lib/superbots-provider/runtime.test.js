@@ -350,3 +350,16 @@ it('cancels ahead of same-page admission and reserves each challenge only once',
   expect(f.events.calls).toHaveLength(1);
   expect(f.result('late')).toBeUndefined();
 });
+
+it('reserves status capacity when four inference slots are busy', async () => {
+  const f = await fixture();
+  for (let index = 0; index < 4; index++) f.enqueue('busy_' + index, 'trial', { prompt: 'hold' });
+  await f.submit();
+  await wait(() => expect(f.events.calls).toHaveLength(4));
+  f.enqueue('lookup', 'status', { targetRequestId: 'busy_2' }, { deadline: later(2000) });
+  await vi.waitFor(() => expect(f.result('lookup')?.result).toBe('unknown'), { timeout: 2500 });
+  expect(f.events.artifacts.lookup.status).toMatchObject({
+    state: 'running', meter: { runId: 'run_busy_2', state: 'unknown' },
+  });
+  expect(f.events.calls).toHaveLength(4);
+});

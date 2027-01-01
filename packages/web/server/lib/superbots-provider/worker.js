@@ -133,14 +133,16 @@ export function createWorker(source, journal) {
       }
       // Finish same-page cancellations before admitting a target. Keep four
       // extra slots for control traffic even with all inference slots busy.
-      const cancellations = response.items.filter((work) => work.kind === 'cancel');
-      for (let offset = 0; offset < cancellations.length; offset += 4) {
-        await Promise.all(cancellations.slice(offset, offset + 4).map(schedule));
-        signal.throwIfAborted();
+      for (const kind of ['cancel', 'status']) {
+        const controls = response.items.filter((work) => work.kind === kind);
+        for (let offset = 0; offset < controls.length; offset += 4) {
+          await Promise.all(controls.slice(offset, offset + 4).map(schedule));
+          signal.throwIfAborted();
+        }
       }
       let full = false;
       for (const work of response.items) {
-        if (work.kind === 'cancel') continue;
+        if (work.kind === 'cancel' || work.kind === 'status') continue;
         if (inflight.size >= 4) {
           full = true;
           break;
