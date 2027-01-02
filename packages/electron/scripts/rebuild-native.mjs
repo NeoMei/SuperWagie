@@ -128,11 +128,20 @@ const ensureWindowsNodeAddonApiForNodePty = async (rebuildRootPath) => {
   await fsp.access(path.join(localNodeAddonApiDir, 'package.json'));
 
   const restoreBinding = await useDirectNodePtyTargetLookup(path.join(nodePtyDir, 'binding.gyp'));
-  const restoreSpectre = await dropNodePtySpectreMitigation(path.join(nodePtyDir, 'binding.gyp'));
+  let restoreSpectre;
+  try {
+    restoreSpectre = await dropNodePtySpectreMitigation(path.join(nodePtyDir, 'binding.gyp'));
+  } catch (error) {
+    await restoreBinding();
+    throw error;
+  }
 
   return async () => {
-    await restoreBinding();
-    await restoreSpectre();
+    try {
+      await restoreSpectre();
+    } finally {
+      await restoreBinding();
+    }
     await fsp.rm(localNodeAddonApiDir, { recursive: true, force: true });
     await fsp.rm(tempNodeAddonApiDir, { recursive: true, force: true });
   };
