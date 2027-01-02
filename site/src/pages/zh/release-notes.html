@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>更新说明</h1>
-    <p class="lead">当前正式版本 2.8.31 · 2027年1月2日</p>
+    <p class="lead">当前正式版本 2.8.32 · 2027年1月2日</p>
+    <h2>2.8.32 · 内置虾说 CLI 发布源修复、本机身份与配对安全强化</h2>
+    <ul>
+      <li>修复内置虾说（ClawMessenger）CLI 版本检查与安装源：下载与版本查询统一指向 <code>clawmessenger/agentsbb-cli</code> 正式发布仓库，避免旧版 CLI 被误判为「已是最新」。</li>
+      <li>强化本机身份与配对安全：登录与配对优先使用宿主实时 UniHub 无感交接（不再受遗留 <code>assert-secret</code> 覆盖，并在检测到账号切换或退出时立即中止回退）；<code>/status</code> 新增本机身份诊断信息，启动器针对遗留 <code>assert-secret</code> 或不完整 <code>credentials.json</code> 给出明确告警；内嵌面板在无法签发免登交接时展示非阻塞提示条，引导登录或执行 <code>agentsbb unpair</code> 重新配对。</li>
+      <li>优化 Windows 本地原生模块重建脚本，移除 <code>node-pty</code> 可选 Spectre 库依赖并在清理时逆序还原原始 <code>binding.gyp</code>。</li>
+      <li>Apple 芯片版 macOS 安装包已使用 Developer ID 证书（<code>QUUKK LLC.</code>，<code>UJ9QW86MZ3</code>）签名并通过 Apple 公证。Windows x64 安装包与主程序已通过 Certum SimplySign 正式签名并附带 RFC 3161 时间戳。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.32">查看 2.8.32 的完整发布信息</a>（历史版本 2.8.31 见 <a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.31">v2.8.31</a>）</p>
     <h2>2.8.31 · 内置虾说启动器与实时版本门禁强化、右栏内容型持久角标</h2>
     <ul>
       <li>强化内置虾说面板启动器体验：启动按钮统一为「进入虾说」，新增「检查最新版」与「重启虾说服务」按钮及明确反馈提示；进入面板前强制执行实时 CLI 版本校验（绕过缓存），版本未知、检查失败或落后时阻止进入，并在需要时自动更新与二次核验。</li>
