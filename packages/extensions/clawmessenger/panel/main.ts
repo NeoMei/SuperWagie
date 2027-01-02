@@ -255,12 +255,10 @@ const startAndOpen = async (): Promise<void> => {
       const cli = asRow(asRow(status.cli ?? null).agentsbb ?? null);
       if (cli.installed === true) {
         // Hard gate: never enter with an outdated or unverified CLI. Wait for
-        // any in-flight check, otherwise force a fresh check that bypasses the
+        // any in-flight check, then force a fresh check that bypasses the
         // service cache; update if needed and re-verify before continuing.
         if (checkPromise) await checkPromise;
-        if (!update || update.error || update.available !== false) {
-          await checkUpdate(true);
-        }
+        await checkUpdate(true);
         if (!update || update.error) {
           failureToast = 'toastCheckFailed';
           throw new Error('cli version check failed');
