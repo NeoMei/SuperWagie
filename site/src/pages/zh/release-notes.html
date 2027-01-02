@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>更新说明</h1>
-    <p class="lead">当前正式版本 2.8.30 · 2027年1月1日</p>
+    <p class="lead">当前正式版本 2.8.31 · 2027年1月2日</p>
+    <h2>2.8.31 · 内置虾说启动器与实时版本门禁强化、右栏内容型持久角标</h2>
+    <ul>
+      <li>强化内置虾说面板启动器体验：启动按钮统一为「进入虾说」，新增「检查最新版」与「重启虾说服务」按钮及明确反馈提示；进入面板前强制执行实时 CLI 版本校验（绕过缓存），版本未知、检查失败或落后时阻止进入，并在需要时自动更新与二次核验。</li>
+      <li>右栏虾说图标角标改为内容型持久角标：打开面板期间继续保留显示、点击面板不再自动清零，持续反映虾说端上报的未读会话与待处理好友申请合计数量，全部处理完成后自动隐藏。</li>
+      <li>新增按需启用的 SuperBots 提供方验证运行能力与对话邀请提交支持（默认关闭，企业模式下禁用）。</li>
+      <li>Apple 芯片版 macOS 安装包已使用 Developer ID 证书（<code>QUUKK LLC.</code>，<code>UJ9QW86MZ3</code>）签名并通过 Apple 公证。Windows x64 安装包与主程序已通过 Certum SimplySign 正式签名并附带 RFC 3161 时间戳。</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.31">查看 2.8.31 的完整发布信息</a>（历史版本 2.8.30 见 <a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.30">v2.8.30</a>）</p>
     <h2>2.8.30 · 内置虾说面板 HashRouter 统一免登交接修复与未读角标同步</h2>
     <ul>
       <li>新增虾说专用 UniHub 免登交接接口，同时识别传统路径与 hash 路由（<code>/#/app</code>、<code>/#/app/unihub</code>）以及一次性 <code>seamless_handoff</code> 链接，避免已登录页面被误判为未登录而反复自动重登，也不再因旧路径兼容重定向打断一次性凭据兑换。</li>
