@@ -410,3 +410,95 @@ test('legacy assertion fallback signs a fresh one-time nonce per pairing request
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('login-url prefers host handoff over stale assert-secret and pair auth aborts on user mismatch', async () => {
+  const handoffCode = 'handoff_code_preferred_1234567890abcdef12345678';
+  let handoffUserId = 'user-1';
+  let pairInfoHits = 0;
+  const server = createHttpServer((req, res) => {
+    const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+    const json = (status: number, body: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(body));
+    };
+    if (req.method === 'GET' && pathname === '/api/platform-account/session') {
+      return json(200, { status: 'signed-in', user: { id: 'user-1', email: 'u1@example.com', name: 'User 1' } });
+    }
+    if (req.method === 'POST' && pathname === '/api/platform-account/xiashuo/web-handoff') {
+      return json(200, {
+        status: 'handoff',
+        centralUserId: handoffUserId,
+        url: `http://127.0.0.1:${port}/#/app/unihub?seamless_handoff=${handoffCode}&returnTo=%2Fapp`,
+      });
+    }
+    if (req.method === 'GET' && pathname === '/api/claw/pairing/code/ABCDEFGH') {
+      pairInfoHits += 1;
+      return json(200, { code: 200, message: 'ok', data: { status: 'claimed' } });
+    }
+    return json(404, { error: 'not_found', path: pathname });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
+  const serverAddress = server.address();
+  if (!serverAddress || typeof serverAddress === 'string') throw new Error('missing loopback address');
+  const port = serverAddress.port;
+  const base = `http://127.0.0.1:${port}`;
+  const home = await mkdtemp(join(tmpdir(), 'claw-handoff-priority-'));
+  const dataDir = join(home, 'openchamber');
+  await mkdir(dataDir, { recursive: true });
+  await writeFile(join(dataDir, 'settings.json'), JSON.stringify({
+    desktopLocalClientToken: 'test-client-token',
+    desktopLocalPort: port,
+  }));
+  const secretPath = join(home, 'assert-secret');
+  await writeFile(secretPath, 'stale-legacy-assert-secret');
+  const socket = createServer().listen(0, '127.0.0.1');
+  await once(socket, 'listening');
+  const address = socket.address();
+  if (!address || typeof address === 'string') throw new Error('missing loopback address');
+  socket.close();
+  await once(socket, 'close');
+  const token = randomUUID();
+  const service = spawn(process.execPath, [join(import.meta.dir, 'main.ts')], {
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      OPENCHAMBER_DATA_DIR: dataDir,
+      AGENTSBB_ASSERT_SECRET: '',
+      AGENTSBB_ASSERT_SECRET_FILE: secretPath,
+      AGENTSBB_WEB_BASE_URL: base,
+      OPENCHAMBER_HOST_API_PORT: String(port),
+      OPENCHAMBER_SERVICE_PORT: String(address.port),
+      OPENCHAMBER_SERVICE_TOKEN: token,
+      HTTP_PROXY: '',
+      HTTPS_PROXY: '',
+      NO_PROXY: '*',
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  try {
+    await once(service.stdout, 'data', { signal: AbortSignal.timeout(3000) });
+    const serviceBase = `http://127.0.0.1:${address.port}`;
+    const headers = { authorization: 'Bearer ' + token };
+
+    // Even with a legacy assert-secret present, /login-url must prefer host handoff.
+    const loginRes = await fetch(`${serviceBase}/login-url`, { headers });
+    expect(await loginRes.json()).toMatchObject({ ok: true, mode: 'handoff', sub: 'user-1' });
+
+    // If the host account changed mid-request, abort instead of falling back to the legacy assertion.
+    handoffUserId = 'user-2';
+    const pairRes = await fetch(`${serviceBase}/pair-info?code=ABCDEFGH&origin=${encodeURIComponent(base)}`, { headers });
+    expect(await pairRes.json()).toMatchObject({ ok: false, code: 'platform-user-mismatch' });
+    expect(pairInfoHits).toBe(0);
+
+    const mismatchedLogin = await fetch(`${serviceBase}/login-url`, { headers });
+    expect(await mismatchedLogin.json()).toMatchObject({ ok: false, code: 'platform-user-mismatch' });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (service.kill()) await once(service, 'exit');
+    await rm(home, { recursive: true, force: true });
+  }
+});

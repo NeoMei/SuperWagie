@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { useDirectNodePtyTargetLookup } from './node-pty-gyp-lookup.mjs';
+import { dropNodePtySpectreMitigation, useDirectNodePtyTargetLookup } from './node-pty-gyp-lookup.mjs';
 
 const require = createRequire(import.meta.url);
 const rebuildRequire = createRequire(require.resolve('@electron/rebuild'));
@@ -64,4 +64,26 @@ test('partial setup writes are restored even before a cleanup callback exists', 
     throw new Error('interrupted setup write');
   }), /interrupted setup write/);
   assert.deepEqual(await fs.readFile(binding), original);
+});
+
+test('chained direct-lookup and spectre edits restore original binding.gyp in reverse order', async (t) => {
+  const { binding } = await fixture(t);
+  const withSpectre = Buffer.from(
+    String.raw`{"dependencies":["<!(node -p \"require('node-addon-api').targets\"):node_addon_api_except"],"msvs_settings":{"VCCLCompilerTool":{'SpectreMitigation': 'Spectre'}}}`,
+  );
+  await fs.writeFile(binding, withSpectre);
+  const restoreBinding = await useDirectNodePtyTargetLookup(binding);
+  const restoreSpectre = await dropNodePtySpectreMitigation(binding);
+  try {
+    const edited = await fs.readFile(binding, 'utf8');
+    assert.ok(edited.includes("'SpectreMitigation': 'false'"));
+  } finally {
+    await restoreSpectre();
+    await restoreBinding();
+  }
+  assert.deepEqual(await fs.readFile(binding), withSpectre);
+  // A subsequent rebuild must still see the untouched original lookup syntax.
+  const restoreAgain = await useDirectNodePtyTargetLookup(binding);
+  await restoreAgain();
+  assert.deepEqual(await fs.readFile(binding), withSpectre);
 });

@@ -649,11 +649,6 @@ const readPlatformConnection = async (): Promise<PlatformConnection | null> => {
   }
 };
 
-const readPlatformUser = async (): Promise<PlatformUser | null> => {
-  const connection = await readPlatformConnection();
-  return connection ? connection.user : null;
-};
-
 const readAssertSecret = async (): Promise<string> => {
   const fromEnv = (process.env.AGENTSBB_ASSERT_SECRET || '').trim();
   if (fromEnv) return fromEnv;
@@ -835,28 +830,17 @@ const resolvePairAuth = async (targetBase: string): Promise<PairAuth | PairAuthE
     if (fallback) return fallback;
     return { ok: false, code: 'handoff-origin-mismatch', detail: hostHandoff.handoff.origin };
   }
+  if (hostHandoff.code === 'no-platform-user' || hostHandoff.code === 'platform-user-mismatch') return hostHandoff;
   const fallback = await legacyAssertion();
   if (fallback) return fallback;
-  if (hostHandoff.code === 'no-platform-user' || hostHandoff.code === 'platform-user-mismatch') return hostHandoff;
   return { ok: false, code: 'no-assert-secret', detail: hostHandoff.detail, message: hostHandoff.message };
 };
 
 // Mint the one-shot login ticket server-side so the secret never reaches the
 // guest panel (which runs in an untrusted sandbox iframe).
 const loginUrl = async (): Promise<Json> => {
-  // Unified identity first: no app-secret, source of truth = 犇马登录用户.
-  const assertSecret = await readAssertSecret();
-  if (assertSecret) {
-    const user = await readPlatformUser();
-    if (user) {
-      const assertion = signAssertion(assertSecret, user);
-      const url = `${ASSERT_WEB_BASE}${ASSERT_PATH}?assertion=${encodeURIComponent(assertion)}`;
-      return { ok: true, url, mode: 'assertion', sub: user.id };
-    }
-  }
-  // Fresh installs have no shared secret file. Ask the 犇马 host for a
-  // UniHub seamless handoff URL so the browser still opens as the current
-  // 犇马 user (same link used by the embedded panel login).
+  // Prefer host seamless handoff over any legacy assert-secret file so stale
+  // secrets on existing installs do not shadow live UniHub handoff links.
   const conn = await readPlatformConnection();
   if (conn) {
     const hostHandoff = await requestHostXiashuoHandoff(conn);
@@ -868,6 +852,16 @@ const loginUrl = async (): Promise<Json> => {
         sub: hostHandoff.handoff.userId ?? conn.user.id,
       };
     }
+    if (hostHandoff.code === 'no-platform-user' || hostHandoff.code === 'platform-user-mismatch') {
+      return hostHandoff;
+    }
+  }
+  // Fallback for older hosts that do not expose the handoff route yet.
+  const assertSecret = await readAssertSecret();
+  if (assertSecret && conn) {
+    const assertion = signAssertion(assertSecret, conn.user);
+    const url = `${ASSERT_WEB_BASE}${ASSERT_PATH}?assertion=${encodeURIComponent(assertion)}`;
+    return { ok: true, url, mode: 'assertion', sub: conn.user.id };
   }
   // Fallback: legacy app-secret flow (kept for web renderers and installs without a platform session or assert-secret).
   const secret = await readAppSecret();
