@@ -50,7 +50,7 @@ import {
   guestSessionModelId,
   toGuestSessionSnapshot,
 } from '@/lib/guests/host-bridge';
-import { useGuestBadgeStore } from '@/lib/guests/badge-store';
+import { isPersistentGuestBadge, useGuestBadgeStore } from '@/lib/guests/badge-store';
 import { canAdvertiseDirectoryPicker, guestMay, isGuestActive, NOT_GRANTED_MESSAGE } from '@/lib/guests/capabilities';
 import { guestOpenCodePluginEffects, pushGuestOpenCodePluginOptions } from '@/lib/guests/opencode-plugin-effects';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
@@ -255,10 +255,12 @@ export const PluginPane: React.FC<PluginPaneProps> = ({
     setRailItem(takePendingItem(guestId));
   }, [guestId, headless, itemProp, pendingItem, takePendingItem]);
   const item = headless ? null : itemProp !== undefined ? itemProp : railItem;
-  // The user opened this guest's panel: whatever it counted is seen.
+  // The user opened this guest's panel: whatever it counted is seen. Badges
+  // that mirror content (unread messages, pending requests) are not cleared
+  // here; the guest itself lowers them as the user reads/handles the items.
   const clearBadge = useGuestBadgeStore((state) => state.clearBadge);
   React.useEffect(() => {
-    if (surface === 'panel' && !headless) clearBadge(guestId);
+    if (surface === 'panel' && !headless && !isPersistentGuestBadge(guestId)) clearBadge(guestId);
   }, [clearBadge, guestId, headless, surface]);
   const sessionBusy = sessionStatus?.type === 'busy' || sessionStatus?.type === 'retry';
   const lifecyclePhase = guestSessionLifecyclePhase(sessionStatus);

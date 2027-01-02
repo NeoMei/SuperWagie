@@ -27,10 +27,14 @@ const ZH = {
   phaseVerify: '验证',
   toastInstallOk: '安装完成',
   toastInstallFailed: '安装失败，请查看下方详情',
-  start: '启动',
+  start: '进入虾说',
   logs: '日志',
-  check: '检查',
-  checking: '检查中',
+  restart: '重启虾说服务',
+  restarting: '重启中…',
+  check: '检查最新版',
+  checking: '检查中…',
+  mustUpdate: '需先更新到最新版',
+  checkFailedHint: '无法确认 CLI 是否最新，请点「检查最新版」重试后再进入。',
   upToDate: '已是最新',
   updateAvailable: '有更新 v{version}',
   update: '更新到 v{version}',
@@ -41,9 +45,9 @@ const ZH = {
   copy: '复制命令',
   copied: '已复制',
   outdatedHint: '虾说 CLI 版本过低，部分功能不可用，请先升级。',
-  stoppedHint: '守护进程未运行，点「启动」后即可打开面板。',
+  stoppedHint: '守护进程未运行，点「进入虾说」后即可打开面板。',
   node: '节点',
-  hint: '点「启动」会先拉起守护进程（如未运行），再打开虾说面板',
+  hint: '点「进入虾说」会先拉起守护进程（如未运行），再打开虾说面板',
   offline: '本地服务不可用（安装状态未知）',
   toastOpened: '已启动并打开虾说面板',
   toastFailed: '打开失败，请在系统浏览器中访问',
@@ -51,6 +55,10 @@ const ZH = {
   toastUpdateOk: '升级完成',
   toastUpdateFailed: '升级失败，请查看日志',
   toastCheckFailed: '版本检查失败，请稍后重试',
+  toastCheckUpToDate: 'CLI 已是最新版',
+  toastCheckAvailable: '发现新版本 v{version}',
+  toastRestartOk: '虾说服务已重启',
+  toastRestartFailed: '重启失败，请查看日志',
 } as const;
 
 const EN = {
@@ -69,10 +77,14 @@ const EN = {
   phaseVerify: 'verifying',
   toastInstallOk: 'Install finished',
   toastInstallFailed: 'Install failed; see details below',
-  start: 'Start',
+  start: 'Enter ClawMessenger',
   logs: 'Log',
-  check: 'Check',
-  checking: 'Checking',
+  restart: 'Restart service',
+  restarting: 'Restarting…',
+  check: 'Check latest',
+  checking: 'Checking…',
+  mustUpdate: 'Update CLI to enter',
+  checkFailedHint: 'Could not confirm the CLI is up to date. Use Check latest to retry before entering.',
   upToDate: 'Up to date',
   updateAvailable: 'Update to v{version}',
   update: 'Update to v{version}',
@@ -83,9 +95,9 @@ const EN = {
   copy: 'Copy command',
   copied: 'Copied',
   outdatedHint: 'The CLI is too old for some features; update it first.',
-  stoppedHint: 'The daemon is not running. Press Start to open the workspace.',
+  stoppedHint: 'The daemon is not running. Press Enter ClawMessenger to open the workspace.',
   node: 'Node',
-  hint: 'Start launches the supervisor (if needed), then opens the workspace',
+  hint: 'Enter ClawMessenger starts the supervisor (if needed), then opens the workspace',
   offline: 'Local service unavailable (install state unknown)',
   toastOpened: 'Started and opened the workspace',
   toastFailed: 'Failed to open; visit the URL in your browser',
@@ -93,6 +105,10 @@ const EN = {
   toastUpdateOk: 'Update finished',
   toastUpdateFailed: 'Update failed; check the log',
   toastCheckFailed: 'Version check failed; try again later',
+  toastCheckUpToDate: 'CLI is up to date',
+  toastCheckAvailable: 'New version v{version} available',
+  toastRestartOk: 'ClawMessenger service restarted',
+  toastRestartFailed: 'Restart failed; check the log',
 } as const;
 
 type Lang = 'zh' | 'en';
@@ -148,7 +164,7 @@ const css = `
 .dot{width:8px;height:8px;border-radius:50%;flex:none}.dot.ok{background:var(--oc-success)}.dot.off{background:var(--oc-muted)}.dot.warn{background:var(--oc-warning,var(--oc-primary))}
 .st{font-size:13px;font-weight:600}
 .state{color:var(--oc-muted)}
-.acts{margin-left:auto;display:flex;align-items:center;gap:6px}
+.acts{margin-left:auto;display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap}
 button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--oc-border);background:transparent;color:var(--oc-fg);padding:4px 10px;font-size:12px}
 button:hover:not(:disabled){filter:brightness(1.12)}
 button:disabled{opacity:.5;cursor:default}
@@ -181,6 +197,7 @@ let status: Row | null = null;
 let update: UpdateInfo | null = null;
 let checking = false;
 let updating = false;
+let restarting = false;
 let launching = false;
 let offline = false;
 let pollTimer = 0;
@@ -228,6 +245,7 @@ const startAndOpen = async (): Promise<void> => {
   if (launching) return;
   launching = true;
   render();
+  let failureToast: keyof typeof ZH = 'toastStartFailed';
   try {
     // Rule: the CLI must be the latest release before it is launched. Wait for
     // any in-flight or fresh status check first; if an update is available (or
@@ -236,12 +254,23 @@ const startAndOpen = async (): Promise<void> => {
     if (status) {
       const cli = asRow(asRow(status.cli ?? null).agentsbb ?? null);
       if (cli.installed === true) {
+        // Hard gate: never enter with an outdated or unverified CLI. Wait for
+        // any in-flight check, otherwise force a fresh check that bypasses the
+        // service cache; update if needed and re-verify before continuing.
         if (checkPromise) await checkPromise;
-        else if (!update || update.error) await checkUpdate();
-        if (update?.error) throw new Error('cli version check failed');
-        if (update?.available === true || updating) {
+        if (!update || update.error || update.available !== false) {
+          await checkUpdate(true);
+        }
+        if (!update || update.error) {
+          failureToast = 'toastCheckFailed';
+          throw new Error('cli version check failed');
+        }
+        if (update.available === true || updating) {
+          failureToast = 'toastUpdateFailed';
           const updated = await doUpdate();
           if (!updated) throw new Error('cli update failed');
+          await checkUpdate(true);
+          if (!update || update.error || update.available !== false) throw new Error('cli update not confirmed');
         }
         const bridge = asRow(status.bridge ?? null);
         if (asText(bridge.state) !== 'running') {
@@ -254,14 +283,14 @@ const startAndOpen = async (): Promise<void> => {
     await openWorkspace();
     void host.toast({ kind: 'success', message: t('toastOpened') }).catch(() => {});
   } catch {
-    void host.toast({ kind: 'error', message: t('toastStartFailed') }).catch(() => {});
+    void host.toast({ kind: 'error', message: t(failureToast) }).catch(() => {});
   } finally {
     launching = false;
     await refresh();
   }
 };
 
-const checkUpdate = (force = false): Promise<void> => {
+const checkUpdate = (force = false, announce = false): Promise<void> => {
   if (checkPromise) return checkPromise;
   checking = true;
   render();
@@ -271,9 +300,18 @@ const checkUpdate = (force = false): Promise<void> => {
       // automatic one on panel load keeps using it.
       const raw = await host.serviceRequest({ method: 'GET', path: force ? '/update-check?force=1' : '/update-check' });
       update = normalizeUpdate(parse(raw.body));
-      if (update.error) void host.toast({ kind: 'error', message: t('toastCheckFailed') }).catch(() => {});
+      if (update.error) {
+        void host.toast({ kind: 'error', message: t('toastCheckFailed') }).catch(() => {});
+      } else if (announce) {
+        if (update.available && update.latest) {
+          void host.toast({ kind: 'info', message: t('toastCheckAvailable', { version: update.latest }) }).catch(() => {});
+        } else {
+          void host.toast({ kind: 'success', message: t('toastCheckUpToDate') }).catch(() => {});
+        }
+      }
     } catch {
       update = { available: false, current: null, latest: null, detail: '', checkedAt: null, error: 'check-failed' };
+      if (announce) void host.toast({ kind: 'error', message: t('toastCheckFailed') }).catch(() => {});
     } finally {
       checking = false;
       checkPromise = null;
@@ -341,6 +379,22 @@ const doUpdate = (): Promise<boolean> => {
   return updatePromise;
 };
 
+const restartService = async (): Promise<void> => {
+  if (restarting || launching || updating) return;
+  restarting = true;
+  render();
+  try {
+    const raw = await host.serviceRequest({ method: 'POST', path: '/daemon/restart' });
+    const result = asRow(parse(raw.body));
+    if (raw.status >= 400 || result.ok === false) throw new Error(asText(result.detail) || 'daemon restart failed');
+    void host.toast({ kind: 'success', message: t('toastRestartOk') }).catch(() => {});
+  } catch {
+    void host.toast({ kind: 'error', message: t('toastRestartFailed') }).catch(() => {});
+  } finally {
+    restarting = false;
+    await refresh();
+  }
+};
 const openLogs = (): void => {
   void host.openLogs().catch(() => {});
 };
@@ -389,6 +443,10 @@ const doInstall = async (): Promise<void> => {
     installing = false;
     installProgress = null;
     await refresh();
+    // After a successful install, verify the new CLI immediately so the
+    // "enter" gate can unlock (or force an update if the asset is stale).
+    const cli = asRow(asRow(status?.cli ?? null).agentsbb ?? null);
+    if (cli.installed === true && !update && !checking) void checkUpdate(true);
   }
 };
 
@@ -417,10 +475,34 @@ const render = (): void => {
   );
   const acts = el('div', 'acts');
   if (installed || offline) {
-    const start = el('button', 'pri', launching ? '…' : t('start'));
-    start.disabled = launching || updating;
+    const cliCheckFailed = installed && Boolean(update?.error);
+    const checkingCli = installed && checking;
+    const enterBlocked = installed && (
+      checkingCli || updating || needsUpdate || cliCheckFailed || (update !== null && !upToDate)
+    );
+    const startLabel = launching
+      ? '…'
+      : checkingCli
+        ? t('checking')
+        : updating
+          ? t('updating')
+          : enterBlocked && installed
+            ? t('mustUpdate')
+            : t('start');
+    const start = el('button', 'pri', startLabel);
+    start.disabled = launching || updating || restarting || enterBlocked;
     start.addEventListener('click', () => void startAndOpen());
     acts.append(start);
+    if (installed) {
+      const checkButton = el('button', '', checking ? t('checking') : t('check'));
+      checkButton.disabled = checking || updating || launching || restarting;
+      checkButton.addEventListener('click', () => void checkUpdate(true, true));
+      acts.append(checkButton);
+      const restartButton = el('button', '', restarting ? t('restarting') : t('restart'));
+      restartButton.disabled = restarting || updating || launching || checking;
+      restartButton.addEventListener('click', () => void restartService());
+      acts.append(restartButton);
+    }
     const logs = el('button', '', t('logs'));
     logs.addEventListener('click', openLogs);
     acts.append(logs);
@@ -442,11 +524,12 @@ const render = (): void => {
   }
   if (versionBits.length > 0) facts.append(el('span', needsUpdate ? 'facts warn' : 'facts', versionBits.join(' · ')));
   if (installed) {
-    const action = el('button', `link${needsUpdate ? ' warn' : ''}`,
-      updating ? t('updating') : checking ? t('checking') : needsUpdate ? t('update', { version: update?.latest ?? '' }) : t('check'));
-    action.disabled = checking || updating || launching;
-    action.addEventListener('click', () => void (needsUpdate ? doUpdate() : checkUpdate(true)));
-    facts.append(action);
+    if (needsUpdate) {
+      const action = el('button', 'link warn', updating ? t('updating') : t('update', { version: update?.latest ?? '' }));
+      action.disabled = updating || launching || restarting;
+      action.addEventListener('click', () => void doUpdate());
+      facts.append(action);
+    }
     if (nodeName) facts.append(el('span', 'k', t('node')), el('span', 'v', nodeName));
   }
 
@@ -507,6 +590,9 @@ const render = (): void => {
   } else if (needsUpdate) {
     note.classList.add('warn');
     note.textContent = t('outdatedHint');
+  } else if (update?.error) {
+    note.classList.add('warn');
+    note.textContent = t('checkFailedHint');
   } else if (!running) {
     note.classList.add('warn');
     note.textContent = t('stoppedHint');

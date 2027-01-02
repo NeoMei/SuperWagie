@@ -5,6 +5,18 @@ import { create } from 'zustand';
  * `host.setBadge`; opening that guest's panel clears it. Nothing persists
  * across reloads, so a stale count never outlives the frame that set it.
  */
+/**
+ * Guests whose badge is an authoritative count owned by the guest's content
+ * (unread messages, pending friend requests) rather than a task list that the
+ * panel visit satisfies. Opening the panel must not clear it and the rail keeps
+ * showing it while the panel is open; the guest reports 0 when nothing is left.
+ */
+const PERSISTENT_BADGE_GUEST_IDS = new Set([
+  'openchamber-builtin-clawmessenger',
+]);
+
+export const isPersistentGuestBadge = (guestId: string): boolean => PERSISTENT_BADGE_GUEST_IDS.has(guestId);
+
 type GuestBadgeState = {
   countByGuest: Record<string, number>;
   setBadge: (guestId: string, count: number | null) => void;
