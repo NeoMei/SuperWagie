@@ -61,11 +61,19 @@ const LOG_TAIL = 64 * 1024;
 
 // --- CLI update / install -------------------------------------------------
 // The CLI owns the release lookup (`agentsbb update --check`) and the upgrade
-// (`agentsbb update`). We only cache the answer and surface it. The install
-// hint is static: agentsbb ships an official PowerShell install script.
+// (`agentsbb update`). We only cache the answer and surface it. The manual
+// install hint stays empty (see INSTALL_COMMAND below).
 const UPDATE_CHECK_TTL = 30 * 60_000;
-const RELEASES_URL = 'https://github.com/clawmessenger/agentsbb/releases/latest';
-const INSTALL_COMMAND = 'irm https://raw.githubusercontent.com/clawmessenger/agentsbb/main/scripts/install.ps1 | iex';
+// The agentsbb CLI ships from the clawmessenger/agentsbb-cli repo. The older
+// clawmessenger/agentsbb repo is the forked Multica server; its "latest"
+// release (agentsbb-v1.3.97) predates the v2 CLI and made the panel report
+// v1.3.97 as up to date while `agentsbb update --check` correctly saw 2.0.5.
+const RELEASES_URL = 'https://github.com/clawmessenger/agentsbb-cli/releases/latest';
+// No agentsbb-cli install script exists (the CLI_INSTALL.md in that repo is
+// for the unrelated multica CLI), so the manual hint stays empty and the
+// panel shows only the releases-page link. The one-click install downloads
+// the release exe directly below.
+const INSTALL_COMMAND = '';
 
 type UpdateInfo = {
   available: boolean;
@@ -192,18 +200,17 @@ const startLogin = (): Json => {
 };
 
 // --- CLI install ----------------------------------------------------------
-// One-click install from the panel: the official install.ps1 scripts now
-// provision the multica CLI, which this panel does not drive. Download the
-// agentsbb exe directly from GitHub releases into the historic install layout
-// and register its autostart entry. The host kills a service request after
-// 20s while the download takes minutes, so this runs as a background job the
-// panel polls, same pattern as the upgrade above.
+// One-click install from the panel: download the agentsbb exe directly from
+// GitHub releases into the historic install layout and register its autostart
+// entry. The host kills a service request after 20s while the download takes
+// minutes, so this runs as a background job the panel polls, same pattern as
+// the upgrade above.
 // Release assets are per-OS/arch single-file binaries (verified against the
 // latest release on 2026-12-13): agentsbb-windows-x64.exe,
 // agentsbb-darwin-arm64, agentsbb-linux-x64, agentsbb-linux-arm64. macOS Intel
 // has no published asset, so darwin/x64 reports an explicit error instead of
 // downloading a 404 page as the "CLI".
-const AGENTSBB_RELEASE_URL = 'https://github.com/clawmessenger/agentsbb/releases/latest/download';
+const AGENTSBB_RELEASE_URL = 'https://github.com/clawmessenger/agentsbb-cli/releases/latest/download';
 const AGENTSBB_ASSET: string | null =
   process.platform === 'win32' ? 'agentsbb-windows-x64.exe'
   : process.platform === 'darwin' ? (process.arch === 'arm64' ? 'agentsbb-darwin-arm64' : null)
@@ -237,18 +244,49 @@ const probeInstalledCli = async () => {
   return { installed: result.ok || Boolean(version), version, command: 'agentsbb' };
 };
 
+// GoReleaser publishes a "<sha256>  <filename>" manifest alongside the binaries.
+// The CLI's own self-update verifies against it; the panel install must hold the
+// same bar so a truncated or tampered download is never installed as the CLI.
+const AGENTSBB_CHECKSUM_MANIFEST = 'checksums.txt';
+// A single-digit-MB binary on a slow link still finishes well inside this cap;
+// the bound only exists so a stalled connection cannot hang the install forever.
+const AGENTSBB_DOWNLOAD_TIMEOUT_MS = 15 * 60_000;
+
+const fetchExpectedChecksum = async (assetName: string): Promise<string> => {
+  const res = await fetch(`${AGENTSBB_RELEASE_URL}/${AGENTSBB_CHECKSUM_MANIFEST}`, {
+    redirect: 'follow',
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) throw new Error(`checksum manifest unavailable: HTTP ${res.status}`);
+  const manifest = await res.text();
+  for (const rawLine of manifest.split('\n')) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const fields = line.split(/\s+/);
+    if (fields.length >= 2 && fields[1] === assetName) return fields[0].toLowerCase();
+  }
+  // Fail closed: a manifest without this asset means we cannot verify the binary.
+  throw new Error(`checksum for ${assetName} not found in manifest`);
+};
+
 /** Stream the release exe to disk, reporting received bytes for panel progress. */
 const downloadExe = async (dest: string, onProgress: (received: number, total: number) => void): Promise<void> => {
   if (!AGENTSBB_ASSET) throw new Error(`no agentsbb release asset for ${process.platform}/${process.arch}`);
-  const response = await fetch(`${AGENTSBB_RELEASE_URL}/${AGENTSBB_ASSET}`, { redirect: 'follow' });
+  const expectedChecksum = await fetchExpectedChecksum(AGENTSBB_ASSET);
+  const response = await fetch(`${AGENTSBB_RELEASE_URL}/${AGENTSBB_ASSET}`, {
+    redirect: 'follow',
+    signal: AbortSignal.timeout(AGENTSBB_DOWNLOAD_TIMEOUT_MS),
+  });
   if (!response.ok || !response.body) throw new Error(`download failed: HTTP ${response.status}`);
   const total = Number(response.headers.get('content-length') ?? 0);
   let received = 0;
+  const hash = crypto.createHash('sha256');
   const file = await fs.open(dest, 'w');
   try {
     for await (const chunk of response.body) {
       const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
       await file.write(bytes);
+      hash.update(bytes);
       received += bytes.byteLength;
       onProgress(received, total);
     }
@@ -256,6 +294,10 @@ const downloadExe = async (dest: string, onProgress: (received: number, total: n
     await file.close();
   }
   if (total > 0 && received < total) throw new Error(`download incomplete: ${received}/${total} bytes`);
+  const actualChecksum = hash.digest('hex');
+  if (actualChecksum !== expectedChecksum) {
+    throw new Error(`checksum mismatch for ${AGENTSBB_ASSET}: expected ${expectedChecksum}, got ${actualChecksum}`);
+  }
   if (!IS_WIN) await fs.chmod(dest, 0o755);
 };
 
@@ -386,6 +428,45 @@ const readAgentStatus = async (): Promise<Row> => {
   return parseStatusText(result.stdout);
 };
 
+// Local identity files that break pairing or login when a machine is cloned,
+// restored from a backup, or switches accounts. Surfaced through /status so
+// the panel can show WHY the device looks offline or signed out instead of
+// leaving the user to guess.
+const doctorLocal = async (): Promise<Json> => {
+  const identityHome = path.join(HOME, '.agentsbb');
+  const credentialsFile = path.join(identityHome, 'credentials.json');
+  const machineIdFile = path.join(identityHome, 'machine_id');
+  const assertSecretFile = path.join(identityHome, 'assert-secret');
+  const superwagieConfig = path.join(identityHome, 'superwagie.json');
+  const probe = async (file: string): Promise<boolean> => {
+    try {
+      return (await fs.stat(file)).isFile();
+    } catch {
+      return false;
+    }
+  };
+  let credentials: Json = null;
+  if (await probe(credentialsFile)) {
+    try {
+      const raw = row(parseJsonText(await fs.readFile(credentialsFile, 'utf8')));
+      credentials = {
+        nodeId: str(raw.nodeId),
+        serverUrl: str(raw.serverUrl),
+        deviceCredential: str(raw.credentialId) !== '' && str(raw.deviceSecret) !== '',
+      };
+    } catch {
+      credentials = { nodeId: '', serverUrl: '', deviceCredential: false, corrupt: true };
+    }
+  }
+  return {
+    stateHome: identityHome,
+    credentials,
+    machineId: (await probe(machineIdFile)) ? (await fs.readFile(machineIdFile, 'utf8')).trim() : '',
+    assertSecret: await probe(assertSecretFile),
+    superwagieOverride: await probe(superwagieConfig),
+  };
+};
+
 const status = async (): Promise<Json> => {
   const [cli, st] = await Promise.all([probeInstalledCli(), readAgentStatus()]);
   // IM token 过期会让设备在虾说侧显示离线（daemon 还在跑）。检测到这种状态
@@ -422,6 +503,7 @@ const status = async (): Promise<Json> => {
     sessions: { count: agentNames.length },
     update: updateCache?.info ?? null,
     install: { url: RELEASES_URL, command: INSTALL_COMMAND },
+    local: await doctorLocal(),
   };
 };
 
@@ -486,10 +568,14 @@ const readAppSecret = async (): Promise<string> => {
 // --- Unified identity (犇马 / unihub is the single source of truth) ---------
 // Ask OpenChamber itself who is logged in: the local platform-account session
 // endpoint returns the current unihub user (id/email/name). We read the local
-// client token + port from settings.json (same machine, same user) and sign a
-// short-lived HMAC assertion that the 虾说 server verifies. This stays within
-// the guest service — no host core / asar modification, and no app-secret.
-// The shared secret lives in ~/.agentsbb/assert-secret (or env), never bundled.
+// client token + port from settings.json (same machine, same user).
+//
+// Preferred credential: the host's UniHub seamless handoff
+// (/api/platform-account/xiashuo/web-handoff -> ?seamless_handoff=... ->
+// /api/auth/unihub/seamless/device-handoff/exchange -> 虾说 Bearer). This needs
+// no per-machine secret and works on every fresh install.
+// Legacy fallback: a 120s HMAC assertion (X-Benma-Assertion) signed with
+// ~/.agentsbb/assert-secret (or env), with the signing secret never bundled.
 // The host may relocate the data root (OPENCHAMBER_DATA_DIR); the service
 // inherits that env so the settings file and the virtual-agent markers stay
 // authoritative for the running instance (see guest service env whitelist).
@@ -504,7 +590,9 @@ const ASSERT_PATH = '/api/auth/benma/assert';
 
 type PlatformUser = { id: string; email: string; name: string };
 
-const readPlatformUser = async (): Promise<PlatformUser | null> => {
+type PlatformConnection = { user: PlatformUser; clientToken: string; port: number };
+
+const readPlatformConnection = async (): Promise<PlatformConnection | null> => {
   try {
     const raw = (await fs.readFile(OC_SETTINGS, 'utf8')).replace(/^\uFEFF/, '');
     const settings = row(parseJsonText(raw));
@@ -543,9 +631,13 @@ const readPlatformUser = async (): Promise<PlatformUser | null> => {
         const id = str(user.id);
         if (!id) continue;
         return {
-          id,
-          email: str(user.email),
-          name: str(user.name),
+          user: {
+            id,
+            email: str(user.email),
+            name: str(user.name),
+          },
+          clientToken,
+          port,
         };
       } catch {
         // Try the next local port.
@@ -555,6 +647,11 @@ const readPlatformUser = async (): Promise<PlatformUser | null> => {
   } catch {
     return null;
   }
+};
+
+const readPlatformUser = async (): Promise<PlatformUser | null> => {
+  const connection = await readPlatformConnection();
+  return connection ? connection.user : null;
 };
 
 const readAssertSecret = async (): Promise<string> => {
@@ -583,6 +680,167 @@ const signAssertion = (secret: string, user: PlatformUser): string => {
   return `${payload}.${sig}`;
 };
 
+// --- 犇马宿主无缝登录交接（免共享密钥） -----------------------------------
+// Fresh installs do not have ~/.agentsbb/assert-secret. The 犇马 desktop host
+// is already signed in to UniHub and exposes the same seamless handoff used by
+// the embedded 虾说 panel: POST /api/platform-account/xiashuo/web-handoff
+// returns a one-shot handoff URL; exchanging its code at the 虾说 server yields
+// a 虾说 Bearer token for the current 犇马 user. Pairing and browser open can
+// then authenticate with that Bearer instead of a shared secret file.
+const XIASHUO_HOST_HANDOFF_PATH = '/api/platform-account/xiashuo/web-handoff';
+const XIASHUO_HANDOFF_EXCHANGE_PATH = '/api/auth/unihub/seamless/device-handoff/exchange';
+const XIASHUO_HANDOFF_CODE_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
+const PAIR_BEARER_TTL_MS = 5 * 60_000;
+
+type XiashuoHandoff = { url: string; origin: string; code: string; userId: string | null };
+// Headers are produced per request: Bearer tokens are reused from the cache,
+// while a legacy X-Benma-Assertion must carry a fresh one-time nonce each time.
+type PairAuth = { ok: true; headers: () => Promise<Record<string, string>>; userId: string };
+type PairAuthError = { ok: false; code: string; message?: string; detail?: string };
+
+const parseXiashuoHandoffUrl = (rawUrl: string): { origin: string; code: string } | null => {
+  let target: URL;
+  try {
+    target = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  const loopbackHttp = target.protocol === 'http:'
+    && (target.hostname === '127.0.0.1' || target.hostname === 'localhost' || target.hostname === '[::1]');
+  if (target.protocol !== 'https:' && !loopbackHttp) return null;
+  // The handoff code lives in the SPA hash route (?seamless_handoff=...), but
+  // accept a plain query string too so either URL shape keeps working.
+  const query = target.search.replace(/^\?/, '');
+  const hashQuery = target.hash.includes('?') ? target.hash.slice(target.hash.indexOf('?') + 1) : '';
+  for (const candidate of [query, hashQuery]) {
+    if (!candidate) continue;
+    const code = new URLSearchParams(candidate).get('seamless_handoff') ?? '';
+    if (XIASHUO_HANDOFF_CODE_PATTERN.test(code)) return { origin: target.origin, code };
+  }
+  return null;
+};
+
+const requestHostXiashuoHandoff = async (
+  conn: PlatformConnection,
+): Promise<{ ok: true; handoff: XiashuoHandoff } | PairAuthError> => {
+  const base = `http://127.0.0.1:${conn.port}`;
+  try {
+    const res = await fetch(`${base}${XIASHUO_HOST_HANDOFF_PATH}`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${conn.clientToken}`,
+        // The host validates Origin on writes; this loopback call is same-host.
+        Origin: base,
+      },
+      body: '{}',
+      signal: AbortSignal.timeout(15000),
+    });
+    const body = row(parseJsonText(await res.text().catch(() => '')));
+    if (!res.ok) {
+      return { ok: false, code: 'handoff-unavailable', detail: `host handoff HTTP ${res.status}` };
+    }
+    const status = str(body.status);
+    if (status !== 'handoff') {
+      return {
+        ok: false,
+        code: status === 'signed-out' ? 'no-platform-user' : 'handoff-unavailable',
+        message: status === 'signed-out' ? undefined : (str(body.reason) || status || undefined),
+      };
+    }
+    const url = str(body.url);
+    const parsed = parseXiashuoHandoffUrl(url);
+    if (!parsed) return { ok: false, code: 'handoff-invalid' };
+    const centralUserId = str(body.centralUserId);
+    if (centralUserId && centralUserId !== conn.user.id) {
+      return { ok: false, code: 'platform-user-mismatch', message: '犇马登录账号已变化，请重试。' };
+    }
+    return { ok: true, handoff: { url, origin: parsed.origin, code: parsed.code, userId: centralUserId || conn.user.id } };
+  } catch (error) {
+    return { ok: false, code: 'handoff-unavailable', detail: error instanceof Error ? error.message : String(error) };
+  }
+};
+
+const exchangeXiashuoHandoff = async (
+  handoff: XiashuoHandoff,
+): Promise<{ ok: true; token: string } | PairAuthError> => {
+  try {
+    const res = await fetch(`${handoff.origin}${XIASHUO_HANDOFF_EXCHANGE_PATH}`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ handoffCode: handoff.code }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const body = row(parseJsonText(await res.text().catch(() => '')));
+    const token = str(body.access_token);
+    if (!res.ok || str(body.status) !== 'issued' || !token) {
+      return { ok: false, code: 'handoff-exchange-failed', detail: `HTTP ${res.status}` };
+    }
+    return { ok: true, token };
+  } catch (error) {
+    return { ok: false, code: 'handoff-exchange-failed', detail: error instanceof Error ? error.message : String(error) };
+  }
+};
+
+let pairBearerCache: { key: string; token: string; expiresAt: number } | null = null;
+
+const clearPairBearerCache = (): void => {
+  pairBearerCache = null;
+};
+
+// Authenticate a pairing request as the current 犇马 (UniHub) user.
+// Preferred path: host seamless handoff -> 虾说 Bearer (no device secret).
+// Fallback: legacy shared-secret assertion for older hosts that do not expose
+// the handoff route yet but already have ~/.agentsbb/assert-secret.
+const resolvePairAuth = async (targetBase: string): Promise<PairAuth | PairAuthError> => {
+  const conn = await readPlatformConnection();
+  if (!conn) return { ok: false, code: 'no-platform-user' };
+  const targetOrigin = new URL(targetBase).origin;
+  const cacheKey = `${conn.port}|${conn.user.id}|${targetOrigin}`;
+  if (pairBearerCache && pairBearerCache.key === cacheKey && pairBearerCache.expiresAt > Date.now()) {
+    const token = pairBearerCache.token;
+    return {
+      ok: true,
+      headers: async () => ({ Authorization: `Bearer ${token}` }),
+      userId: conn.user.id,
+    };
+  }
+  const legacyAssertion = async (): Promise<PairAuth | null> => {
+    const secret = await readAssertSecret();
+    if (!secret) return null;
+    return {
+      ok: true,
+      headers: async () => ({ 'X-Benma-Assertion': signAssertion(secret, conn.user) }),
+      userId: conn.user.id,
+    };
+  };
+  const hostHandoff = await requestHostXiashuoHandoff(conn);
+  if (hostHandoff.ok) {
+    if (hostHandoff.handoff.origin === targetOrigin) {
+      const exchanged = await exchangeXiashuoHandoff(hostHandoff.handoff);
+      if (exchanged.ok) {
+        pairBearerCache = { key: cacheKey, token: exchanged.token, expiresAt: Date.now() + PAIR_BEARER_TTL_MS };
+        return {
+          ok: true,
+          headers: async () => ({ Authorization: `Bearer ${exchanged.token}` }),
+          userId: conn.user.id,
+        };
+      }
+      const fallback = await legacyAssertion();
+      if (fallback) return fallback;
+      return exchanged;
+    }
+    const fallback = await legacyAssertion();
+    if (fallback) return fallback;
+    return { ok: false, code: 'handoff-origin-mismatch', detail: hostHandoff.handoff.origin };
+  }
+  const fallback = await legacyAssertion();
+  if (fallback) return fallback;
+  if (hostHandoff.code === 'no-platform-user' || hostHandoff.code === 'platform-user-mismatch') return hostHandoff;
+  return { ok: false, code: 'no-assert-secret', detail: hostHandoff.detail, message: hostHandoff.message };
+};
+
 // Mint the one-shot login ticket server-side so the secret never reaches the
 // guest panel (which runs in an untrusted sandbox iframe).
 const loginUrl = async (): Promise<Json> => {
@@ -594,6 +852,21 @@ const loginUrl = async (): Promise<Json> => {
       const assertion = signAssertion(assertSecret, user);
       const url = `${ASSERT_WEB_BASE}${ASSERT_PATH}?assertion=${encodeURIComponent(assertion)}`;
       return { ok: true, url, mode: 'assertion', sub: user.id };
+    }
+  }
+  // Fresh installs have no shared secret file. Ask the 犇马 host for a
+  // UniHub seamless handoff URL so the browser still opens as the current
+  // 犇马 user (same link used by the embedded panel login).
+  const conn = await readPlatformConnection();
+  if (conn) {
+    const hostHandoff = await requestHostXiashuoHandoff(conn);
+    if (hostHandoff.ok) {
+      return {
+        ok: true,
+        url: hostHandoff.handoff.url,
+        mode: 'handoff',
+        sub: hostHandoff.handoff.userId ?? conn.user.id,
+      };
     }
   }
   // Fallback: legacy app-secret flow (kept for web renderers and installs without a platform session or assert-secret).
@@ -634,18 +907,11 @@ const loginUrl = async (): Promise<Json> => {
 // `agentsbb pair` prints https://agentsbb.quukk.com/pair?code=XXXXXXXX and the
 // web verify page binds to whichever account its browser session holds, which
 // can differ from the account signed in to 犇马. The panel instead authorizes
-// in place: its local service signs a benma assertion for the current platform
-// (unihub) user and calls the pairing APIs with X-Benma-Assertion, so the
-// device always binds to 犇马's account without any browser round-trip.
+// in place: its local service authenticates as the current platform (unihub)
+// user — via the 犇马 host's UniHub seamless handoff (Bearer), or the legacy
+// X-Benma-Assertion on machines that still carry ~/.agentsbb/assert-secret —
+// so the device always binds to 犇马's account without any browser round-trip.
 const PAIR_CODE_PATTERN = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/;
-
-const pairAssertion = async (): Promise<{ assertion: string } | { error: Json }> => {
-  const secret = await readAssertSecret();
-  if (!secret) return { error: { ok: false, code: 'no-assert-secret' } };
-  const user = await readPlatformUser();
-  if (!user) return { error: { ok: false, code: 'no-platform-user' } };
-  return { assertion: signAssertion(secret, user) };
-};
 
 
 // --- 犇马 → 虾说智能体消息桥 ----------------------------------------------
@@ -1002,18 +1268,19 @@ const resolveTrustedPairBase = (
   return { ok: true, base: normalized };
 };
 
-const pairInfo = async (rawCode: string, rawOrigin = ''): Promise<Json> => {
+const pairInfo = async (rawCode: string, rawOrigin = '', pinnedAuth?: PairAuth): Promise<Json> => {
   const code = rawCode.trim().toUpperCase();
   if (!PAIR_CODE_PATTERN.test(code)) return { ok: false, code: 'bad-code' };
   const target = resolveTrustedPairBase(rawOrigin);
   if (!target.ok) return target.error;
-  const signed = await pairAssertion();
-  if ('error' in signed) return signed.error;
+  const auth = pinnedAuth ?? await resolvePairAuth(target.base);
+  if (!auth.ok) return auth;
   try {
     const res = await fetch(`${target.base}/api/claw/pairing/code/${code}`, {
-      headers: { Accept: 'application/json', 'X-Benma-Assertion': signed.assertion },
+      headers: { Accept: 'application/json', ...await auth.headers() },
       signal: AbortSignal.timeout(15000),
     });
+    if (res.status === 401) clearPairBearerCache();
     const body = row(parseJsonText(await res.text().catch(() => '')));
     if (!res.ok || Number(body.code) !== 200) {
       return {
@@ -1030,7 +1297,7 @@ const pairInfo = async (rawCode: string, rawOrigin = ''): Promise<Json> => {
   }
 };
 
-const pairBind = async (payload: Row): Promise<Json> => {
+const pairBind = async (payload: Row, pinnedAuth?: PairAuth): Promise<Json> => {
   const code = str(payload.code).trim().toUpperCase();
   if (!PAIR_CODE_PATTERN.test(code)) return { ok: false, code: 'bad-code' };
   const target = resolveTrustedPairBase(str(payload.origin));
@@ -1038,19 +1305,20 @@ const pairBind = async (payload: Row): Promise<Json> => {
   const agents = Array.isArray(payload.agents) ? payload.agents.map((value) => str(value)).filter(Boolean) : [];
   if (agents.length === 0) return { ok: false, code: 'no-agents' };
   const force = payload.force === true;
-  const signed = await pairAssertion();
-  if ('error' in signed) return signed.error;
+  const auth = pinnedAuth ?? await resolvePairAuth(target.base);
+  if (!auth.ok) return auth;
   try {
     const res = await fetch(`${target.base}/api/claw/pairing/code/${code}/bind`, {
       method: 'POST',
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/json',
-        'X-Benma-Assertion': signed.assertion,
+        ...await auth.headers(),
       },
       body: JSON.stringify({ agents, force }),
       signal: AbortSignal.timeout(10000),
     });
+    if (res.status === 401) clearPairBearerCache();
     const body = row(parseJsonText(await res.text().catch(() => '')));
     if (res.ok && Number(body.code) === 200) return { ok: true, data: body.data ?? null };
     const data = row(body.data);
@@ -1235,17 +1503,17 @@ const restoreCredentialsSnapshot = async (snapshot: string | null): Promise<void
 // The CLI prints the pairing code BEFORE it registers and claims the device
 // session, and the bind endpoint rejects a session that is still pending. Wait
 // until the server reports the session as claimed before calling bind.
-const waitForPairClaimed = async (code: string, timeoutMs = 20000): Promise<{ claimed: boolean; error?: Json }> => {
+const waitForPairClaimed = async (code: string, auth: PairAuth, timeoutMs = 20000): Promise<{ claimed: boolean; error?: Json }> => {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const info = row(await pairInfo(code));
+    const info = row(await pairInfo(code, '', auth));
     if (info.ok === true) {
       const status = str(row(info.data).status);
       if (status === 'claimed') return { claimed: true };
       if (status === 'expired' || status === 'cancelled') return { claimed: false };
     } else {
       const codeName = str(info.code);
-      if (codeName === 'no-assert-secret' || codeName === 'no-platform-user') {
+      if (codeName === 'no-assert-secret' || codeName === 'no-platform-user' || codeName === 'platform-user-mismatch') {
         return { claimed: false, error: info };
       }
     }
@@ -1257,21 +1525,30 @@ const waitForPairClaimed = async (code: string, timeoutMs = 20000): Promise<{ cl
 const runPairPlatforms = async (agents: string[], force: boolean): Promise<Json> => {
   const probe = await probeInstalledCli();
   if (!probe.installed) return { ok: false, code: 'cli-not-installed' };
+  // Authenticate BEFORE creating a device pairing session: a missing/invalid
+  // identity must not consume the server's per-machine pairing rate limit.
+  const target = resolveTrustedPairBase('');
+  if (!target.ok) return target.error;
+  const auth = await resolvePairAuth(target.base);
+  if (!auth.ok) return auth;
   const previousCredentials = await readCredentialsSnapshot();
   pairPlatformsJob.phase = 'starting';
   const pair = await spawnPairCommand(agents);
   if (!pair.ok) {
     await restoreCredentialsSnapshot(previousCredentials);
+    if (/\b429\b|请求过于频繁|too many requests|rate.?limit/i.test(pair.detail)) {
+      return { ok: false, code: 'rate-limited' };
+    }
     return { ok: false, code: 'pair-start-failed', detail: pair.detail };
   }
-  const claimed = await waitForPairClaimed(pair.code);
+  const claimed = await waitForPairClaimed(pair.code, auth);
   if (!claimed.claimed) {
     pair.kill();
     await restoreCredentialsSnapshot(previousCredentials);
     return claimed.error ?? { ok: false, code: 'pair-not-claimed', detail: '设备尚未完成注册，请稍后重试' };
   }
   pairPlatformsJob.phase = 'binding';
-  const bound = await pairBind({ code: pair.code, agents, force });
+  const bound = await pairBind({ code: pair.code, agents, force }, auth);
   if (row(bound).ok !== true) {
     pair.kill();
     await restoreCredentialsSnapshot(previousCredentials);
@@ -1285,21 +1562,28 @@ const runPairPlatforms = async (agents: string[], force: boolean): Promise<Json>
     )),
   ]);
   pair.kill();
-  if (completion.timedOut || completion.exitCode !== 0) {
-    await restoreCredentialsSnapshot(previousCredentials);
-    const reason = completion.timedOut
-      ? 'local pairing CLI timed out saving credentials'
-      : (completion.detail || `local pairing CLI exited with code ${String(completion.exitCode)}`);
-    return { ok: false, code: 'pair-platforms-failed', detail: reason };
-  }
+  // The server-side bind already succeeded. The CLI persisting credentials and
+  // exiting cleanly is best-effort: a slow disk or a non-zero exit must not roll
+  // back the local credentials, which would leave the device bound on the server
+  // but unbound locally, so the next pair hits a 409 owner conflict. Keep what the
+  // CLI wrote and surface the exit problem as a warning on the successful bind.
+  const exitWarning = completion.timedOut
+    ? 'local pairing CLI timed out saving credentials'
+    : completion.exitCode !== 0
+      ? (completion.detail || `local pairing CLI exited with code ${String(completion.exitCode)}`)
+      : '';
   // Restart the supervisor so the newly bound platforms come online.
   pairPlatformsJob.phase = 'restarting';
   const restarted = await runCli(['daemon', 'restart'], 30000);
-  if (!restarted.ok) {
+  const warnings = [
+    exitWarning,
+    restarted.ok ? '' : (restarted.stderr || restarted.stdout || 'supervisor restart failed'),
+  ].filter(Boolean);
+  if (warnings.length > 0) {
     return {
       ok: true,
       data: row(bound).data ?? null,
-      warning: restarted.stderr || restarted.stdout || 'supervisor restart failed',
+      warning: warnings.join('\n'),
     };
   }
   return bound;

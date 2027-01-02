@@ -160,6 +160,10 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
   const { t } = useI18n();
   const [mintedSrc, setMintedSrc] = React.useState<string | null>(null);
   const src = mintedSrc;
+  // Why the automatic sign-in could not mint a handoff URL. Surfaced as a
+  // non-blocking banner above the webview so a failed login shows its cause
+  // instead of silently landing on the 虾说 home page.
+  const [loginNotice, setLoginNotice] = React.useState('');
   const [webviewElement, setWebviewElement] = React.useState<WebviewElement | null>(null);
   const webviewRef = React.useRef<WebviewElement | null>(null);
   const activeUrlRef = React.useRef<string>(url || '');
@@ -220,6 +224,7 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
       if (!mountedRef.current || authEpochRef.current !== epoch) return false;
       if (!resolved) {
         syncedUserIdRef.current = null;
+        setLoginNotice(t('builtins.clawmessenger.loginNoticeSignedOut'));
         // Recover from an old/stale UniHub login page inside the server webview.
         if (isXiashuoUnihubLoginUrl(activeUrlRef.current)) {
           navigateWorkspace(withXiashuoBenmaEmbed(`${workspaceOriginRef.current}/`));
@@ -336,12 +341,14 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
       if (!resolved) {
         activeUrlRef.current = fallbackUrl;
         workspaceOriginRef.current = resolveXiashuoOrigin(fallbackUrl);
+        setLoginNotice(t('builtins.clawmessenger.loginNoticeSignedOut'));
         setMintedSrc(fallbackUrl);
         return;
       }
       if (resolved.sub) syncedUserIdRef.current = resolved.sub;
       activeUrlRef.current = resolved.url;
       workspaceOriginRef.current = resolveXiashuoOrigin(resolved.url);
+      setLoginNotice('');
       setMintedSrc(resolved.url);
     });
     return () => {
@@ -576,6 +583,11 @@ export const ClawWorkspacePane = ({ visible = true, url = null }: ClawWorkspaceP
             allowpopups
             style={{ width: '100%', height: '100%', border: 'none' }}
           />
+        </div>
+      ) : null}
+      {loginNotice ? (
+        <div role="alert" className="shrink-0 border-t border-border bg-warning/10 px-3 py-2 text-xs text-warning">
+          {loginNotice}
         </div>
       ) : null}
     </div>

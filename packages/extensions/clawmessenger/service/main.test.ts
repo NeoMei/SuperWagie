@@ -185,3 +185,228 @@ test('login-url never redirects the embedded panel to UniHub login', async () =>
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('pairing and browser open use host seamless handoff without assert-secret', async () => {
+  const handoffCode = 'handoff_code_abcdefghijklmnopqrstuvwxyz0123456789';
+  const listen = async (handler: Parameters<typeof createHttpServer>[0]) => {
+    const server = createHttpServer(handler);
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('missing loopback address');
+    return { server, port: address.port };
+  };
+  const observed = {
+    handoff: 0,
+    exchange: 0,
+    pairInfoBearer: '',
+    pairInfoAssertion: '',
+    pairBindBearer: '',
+    pairBindBody: '',
+    badOrigin: '',
+  };
+  const mock = await listen(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const raw = Buffer.concat(chunks).toString('utf8');
+    const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+    const json = (status: number, body: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(body));
+    };
+    if (req.method === 'GET' && pathname === '/api/platform-account/session') {
+      if (req.headers.authorization !== 'Bearer test-client-token') return json(401, { error: 'bad_token' });
+      return json(200, { status: 'signed-in', user: { id: 'user-1', email: 'u@example.com', name: 'User' } });
+    }
+    if (req.method === 'POST' && pathname === '/api/platform-account/xiashuo/web-handoff') {
+      observed.handoff += 1;
+      if (req.headers.origin !== `http://127.0.0.1:${port}`) observed.badOrigin = String(req.headers.origin ?? '');
+      return json(200, {
+        status: 'handoff',
+        centralUserId: 'user-1',
+        url: `http://127.0.0.1:${port}/#/app/unihub?seamless_handoff=${handoffCode}&returnTo=%2Fapp`,
+      });
+    }
+    if (req.method === 'POST' && pathname === '/api/auth/unihub/seamless/device-handoff/exchange') {
+      observed.exchange += 1;
+      if (JSON.parse(raw)?.handoffCode !== handoffCode) return json(400, { error: 'bad_code' });
+      return json(200, { status: 'issued', access_token: 'xiashuo-bearer-token', user: { id: 'app_unihub_user_1' } });
+    }
+    if (req.method === 'GET' && pathname === '/api/claw/pairing/code/ABCDEFGH') {
+      observed.pairInfoBearer = String(req.headers.authorization ?? '');
+      observed.pairInfoAssertion = String(req.headers['x-benma-assertion'] ?? '');
+      return json(200, { code: 200, message: 'ok', data: { status: 'claimed' } });
+    }
+    if (req.method === 'POST' && pathname === '/api/claw/pairing/code/ABCDEFGH/bind') {
+      observed.pairBindBearer = String(req.headers.authorization ?? '');
+      observed.pairBindBody = raw;
+      return json(200, { code: 200, message: 'ok', data: { bound: [{ agent: 'superwagie', node_id: 'node-1' }] } });
+    }
+    return json(404, { error: 'not_found', path: pathname });
+  });
+  const port = mock.port;
+  const base = `http://127.0.0.1:${port}`;
+  const home = await mkdtemp(join(tmpdir(), 'claw-handoff-'));
+  const dataDir = join(home, 'openchamber');
+  await mkdir(dataDir, { recursive: true });
+  await writeFile(join(dataDir, 'settings.json'), JSON.stringify({
+    desktopLocalClientToken: 'test-client-token',
+    desktopLocalPort: port,
+  }));
+  const socket = createServer().listen(0, '127.0.0.1');
+  await once(socket, 'listening');
+  const address = socket.address();
+  if (!address || typeof address === 'string') throw new Error('missing loopback address');
+  socket.close();
+  await once(socket, 'close');
+  const token = randomUUID();
+  const service = spawn(process.execPath, [join(import.meta.dir, 'main.ts')], {
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      OPENCHAMBER_DATA_DIR: dataDir,
+      AGENTSBB_ASSERT_SECRET: '',
+      AGENTSBB_ASSERT_SECRET_FILE: join(home, 'missing-assert-secret'),
+      AGENTSBB_SECRET_FILE: join(home, 'missing-app-secret'),
+      AGENTSBB_WEB_BASE_URL: base,
+      OPENCHAMBER_HOST_API_PORT: String(port),
+      OPENCHAMBER_SERVICE_PORT: String(address.port),
+      OPENCHAMBER_SERVICE_TOKEN: token,
+      HTTP_PROXY: '',
+      HTTPS_PROXY: '',
+      NO_PROXY: '*',
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  try {
+    await once(service.stdout, 'data', { signal: AbortSignal.timeout(3000) });
+    const serviceBase = `http://127.0.0.1:${address.port}`;
+    const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' };
+
+    const infoRes = await fetch(`${serviceBase}/pair-info?code=ABCDEFGH&origin=${encodeURIComponent(base)}`, { headers });
+    expect(await infoRes.json()).toMatchObject({ ok: true, data: { status: 'claimed' } });
+
+    const bindRes = await fetch(`${serviceBase}/pair-bind`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ code: 'ABCDEFGH', agents: ['superwagie'], origin: base }),
+    });
+    expect(await bindRes.json()).toMatchObject({ ok: true, data: { bound: [{ agent: 'superwagie', node_id: 'node-1' }] } });
+
+    const loginRes = await fetch(`${serviceBase}/login-url`, { headers });
+    const loginBody = await loginRes.json() as { ok?: boolean; mode?: string; sub?: string; url?: string };
+    expect(loginBody).toMatchObject({ ok: true, mode: 'handoff', sub: 'user-1' });
+    expect(loginBody.url).toContain(`seamless_handoff=${handoffCode}`);
+
+    expect(observed.badOrigin).toBe('');
+    expect(observed.pairInfoBearer).toBe('Bearer xiashuo-bearer-token');
+    expect(observed.pairInfoAssertion).toBe('');
+    expect(observed.pairBindBearer).toBe('Bearer xiashuo-bearer-token');
+    expect(JSON.parse(observed.pairBindBody)).toEqual({ agents: ['superwagie'], force: false });
+    // pair-info mints the Bearer once; pair-bind reuses the cached one; login-url asks the host for a fresh handoff URL.
+    expect(observed.handoff).toBe(2);
+    expect(observed.exchange).toBe(1);
+  } finally {
+    await new Promise<void>((resolve) => mock.server.close(() => resolve()));
+    if (service.kill()) await once(service, 'exit');
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('legacy assertion fallback signs a fresh one-time nonce per pairing request', async () => {
+  const listen = async (handler: Parameters<typeof createHttpServer>[0]) => {
+    const server = createHttpServer(handler);
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('missing loopback address');
+    return { server, port: address.port };
+  };
+  const assertions: string[] = [];
+  const mock = await listen(async (req, res) => {
+    const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+    const json = (status: number, body: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(body));
+    };
+    if (req.method === 'GET' && pathname === '/api/platform-account/session') {
+      return json(200, { status: 'signed-in', user: { id: 'user-legacy', email: 'l@example.com', name: 'Legacy' } });
+    }
+    if (req.method === 'GET' && pathname === '/api/claw/pairing/code/ABCDEFGH') {
+      assertions.push(String(req.headers['x-benma-assertion'] ?? ''));
+      return json(200, { code: 200, message: 'ok', data: { status: 'claimed' } });
+    }
+    if (req.method === 'POST' && pathname === '/api/claw/pairing/code/ABCDEFGH/bind') {
+      assertions.push(String(req.headers['x-benma-assertion'] ?? ''));
+      return json(200, { code: 200, message: 'ok', data: { bound: [{ agent: 'superwagie', node_id: 'node-2' }] } });
+    }
+    // Older host: no seamless handoff route.
+    return json(404, { error: 'not_found', path: pathname });
+  });
+  const port = mock.port;
+  const base = `http://127.0.0.1:${port}`;
+  const home = await mkdtemp(join(tmpdir(), 'claw-legacy-assert-'));
+  const dataDir = join(home, 'openchamber');
+  await mkdir(dataDir, { recursive: true });
+  await writeFile(join(dataDir, 'settings.json'), JSON.stringify({
+    desktopLocalClientToken: 'legacy-client-token',
+    desktopLocalPort: port,
+  }));
+  const secretPath = join(home, 'assert-secret');
+  await writeFile(secretPath, 'test-assert-secret');
+  const socket = createServer().listen(0, '127.0.0.1');
+  await once(socket, 'listening');
+  const address = socket.address();
+  if (!address || typeof address === 'string') throw new Error('missing loopback address');
+  socket.close();
+  await once(socket, 'close');
+  const token = randomUUID();
+  const service = spawn(process.execPath, [join(import.meta.dir, 'main.ts')], {
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      OPENCHAMBER_DATA_DIR: dataDir,
+      AGENTSBB_ASSERT_SECRET: '',
+      AGENTSBB_ASSERT_SECRET_FILE: secretPath,
+      AGENTSBB_WEB_BASE_URL: base,
+      OPENCHAMBER_HOST_API_PORT: String(port),
+      OPENCHAMBER_SERVICE_PORT: String(address.port),
+      OPENCHAMBER_SERVICE_TOKEN: token,
+      HTTP_PROXY: '',
+      HTTPS_PROXY: '',
+      NO_PROXY: '*',
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  try {
+    await once(service.stdout, 'data', { signal: AbortSignal.timeout(3000) });
+    const serviceBase = `http://127.0.0.1:${address.port}`;
+    const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' };
+    const info = await fetch(`${serviceBase}/pair-info?code=ABCDEFGH&origin=${encodeURIComponent(base)}`, { headers });
+    expect(await info.json()).toMatchObject({ ok: true, data: { status: 'claimed' } });
+    const bind = await fetch(`${serviceBase}/pair-bind`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ code: 'ABCDEFGH', agents: ['superwagie'], origin: base }),
+    });
+    expect(await bind.json()).toMatchObject({ ok: true, data: { bound: [{ agent: 'superwagie', node_id: 'node-2' }] } });
+    expect(assertions).toHaveLength(2);
+    const nonceOf = (assertion: string) => {
+      const payload = assertion.split('.')[0] ?? '';
+      return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')).nonce as string;
+    };
+    expect(assertions[0]).toContain('.');
+    expect(assertions[1]).toContain('.');
+    expect(nonceOf(assertions[0])).not.toBe(nonceOf(assertions[1]));
+  } finally {
+    await new Promise<void>((resolve) => mock.server.close(() => resolve()));
+    if (service.kill()) await once(service, 'exit');
+    await rm(home, { recursive: true, force: true });
+  }
+});
