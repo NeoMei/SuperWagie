@@ -59,6 +59,8 @@ const ZH = {
   toastCheckAvailable: '发现新版本 v{version}',
   toastRestartOk: '虾说服务已重启',
   toastRestartFailed: '重启失败，请查看日志',
+  localWarnAssert: '检测到本机残留旧版登录密钥（assert-secret），可能导致虾说面板无法免登。在终端运行 agentsbb unpair 后重新配对，或删除 ~/.agentsbb/assert-secret。',
+  localWarnCredential: '本机设备凭据不完整（credentials.json 缺少 nodeId 或凭据），设备无法绑定智能体。在终端运行 agentsbb unpair 后重新配对。',
 } as const;
 
 const EN = {
@@ -109,6 +111,8 @@ const EN = {
   toastCheckAvailable: 'New version v{version} available',
   toastRestartOk: 'ClawMessenger service restarted',
   toastRestartFailed: 'Restart failed; check the log',
+  localWarnAssert: 'A legacy login key (assert-secret) is still on this machine and may block the embedded sign-in. Run agentsbb unpair in a terminal and re-pair, or delete ~/.agentsbb/assert-secret.',
+  localWarnCredential: 'The local device credential is incomplete (credentials.json lacks a nodeId or secret), so agents cannot bind. Run agentsbb unpair in a terminal and re-pair.',
 } as const;
 
 type Lang = 'zh' | 'en';
@@ -595,7 +599,25 @@ const render = (): void => {
     note.classList.add('warn');
     note.textContent = t('stoppedHint');
   } else {
-    note.style.display = 'none';
+    // The daemon is healthy; surface the local identity files that break
+    // pairing or the embedded sign-in after a machine change or account
+    // switch, so the panel explains the failure instead of looking fine while
+    // every request fails silently.
+    const local = asRow(status?.local ?? null);
+    const localWarnings: string[] = [];
+    const credentials = asRow(local.credentials);
+    if (credentials.nodeId !== null && asText(credentials.nodeId) === '') {
+      localWarnings.push(t('localWarnCredential'));
+    }
+    if (local.assertSecret === true) {
+      localWarnings.push(t('localWarnAssert'));
+    }
+    if (localWarnings.length > 0) {
+      note.classList.add('warn');
+      for (const warning of localWarnings) note.append(el('div', '', warning));
+    } else {
+      note.style.display = 'none';
+    }
   }
 };
 

@@ -144,6 +144,8 @@ export const XiashuoAddAgentDialog = () => {
         return t('builtins.clawmessenger.addAgent.errorNoUser');
       case 'no-agents':
         return t('builtins.clawmessenger.addAgent.errorNoAgents');
+      case 'rate-limited':
+        return t('builtins.clawmessenger.addAgent.errorRateLimited');
       case 'already-running':
         return t('builtins.clawmessenger.addAgent.errorBusy');
       case 'bad-code':
