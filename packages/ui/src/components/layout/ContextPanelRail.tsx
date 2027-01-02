@@ -51,7 +51,7 @@ import { useRepositoryHostProvider } from '@/components/references/referenceSour
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 import { useGuestSurfaces } from '@/hooks/useGuestSurfaces';
 import { useSharedContextPanels } from '@/hooks/useSharedContextPanels';
-import { useGuestBadgeStore } from '@/lib/guests/badge-store';
+import { isPersistentGuestBadge, useGuestBadgeStore } from '@/lib/guests/badge-store';
 import { isPluginContextPanelMode, pluginIdFromMode } from '@/lib/surfaces/modes';
 import { guestBrandColor } from '@/lib/guests/icon';
 import { productHelpPanelKey } from '@/lib/surfaces/panel-key';
@@ -459,9 +459,13 @@ export const ContextPanelRail: React.FC = () => {
             // pixels away; two live counts for one fact is one too many.
             const gitChangedCount = surface.id === 'git' && !workStatusPanelVisible ? changedFilesCount : 0;
             // A guest sets its own count through `host.setBadge`; opening
-            // that panel clears it, so the active surface never shows one.
-            const guestBadgeCount = isPluginContextPanelMode(surface.mode) && !shownModes.has(surface.mode)
-              ? guestBadges[pluginIdFromMode(surface.mode)] ?? 0
+            // that panel clears it, so the active surface usually never shows
+            // one. Persistent counts (unread messages, pending requests) are
+            // owned by the guest's content, so they stay visible while open.
+            const guestBadgeId = isPluginContextPanelMode(surface.mode) ? pluginIdFromMode(surface.mode) : null;
+            const guestBadgeCount = guestBadgeId
+              && (!shownModes.has(surface.mode) || isPersistentGuestBadge(guestBadgeId))
+              ? guestBadges[guestBadgeId] ?? 0
               : 0;
             const leadBadgeCount = surface.id === 'lead' && waitingLeadQuestions > 0 ? waitingLeadQuestions : 0;
             const badgeCount = gitChangedCount > 0 ? gitChangedCount : guestBadgeCount > 0 ? guestBadgeCount : leadBadgeCount > 0 ? leadBadgeCount : null;
@@ -497,7 +501,10 @@ export const ContextPanelRail: React.FC = () => {
                 orderNumber={index + 1}
                 showOrderNumber={revealNumbers}
                 onSelect={(selected) => {
-                  if (isPluginContextPanelMode(selected.mode)) clearGuestBadge(pluginIdFromMode(selected.mode));
+                  if (isPluginContextPanelMode(selected.mode)) {
+                    const selectedGuestId = pluginIdFromMode(selected.mode);
+                    if (!isPersistentGuestBadge(selectedGuestId)) clearGuestBadge(selectedGuestId);
+                  }
                   openContextSurface(selected.mode === 'product-help' ? panelKey : directoryKey, selected.mode);
                 }}
               />
