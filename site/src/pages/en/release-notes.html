@@ -1,7 +1,15 @@
 <section class="section-tight">
   <div class="wrap prose">
     <h1>Release notes</h1>
-    <p class="lead">Current stable release 2.8.31 · 2 January 2027</p>
+    <p class="lead">Current stable release 2.8.32 · 2 January 2027</p>
+    <h2>2.8.32 · Embedded Xiashuo CLI source fix, local identity hardening, and sign-in notice</h2>
+    <ul>
+      <li>Fixed embedded Xiashuo (ClawMessenger) CLI release lookup and install source by pointing downloads and version checks to <code>clawmessenger/agentsbb-cli</code>, so outdated CLI installs are no longer reported as up to date.</li>
+      <li>Hardened local identity and pairing flows: login and pairing now prefer live host UniHub seamless handoff over any stale <code>assert-secret</code> file, abort immediately on desktop account switches instead of falling back to legacy assertions, surface local identity diagnostics in <code>/status</code>, warn in the launcher on stale <code>assert-secret</code> or incomplete <code>credentials.json</code> files, and display a non-blocking notice banner in the embedded webview when automatic sign-in cannot be minted (guiding users to sign in or run <code>agentsbb unpair</code>).</li>
+      <li>Improved Windows native module rebuild reliability by dropping <code>node-pty</code>'s optional Spectre mitigation flag during local rebuilds and restoring the original <code>binding.gyp</code> in reverse order on cleanup.</li>
+      <li>The Apple silicon macOS package is signed with a Developer ID certificate (<code>QUUKK LLC.</code>, <code>UJ9QW86MZ3</code>) and notarized by Apple. The Windows x64 installer and app executable are formally signed via Certum SimplySign with an RFC 3161 timestamp.</li>
+    </ul>
+    <p><a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.32">View the full 2.8.32 release information</a> (previous release <a href="https://github.com/NeoMei/SuperWagie/releases/tag/v2.8.31">v2.8.31</a>)</p>
     <h2>2.8.31 · Embedded Xiashuo launcher hardening, fresh CLI version gate, and persistent unread badge</h2>
     <ul>
       <li>Hardened the embedded Xiashuo (ClawMessenger) launcher: unified the primary button as "Enter ClawMessenger", added "Check latest" and "Restart service" buttons with explicit toast feedback, and enforced a fresh CLI version check (bypassing cache) before entry—blocking entry when the CLI version is unknown, failed, or outdated, and automatically updating and re-verifying when needed.</li>
